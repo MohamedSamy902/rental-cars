@@ -95,7 +95,15 @@ export type Contract = {
   sales_user?: { id: number; name: string } | null
   vehicle_id?: number
   customer?: { id: number; full_name: string; phone?: string; national_id_image_path?: string | null; national_id_back_path?: string | null }
-  vehicle?: { id: number; brand: string; model: string; plate: string; odometer?: number }
+  vehicle?: {
+    id: number
+    brand: string
+    model: string
+    plate: string
+    code?: string
+    odometer?: number
+    primary_photo_url?: string | null
+  }
   deposit?: Deposit | null
   inspections?: Inspection[]
   payments?: ContractPayment[]

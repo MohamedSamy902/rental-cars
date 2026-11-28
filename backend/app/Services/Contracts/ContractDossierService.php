@@ -14,6 +14,7 @@ use App\Models\Violation;
 use App\Services\Operations\AuditNarrator;
 use App\Support\NestedCustomerRedactor;
 use App\Support\VehicleOwnerVisibility;
+use App\Support\VehiclePrimaryPhoto;
 
 /**
  * Full read model for the contract page: parties, inspections, payment ledger,
@@ -163,6 +164,10 @@ class ContractDossierService
             NestedCustomerRedactor::contract($payload, $user),
             $user,
         );
+
+        if (isset($payload['vehicle']) && is_array($payload['vehicle']) && $contract->vehicle_id) {
+            $payload['vehicle']['primary_photo_url'] = VehiclePrimaryPhoto::urlFor((int) $contract->vehicle_id);
+        }
 
         return [
             ...$payload,

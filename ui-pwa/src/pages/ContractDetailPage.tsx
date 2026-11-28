@@ -6,7 +6,7 @@ import { useAuth } from '@/shared/auth/AuthContext'
 import {
   Button, BackNavButton, StatusPill, MetricCardGrid, DetailList, SkeletonBlock, ErrorState, EmptyState,
   RentalProgressBar, IconCash, IconWallet, IconClipboard, IconKey, IconAlert, IconTrash, PhoneActions,
-  Sheet, SwitchField, TextAreaField, useToast,
+  Sheet, SwitchField, TextAreaField, VehicleThumb, useToast,
 } from '@/shared/ui'
 import {
   DepositBadge, inspectionTypeLabel, statusLabel, timelineLabel, type Contract,
@@ -95,6 +95,16 @@ export function ContractDetailPage() {
   }
 
   const vehicleLabel = row.vehicle ? `${row.vehicle.brand} ${row.vehicle.model} · ${row.vehicle.plate}` : '—'
+  const vehicleWithPhoto = row.vehicle ? (
+    <span className="rpm-vehicle-inline">
+      <VehicleThumb
+        url={row.vehicle.primary_photo_url}
+        alt={`${row.vehicle.brand} ${row.vehicle.model}`}
+        size="md"
+      />
+      <span>{vehicleLabel}</span>
+    </span>
+  ) : '—'
   const ledger = row.ledger
   const inspections = row.inspections ?? []
   const payments = row.payments ?? []
@@ -173,7 +183,7 @@ export function ContractDetailPage() {
                 <PhoneActions phone={row.customer.phone} name={row.customer.full_name} compact />
               ) : null}
             </div>
-            <p>{vehicleLabel}</p>
+            <p className="cd-identity__vehicle">{vehicleWithPhoto}</p>
           </div>
           <div className={`cd-identity__progress${balanceDue > 0 ? ' has-deferred' : ''}`}>
             <RentalProgressBar progress={row.progress} />
@@ -262,7 +272,7 @@ export function ContractDetailPage() {
               ),
               wide: true,
             },
-            { label: 'العربية', value: vehicleLabel, wide: true },
+            { label: 'العربية', value: vehicleWithPhoto, wide: true },
             { label: 'البداية', value: formatDate(row.starts_at) },
             { label: 'النهاية المخططة', value: formatDate(row.planned_ends_at) },
             {
