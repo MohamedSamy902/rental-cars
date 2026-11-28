@@ -23,6 +23,7 @@ use App\Support\NestedCustomerRedactor;
 use App\Support\PaginationInput;
 use App\Support\PerfReadCache;
 use App\Support\VehicleOwnerVisibility;
+use App\Support\VehiclePrimaryPhoto;
 use DomainException;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
@@ -135,11 +136,11 @@ class ContractController extends Controller
                 ->keyBy('contract_id');
         $paymentNets = $this->paymentNetsFor($contractIds);
 
-        $openMaintenanceByVehicle = $this->progress->openMaintenanceByVehicleIds(
-            collect($rows->items())->pluck('vehicle_id')->all()
-        );
+        $vehicleIds = collect($rows->items())->pluck('vehicle_id')->all();
+        $openMaintenanceByVehicle = $this->progress->openMaintenanceByVehicleIds($vehicleIds);
+        $primaryPhotoUrls = VehiclePrimaryPhoto::urlsByVehicleIds($vehicleIds);
 
-        $data = collect($rows->items())->map(function (Contract $c) use ($openViolationTotals, $paymentNets, $user, $openMaintenanceByVehicle) {
+        $data = collect($rows->items())->map(function (Contract $c) use ($openViolationTotals, $paymentNets, $user, $openMaintenanceByVehicle, $primaryPhotoUrls) {
             $customer = $c->customer ? Customer::normalizeDateOnlyFields([
                 'id' => $c->customer->id,
                 'full_name' => $c->customer->full_name,
@@ -180,6 +181,7 @@ class ContractController extends Controller
                     'model' => $c->vehicle->model,
                     'plate' => $c->vehicle->plate,
                     'code' => $c->vehicle->code,
+                    'primary_photo_url' => $primaryPhotoUrls[(int) $c->vehicle->id] ?? null,
                 ] : null,
                 'deposit' => $deposit,
                 'progress' => $this->progress->forContract($c, null, $openMaintenanceByVehicle),

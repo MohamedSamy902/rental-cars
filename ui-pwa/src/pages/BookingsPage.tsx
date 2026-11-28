@@ -10,7 +10,7 @@ import { useSharedAttentionSignals } from '@/shared/lib/useAttentionSignals'
 import { useAuth } from '@/shared/auth/AuthContext'
 import {
   PageHeader, MetricCardGrid, FilterBar, Button, StatusPill, Fab, DataTable, RentalProgressBar,
-  ErrorState, IconClipboard, IconAlert, IconCheck, IconKey, PhoneActions, useToast,
+  ErrorState, IconClipboard, IconAlert, IconCheck, IconKey, PhoneActions, VehicleThumb, useToast,
   type DataColumn,
 } from '@/shared/ui'
 import { useNewContract } from '@/shared/contracts/newContractContext'
@@ -244,10 +244,16 @@ export function BookingsPage() {
       header: 'العربية',
       cell: (b) =>
         b.vehicle ? (
-          <>
-            <span className="rpm-table__primary">{b.vehicle.brand} {b.vehicle.model}</span>
-            <span className="rpm-table__sub">{b.vehicle.plate}</span>
-          </>
+          <div className="rpm-vehicle-cell">
+            <VehicleThumb
+              url={b.vehicle.primary_photo_url}
+              alt={`${b.vehicle.brand} ${b.vehicle.model}`}
+            />
+            <div className="rpm-vehicle-cell__text">
+              <span className="rpm-table__primary">{b.vehicle.brand} {b.vehicle.model}</span>
+              <span className="rpm-table__sub">{b.vehicle.plate}</span>
+            </div>
+          </div>
         ) : '—',
       sortValue: (b) => (b.vehicle ? `${b.vehicle.brand} ${b.vehicle.model}` : null),
       wide: true,

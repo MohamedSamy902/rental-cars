@@ -1,0 +1,42 @@
+.rpm-vehicle-thumb {
+  display: block;
+  flex: 0 0 auto;
+  border-radius: 10px;
+  object-fit: cover;
+  background: var(--surface-2, #eef2f7);
+  border: 1px solid var(--hairline, #d6dde8);
+}
+
+.rpm-vehicle-thumb.size-sm {
+  width: 2.75rem;
+  height: 2.75rem;
+}
+
+.rpm-vehicle-thumb.size-md {
+  width: 3.5rem;
+  height: 3.5rem;
+}
+
+.rpm-vehicle-thumb.is-empty {
+  background: color-mix(in srgb, var(--surface-2, #eef2f7) 80%, var(--border, #d6dde8));
+}
+
+.rpm-vehicle-cell {
+  display: flex;
+  align-items: center;
+  gap: 0.65rem;
+  min-width: 0;
+}
+
+.rpm-vehicle-cell__text {
+  display: grid;
+  gap: 0.1rem;
+  min-width: 0;
+}
+
+.rpm-vehicle-inline {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.55rem;
+  min-width: 0;
+}
