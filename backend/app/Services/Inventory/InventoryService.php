@@ -87,6 +87,53 @@ class InventoryService
     }
 
     /**
+     * تصنيفات المخزون: افتراضيات + المستخدمة فعلياً في الأصناف.
+     *
+     * @return list<string>
+     */
+    public function categoryOptions(): array
+    {
+        return $this->mergeCatalogOptions(
+            ['زيوت', 'فلاتر', 'فرامل', 'سوائل', 'إطارات', 'كهرباء', 'هياكل', 'قطع غيار', 'أخرى'],
+            InventoryItem::query()->whereNotNull('category')->where('category', '!=', '')->distinct()->orderBy('category')->pluck('category')->all(),
+        );
+    }
+
+    /**
+     * وحدات القياس: افتراضيات + المستخدمة فعلياً.
+     *
+     * @return list<string>
+     */
+    public function unitOptions(): array
+    {
+        return $this->mergeCatalogOptions(
+            ['لتر', 'قطعة', 'طقم', 'زوج', 'علبة', 'متر', 'كجم', 'جالون'],
+            InventoryItem::query()->whereNotNull('unit')->where('unit', '!=', '')->distinct()->orderBy('unit')->pluck('unit')->all(),
+        );
+    }
+
+    /**
+     * @param  list<string>  $defaults
+     * @param  list<string>  $used
+     * @return list<string>
+     */
+    private function mergeCatalogOptions(array $defaults, array $used): array
+    {
+        $out = [];
+        $seen = [];
+        foreach ([...$defaults, ...$used] as $value) {
+            $trimmed = trim((string) $value);
+            if ($trimmed === '' || isset($seen[$trimmed])) {
+                continue;
+            }
+            $seen[$trimmed] = true;
+            $out[] = $trimmed;
+        }
+
+        return $out;
+    }
+
+    /**
      * @param  array<string, mixed>  $data
      */
     public function receiveBatch(array $data, ?int $userId = null): InventoryBatch

@@ -30,6 +30,16 @@ class InventoryController extends Controller
         ]);
     }
 
+    public function catalogs(): JsonResponse
+    {
+        return response()->json([
+            'data' => [
+                'categories' => $this->inventory->categoryOptions(),
+                'units' => $this->inventory->unitOptions(),
+            ],
+        ]);
+    }
+
     public function storeItem(Request $request): JsonResponse
     {
         $data = $request->validate([

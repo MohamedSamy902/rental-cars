@@ -622,9 +622,10 @@ KPIs: ذمم · مدفوعات · عقود · أسطول · إيجار حسب ا
 | Method | Path |
 |--------|------|
 | GET | `/inventory` | أصناف + `remaining` + `is_low` |
-| POST | `/inventory/items` | صنف |
-| PUT | `/inventory/items/{id}` | تعديل صنف (اسم · كود اختياري · تصنيف · وحدة · حد تنبيه) |
-| POST | `/inventory/batches` | دفعة استلام |
+| GET | `/inventory/catalogs` | قوائم اختيار: `categories` · `units` (افتراضيات + المستخدمة) |
+| POST | `/inventory/items` | صنف (+ كمية/سعر وحدة افتتاحي اختياري) |
+| PUT | `/inventory/items/{id}` | تعديل صنف (اسم · تصنيف · وحدة · حد تنبيه) |
+| POST | `/inventory/batches` | دفعة استلام / زيادة كمية |
 
 **Batch:** `inventory_item_id`, `received_on`, `quantity`, `unit_cost` (**مطلوب ≥ ١**)، اختياري `supplier`, `payment_method`, `from_petty_cash`, `reference`, `notes`
 

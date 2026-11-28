@@ -236,7 +236,10 @@ Route::middleware(['auth:sanctum', 'active'])->group(function () {
         Route::post('/petty-cash/{account}/move', [OperationsController::class, 'pettyCashMove']);
     });
 
-    Route::middleware(['feature:inventory', 'permission:inventory.view'])->get('/inventory', [InventoryController::class, 'index']);
+    Route::middleware(['feature:inventory', 'permission:inventory.view'])->group(function () {
+        Route::get('/inventory', [InventoryController::class, 'index']);
+        Route::get('/inventory/catalogs', [InventoryController::class, 'catalogs']);
+    });
     Route::middleware(['feature:inventory', 'permission:inventory.create'])->group(function () {
         Route::post('/inventory/items', [InventoryController::class, 'storeItem']);
         Route::post('/inventory/batches', [InventoryController::class, 'receiveBatch']);

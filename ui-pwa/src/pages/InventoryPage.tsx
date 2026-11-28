@@ -3,10 +3,13 @@ import { api, type ApiError } from '@/shared/api/client'
 import { todayCivilIso } from '@/shared/lib/dates'
 import { useQueryTab } from '@/shared/lib/useQueryTab'
 import {
-  PageHeader, FilterBar, Button, Sheet, Fab, TextField, NumberField, MoneyField, SelectField, StatusPill, useToast, DataTable, IconBox, IconEdit,
+  PageHeader, FilterBar, Button, Sheet, Fab, TextField, NumberField, MoneyField, SelectField, CreatableChoiceField, StatusPill, useToast, DataTable, IconBox, IconEdit,
   type DataColumn,
 } from '@/shared/ui'
 import './pages.css'
+
+const FALLBACK_CATEGORIES = ['زيوت', 'فلاتر', 'فرامل', 'سوائل', 'إطارات', 'كهرباء', 'هياكل', 'قطع غيار', 'أخرى']
+const FALLBACK_UNITS = ['لتر', 'قطعة', 'طقم', 'زوج', 'علبة', 'متر', 'كجم', 'جالون']
 
 type Item = {
   id: number
@@ -68,6 +71,8 @@ export function InventoryPage() {
   const [itemForm, setItemForm] = useState(emptyItemForm)
   const [batchForm, setBatchForm] = useState({ inventory_item_id: '', received_on: todayCivilIso(), quantity: '', unit_cost: '', supplier: '' })
   const [savingItem, setSavingItem] = useState(false)
+  const [categoryOptions, setCategoryOptions] = useState<string[]>(FALLBACK_CATEGORIES)
+  const [unitOptions, setUnitOptions] = useState<string[]>(FALLBACK_UNITS)
 
   const lowCount = useMemo(() => rows.filter((i) => i.is_low).length, [rows])
   const chips = useMemo(
@@ -91,6 +96,16 @@ export function InventoryPage() {
     })
   }, [rows, chip, search])
 
+  async function loadCatalogs() {
+    try {
+      const res = await api<{ data: { categories?: string[]; units?: string[] } }>('/inventory/catalogs')
+      if (res.data.categories?.length) setCategoryOptions(res.data.categories)
+      if (res.data.units?.length) setUnitOptions(res.data.units)
+    } catch {
+      // fallback presets remain
+    }
+  }
+
   async function load(nextPage = page) {
     setLoading(true)
     try {
@@ -107,6 +122,7 @@ export function InventoryPage() {
     }
   }
 
+  useEffect(() => { void loadCatalogs() }, [])
   useEffect(() => { void load(page) }, [page])
 
   function openCreateItem() {
@@ -176,7 +192,7 @@ export function InventoryPage() {
       }
       setOpenItem(false)
       setEditingItem(null)
-      await load()
+      await Promise.all([load(), loadCatalogs()])
     } catch (e) {
       toast.error((e as ApiError).message)
     } finally {
@@ -294,8 +310,28 @@ export function InventoryPage() {
             onChange={() => undefined}
           />
           <TextField label="الاسم" required value={itemForm.name} onChange={(e) => setItemForm({ ...itemForm, name: e.target.value })} />
-          <TextField label="التصنيف" required value={itemForm.category} onChange={(e) => setItemForm({ ...itemForm, category: e.target.value })} />
-          <TextField label="وحدة القياس" required value={itemForm.unit} onChange={(e) => setItemForm({ ...itemForm, unit: e.target.value })} />
+          <CreatableChoiceField
+            label="التصنيف"
+            required
+            value={itemForm.category}
+            options={categoryOptions}
+            hint="اختر من القائمة أو أضف تصنيفاً غير موجود"
+            addLabel="تصنيف غير موجود في القائمة"
+            addHint="مثال: إضاءة · تكييف"
+            onChange={(category) => setItemForm({ ...itemForm, category })}
+            onOptionAdded={(category) => setCategoryOptions((prev) => (prev.includes(category) ? prev : [...prev, category]))}
+          />
+          <CreatableChoiceField
+            label="وحدة القياس"
+            required
+            value={itemForm.unit}
+            options={unitOptions}
+            hint="اختر من القائمة أو أضف وحدة غير موجودة"
+            addLabel="وحدة غير موجودة في القائمة"
+            addHint="مثال: شريط · علبة صغيرة"
+            onChange={(unit) => setItemForm({ ...itemForm, unit })}
+            onOptionAdded={(unit) => setUnitOptions((prev) => (prev.includes(unit) ? prev : [...prev, unit]))}
+          />
           <NumberField label="حد تنبيه النقص" required value={itemForm.reorder_level} onChange={(e) => setItemForm({ ...itemForm, reorder_level: e.target.value })} />
           {!editingItem ? (
             <>
