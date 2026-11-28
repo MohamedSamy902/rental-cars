@@ -102,6 +102,9 @@ export type Contract = {
     plate: string
     code?: string
     odometer?: number
+    daily_rate?: number | null
+    half_monthly_rate?: number | null
+    monthly_rate?: number | null
     primary_photo_url?: string | null
   }
   deposit?: Deposit | null
