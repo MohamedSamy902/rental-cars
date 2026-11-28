@@ -136,6 +136,8 @@ export function NewContractProvider({ children }: { children: ReactNode }) {
   const [errors, setErrors] = useState<Record<string, string>>({})
   const [lockedVehicleId, setLockedVehicleId] = useState<number | undefined>()
   const [periodRentDraft, setPeriodRentDraft] = useState<string | null>(null)
+  /** حاسبة اختيارية: سعر يوم × المدة → إيجار المدة · بلا تخزين مستقل */
+  const [dailyCalcDraft, setDailyCalcDraft] = useState('')
 
   const loadVehicles = useCallback(async (starts?: string, ends?: string, preferredId?: number) => {
     const params = new URLSearchParams()
@@ -216,6 +218,7 @@ export function NewContractProvider({ children }: { children: ReactNode }) {
     setNewCustomer(emptyCustomer)
     setAccessoryIds([])
     setPeriodRentDraft(null)
+    setDailyCalcDraft('')
     setLockedVehicleId(opts?.vehicleId)
     setForm({
       ...emptyForm,
@@ -445,10 +448,37 @@ export function NewContractProvider({ children }: { children: ReactNode }) {
     return Number(form.daily_rate || 0)
   }, [rentTier, form.daily_rate, form.half_monthly_rate, form.monthly_rate])
 
-  // حقل «إيجار المدة» يعرض المحسوب؛ مسودة أثناء الكتابة حتى لا تقفز القيمة مع كل رقم.
+  // إعادة تطبيق حاسبة سعر اليوم عند تغيّر المدة/الشريحة؛ وإلا صفّر مسودة إيجار المدة.
   useEffect(() => {
-    setPeriodRentDraft(null)
-  }, [estimatedDays, form.vehicle_id, rentTier])
+    if (!dailyCalcDraft.trim()) {
+      setPeriodRentDraft(null)
+      return
+    }
+    const daily = Number(dailyCalcDraft)
+    if (!Number.isFinite(daily) || daily < 1 || estimatedDays < 1) {
+      setPeriodRentDraft(null)
+      return
+    }
+    const period = Math.round(daily * estimatedDays)
+    setPeriodRentDraft(String(period))
+    const unit = unitRateFromPeriodRent(estimatedDays, rentTier, period)
+    setForm((prev) => {
+      if (rentTier === 'daily') {
+        return {
+          ...prev,
+          daily_rate: String(daily),
+          half_monthly_rate: String(Math.round(daily * HALF_MONTHLY_FACTOR)),
+          monthly_rate: String(Math.round(daily * MONTHLY_FACTOR)),
+        }
+      }
+      if (rentTier === 'half_monthly') {
+        return { ...prev, daily_rate: String(daily), half_monthly_rate: String(unit) }
+      }
+      return { ...prev, daily_rate: String(daily), monthly_rate: String(unit) }
+    })
+    // dailyCalcDraft يُدار يدوياً عبر applyDailyCalc؛ هنا فقط إعادة الضرب عند تغيّر الأيام
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [estimatedDays, rentTier])
 
   const periodRentFieldValue = periodRentDraft ?? (rentEstimate > 0 ? String(rentEstimate) : '')
   const periodRentFieldError =
@@ -458,7 +488,38 @@ export function NewContractProvider({ children }: { children: ReactNode }) {
         ? errors.half_monthly_rate
         : errors.monthly_rate
 
+  function applyDailyCalc(raw: string) {
+    setDailyCalcDraft(raw)
+    if (raw.trim() === '') {
+      setPeriodRentDraft(null)
+      const v = vehicles.find((x) => String(x.id) === form.vehicle_id)
+      if (v) setForm(applyVehicleDefaults(v, form))
+      return
+    }
+    const daily = Number(raw)
+    if (!Number.isFinite(daily) || daily < 0 || estimatedDays < 1) return
+    if (daily < 1) return
+    const period = Math.round(daily * estimatedDays)
+    setPeriodRentDraft(String(period))
+    const unit = unitRateFromPeriodRent(estimatedDays, rentTier, period)
+    if (rentTier === 'daily') {
+      setForm({
+        ...form,
+        daily_rate: String(daily),
+        half_monthly_rate: String(Math.round(daily * HALF_MONTHLY_FACTOR)),
+        monthly_rate: String(Math.round(daily * MONTHLY_FACTOR)),
+      })
+      return
+    }
+    if (rentTier === 'half_monthly') {
+      setForm({ ...form, daily_rate: String(daily), half_monthly_rate: String(unit) })
+      return
+    }
+    setForm({ ...form, daily_rate: String(daily), monthly_rate: String(unit) })
+  }
+
   function applyPeriodRentEdit(raw: string) {
+    setDailyCalcDraft('')
     setPeriodRentDraft(raw)
     const period = Number(raw)
     if (!Number.isFinite(period) || period < 0 || estimatedDays < 1) return
@@ -608,6 +669,8 @@ export function NewContractProvider({ children }: { children: ReactNode }) {
             onChange={(e) => {
               const id = e.target.value
               const v = vehicles.find((x) => String(x.id) === id)
+              setDailyCalcDraft('')
+              setPeriodRentDraft(null)
               setForm(applyVehicleDefaults(v, { ...form, vehicle_id: id }))
               setAccessoryIds((v?.accessories || []).map((a) => a.id))
             }}
@@ -618,14 +681,26 @@ export function NewContractProvider({ children }: { children: ReactNode }) {
               حدد بداية ونهاية الحجز أولاً لعرض إيجار المدة حسب شريحة التسعير.
             </p>
           ) : (
-            <MoneyField
-              label="إيجار المدة"
-              required
-              value={periodRentFieldValue}
-              error={periodRentFieldError}
-              onChange={(e) => applyPeriodRentEdit(e.target.value)}
-              hint={tierBasisHint(rentTier, tierUnitRate, estimatedDays)}
-            />
+            <>
+              <MoneyField
+                label="سعر اليوم"
+                value={dailyCalcDraft}
+                onChange={(e) => applyDailyCalc(e.target.value)}
+                hint={`اختياري — حاسبة فقط: يُضرب في ${estimatedDays} يوم ويملأ إيجار المدة · لا يغيّر بطاقة العربية · اتركه فارغاً إن السعر حسب الشريحة`}
+              />
+              <MoneyField
+                label="إيجار المدة"
+                required
+                value={periodRentFieldValue}
+                error={periodRentFieldError}
+                onChange={(e) => applyPeriodRentEdit(e.target.value)}
+                hint={
+                  dailyCalcDraft.trim()
+                    ? `محسوب من سعر اليوم ${formatMoney(Number(dailyCalcDraft))} × ${estimatedDays} يوم`
+                    : tierBasisHint(rentTier, tierUnitRate, estimatedDays)
+                }
+              />
+            </>
           )}
           <MoneyField
             label="التأمين النقدي المتفق"

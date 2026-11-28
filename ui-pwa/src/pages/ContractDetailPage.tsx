@@ -105,6 +105,9 @@ export function ContractDetailPage() {
       <span>{vehicleLabel}</span>
     </span>
   ) : '—'
+  const catalogDaily = row.vehicle?.daily_rate != null ? Number(row.vehicle.daily_rate) : null
+  const frozenDaily = Number(row.frozen_daily_rate || 0)
+  const dailyRateAdjusted = catalogDaily != null && catalogDaily > 0 && frozenDaily > 0 && frozenDaily !== catalogDaily
   const ledger = row.ledger
   const inspections = row.inspections ?? []
   const payments = row.payments ?? []
@@ -229,11 +232,14 @@ export function ContractDetailPage() {
                 : row.frozen_daily_rate,
             format: 'money',
             icon: <IconCash size={16} />,
-            hint: row.rent_basis === 'half_monthly' || row.rent_basis === 'weekly'
-              ? 'أيام الزيادة = نص الشهر ÷ 15'
-              : row.rent_basis === 'monthly'
-                ? 'أيام الزيادة = الشهري ÷ 30'
-                : 'الشريحة حسب المدة: ١–١٠ يومي · ١١–٢٠ نص شهري · ٢١+ شهري',
+            tone: dailyRateAdjusted ? 'warning' : undefined,
+            hint: dailyRateAdjusted
+              ? `سعر اليوم المثبّت معدّل: ${formatMoney(frozenDaily)} (العربية ${formatMoney(catalogDaily!)})`
+              : row.rent_basis === 'half_monthly' || row.rent_basis === 'weekly'
+                ? 'أيام الزيادة = نص الشهر ÷ 15'
+                : row.rent_basis === 'monthly'
+                  ? 'أيام الزيادة = الشهري ÷ 30'
+                  : 'الشريحة حسب المدة: ١–١٠ يومي · ١١–٢٠ نص شهري · ٢١+ شهري',
           },
           { id: 'deposit', label: 'تأمين محتجز', value: ledger?.deposit_held ?? 0, format: 'money', tone: 'info', icon: <IconWallet size={16} /> },
           { id: 'total', label: 'إجمالي العقد', value: ledger?.contract_total ?? row.final_total ?? 0, format: 'money', icon: <IconClipboard size={16} /> },
@@ -285,6 +291,18 @@ export function ContractDetailPage() {
             },
             { label: 'النهاية الفعلية', value: row.actual_ends_at ? formatDate(row.actual_ends_at) : '—' },
             { label: 'التأمين المتفق', value: formatDepositAmount(row.frozen_agreed_deposit || 0, row.frozen_deposit_currency) },
+            {
+              label: 'سعر اليوم المثبّت',
+              value: dailyRateAdjusted
+                ? `${formatMoney(frozenDaily)} · معدّل عن سعر العربية ${formatMoney(catalogDaily!)}`
+                : formatMoney(frozenDaily),
+            },
+            {
+              label: 'إيجار المدة',
+              value: row.period_rent != null && Number(row.period_rent) > 0
+                ? formatMoney(row.period_rent)
+                : 'يُحسب من الأسعار المجمّدة حتى الإقفال',
+            },
             {
               label: 'بدل الكيلومتر اليومي',
               value: row.frozen_daily_km_allowance != null

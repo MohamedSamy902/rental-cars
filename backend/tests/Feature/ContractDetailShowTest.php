@@ -83,6 +83,8 @@ class ContractDetailShowTest extends TestCase
             ->assertJsonPath('data.number', 'C-DET-4')
             ->assertJsonPath('data.customer.full_name', 'عميل التفاصيل')
             ->assertJsonPath('data.vehicle.plate', 'د ت 11')
+            ->assertJsonPath('data.vehicle.daily_rate', 500)
+            ->assertJsonPath('data.frozen_daily_rate', 500)
             ->assertJsonPath('data.return_km_basis.prior_driven_km', 0)
             ->assertJsonPath('data.return_km_basis.segment_start_odometer', 0)
             ->assertJsonStructure([
