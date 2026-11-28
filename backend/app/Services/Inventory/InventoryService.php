@@ -17,15 +17,42 @@ class InventoryService
     public function __construct(private readonly AccountingService $accounting) {}
 
     /**
+     * إنشاء صنف؛ إن وُجدت كمية افتتاحية تُنشأ دفعة إدخال في نفس المعاملة.
+     *
      * @param  array<string, mixed>  $data
+     * @param  array{quantity?: int, unit_cost?: int, received_on?: string, supplier?: string|null, from_petty_cash?: bool, petty_cash_employee_id?: int|null, payment_method?: string|null, reference?: string|null, notes?: string|null}|null  $opening
      */
-    public function storeItem(array $data): InventoryItem
+    public function storeItem(array $data, ?array $opening = null, ?int $userId = null): InventoryItem
     {
-        if (empty($data['code'])) {
-            $data['code'] = $this->nextCode();
-        }
+        return DB::transaction(function () use ($data, $opening, $userId) {
+            if (empty($data['code'])) {
+                $data['code'] = $this->nextCode();
+            }
 
-        return InventoryItem::query()->create($data);
+            $item = InventoryItem::query()->create($data);
+
+            $qty = (int) ($opening['quantity'] ?? 0);
+            if ($qty > 0) {
+                $unitCost = (int) ($opening['unit_cost'] ?? 0);
+                if ($unitCost < 1) {
+                    throw new DomainException('سعر الوحدة مطلوب ويجب أن يكون أكبر من صفر عند إدخال الكمية.');
+                }
+                $this->receiveBatch([
+                    'inventory_item_id' => $item->id,
+                    'received_on' => $opening['received_on'] ?? now()->toDateString(),
+                    'quantity' => $qty,
+                    'unit_cost' => $unitCost,
+                    'supplier' => $opening['supplier'] ?? null,
+                    'from_petty_cash' => (bool) ($opening['from_petty_cash'] ?? false),
+                    'petty_cash_employee_id' => $opening['petty_cash_employee_id'] ?? null,
+                    'payment_method' => $opening['payment_method'] ?? null,
+                    'reference' => $opening['reference'] ?? null,
+                    'notes' => $opening['notes'] ?? null,
+                ], $userId);
+            }
+
+            return $item->fresh(['batches']) ?? $item;
+        });
     }
 
     /**
@@ -136,6 +163,18 @@ class InventoryService
         $rows->setCollection($rows->getCollection()->map(fn (InventoryItem $item) => $this->presentItem($item)));
 
         return $rows;
+    }
+
+    /**
+     * @return array<string, mixed>
+     */
+    public function present(InventoryItem $item): array
+    {
+        if (! $item->relationLoaded('batches')) {
+            $item->load('batches');
+        }
+
+        return $this->presentItem($item);
     }
 
     /**

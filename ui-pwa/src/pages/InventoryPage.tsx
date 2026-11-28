@@ -19,7 +19,17 @@ type Item = {
   is_low: boolean
 }
 
-const emptyItemForm = () => ({ code: '', name: '', category: 'زيوت', unit: 'لتر', reorder_level: '5' })
+const emptyItemForm = () => ({
+  code: '',
+  name: '',
+  category: 'زيوت',
+  unit: 'لتر',
+  reorder_level: '5',
+  quantity: '',
+  unit_cost: '',
+  supplier: '',
+  received_on: todayCivilIso(),
+})
 
 const columns: DataColumn<Item>[] = [
   {
@@ -108,6 +118,7 @@ export function InventoryPage() {
   function openEditItem(item: Item) {
     setEditingItem(item)
     setItemForm({
+      ...emptyItemForm(),
       code: item.code || '',
       name: item.name || '',
       category: item.category || 'زيوت',
@@ -118,22 +129,50 @@ export function InventoryPage() {
   }
 
   async function saveItem() {
+    if (!itemForm.name.trim()) {
+      toast.error('اسم الصنف مطلوب.')
+      return
+    }
+    if (!editingItem) {
+      const quantity = Number(itemForm.quantity)
+      const unitCost = Number(itemForm.unit_cost)
+      if (!Number.isFinite(quantity) || quantity < 1) {
+        toast.error('الكمية مطلوبة ويجب أن تكون ١ على الأقل.')
+        return
+      }
+      if (!Number.isFinite(unitCost) || unitCost < 1) {
+        toast.error('سعر الوحدة مطلوب ويجب أن يكون أكبر من صفر.')
+        return
+      }
+    }
     setSavingItem(true)
     try {
-      const payload = {
-        // Codes are system-owned — never send a manual/placeholder value on create.
-        ...(editingItem ? {} : {}),
-        name: itemForm.name,
-        category: itemForm.category,
-        unit: itemForm.unit,
-        reorder_level: Number(itemForm.reorder_level),
-      }
       if (editingItem) {
-        await api(`/inventory/items/${editingItem.id}`, { method: 'PUT', json: payload })
+        await api(`/inventory/items/${editingItem.id}`, {
+          method: 'PUT',
+          json: {
+            name: itemForm.name,
+            category: itemForm.category,
+            unit: itemForm.unit,
+            reorder_level: Number(itemForm.reorder_level),
+          },
+        })
         toast.success('تم تحديث الصنف.')
       } else {
-        await api('/inventory/items', { method: 'POST', json: payload })
-        toast.success('تم إضافة الصنف.')
+        await api('/inventory/items', {
+          method: 'POST',
+          json: {
+            name: itemForm.name,
+            category: itemForm.category,
+            unit: itemForm.unit,
+            reorder_level: Number(itemForm.reorder_level),
+            quantity: Number(itemForm.quantity),
+            unit_cost: Number(itemForm.unit_cost),
+            received_on: itemForm.received_on || todayCivilIso(),
+            supplier: itemForm.supplier || undefined,
+          },
+        })
+        toast.success('تم إضافة الصنف بالكمية.')
       }
       setOpenItem(false)
       setEditingItem(null)
@@ -182,16 +221,16 @@ export function InventoryPage() {
     <div className="rpm-stack">
       <PageHeader
         title="المخزون"
-        subtitle="صرف بالأقدم أولاً من أمر الشغل — بلا سند صرف منفصل"
+        subtitle="أضف الكمية مع الصنف · عند الصيانة من المخزون تُخصم الكمية تلقائياً (الأقدم أولاً)"
         action={
           <div style={{ display: 'flex', gap: '0.5rem' }}>
-            <Button variant="secondary" onClick={() => setOpenBatch(true)}>إدخال دفعة</Button>
-            <Button onClick={openCreateItem}>صنف جديد</Button>
+            <Button variant="secondary" onClick={() => setOpenBatch(true)}>زيادة كمية</Button>
+            <Button onClick={openCreateItem}>صنف + كمية</Button>
           </div>
         }
         mobileFab
       />
-      <Fab label="صنف جديد" onClick={openCreateItem} />
+      <Fab label="صنف + كمية" onClick={openCreateItem} />
       <FilterBar
         search={search}
         onSearchChange={setSearch}
@@ -216,16 +255,16 @@ export function InventoryPage() {
           },
           {
             id: 'batch',
-            label: 'إدخال دفعة لهذا الصنف',
+            label: 'زيادة كمية لهذا الصنف',
             icon: <IconBox size={16} />,
             onSelect: () => {
-              setBatchForm((f) => ({ ...f, inventory_item_id: String(i.id) }))
+              setBatchForm((f) => ({ ...f, inventory_item_id: String(i.id), quantity: '', unit_cost: '', supplier: '' }))
               setOpenBatch(true)
             },
           },
         ]}
         emptyTitle="لا أصناف بعد"
-        emptyDescription="أضف صنفاً ثم أدخل أول دفعة لبدء الصرف بالأقدم أولاً."
+        emptyDescription="أضف صنفاً مع الكمية وسعر الوحدة. عند استخدامه في أمر صيانة من المخزون تُخصم الكمية تلقائياً."
         serverPagination={{
           page: meta.current_page,
           lastPage: meta.last_page,
@@ -237,11 +276,11 @@ export function InventoryPage() {
 
       <Sheet
         open={openItem}
-        title={editingItem ? 'تعديل صنف المخزون' : 'صنف مخزون'}
+        title={editingItem ? 'تعديل صنف المخزون' : 'صنف مخزون + كمية'}
         onClose={() => { setOpenItem(false); setEditingItem(null) }}
         footer={
           <>
-            <Button loading={savingItem} onClick={() => void saveItem()}>{editingItem ? 'حفظ التعديلات' : 'حفظ'}</Button>
+            <Button loading={savingItem} onClick={() => void saveItem()}>{editingItem ? 'حفظ التعديلات' : 'حفظ بالصنف والكمية'}</Button>
             <Button variant="secondary" onClick={() => { setOpenItem(false); setEditingItem(null) }}>إلغاء</Button>
           </>
         }
@@ -258,20 +297,54 @@ export function InventoryPage() {
           <TextField label="التصنيف" required value={itemForm.category} onChange={(e) => setItemForm({ ...itemForm, category: e.target.value })} />
           <TextField label="وحدة القياس" required value={itemForm.unit} onChange={(e) => setItemForm({ ...itemForm, unit: e.target.value })} />
           <NumberField label="حد تنبيه النقص" required value={itemForm.reorder_level} onChange={(e) => setItemForm({ ...itemForm, reorder_level: e.target.value })} />
+          {!editingItem ? (
+            <>
+              <NumberField
+                label="الكمية"
+                required
+                value={itemForm.quantity}
+                hint="تُسجَّل كرصيد افتتاحي للصنف"
+                onChange={(e) => setItemForm({ ...itemForm, quantity: e.target.value })}
+              />
+              <MoneyField
+                label="سعر الوحدة"
+                required
+                value={itemForm.unit_cost}
+                hint="يُستخدم عند الخصم من أمر الصيانة"
+                onChange={(e) => setItemForm({ ...itemForm, unit_cost: e.target.value })}
+              />
+              <TextField
+                label="تاريخ الإدخال"
+                required
+                type="date"
+                value={itemForm.received_on}
+                onChange={(e) => setItemForm({ ...itemForm, received_on: e.target.value })}
+              />
+              <TextField
+                label="المورد (اختياري)"
+                value={itemForm.supplier}
+                onChange={(e) => setItemForm({ ...itemForm, supplier: e.target.value })}
+              />
+            </>
+          ) : (
+            <p className="rpm-muted" style={{ gridColumn: '1 / -1', margin: 0 }}>
+              لزيادة الرصيد استخدم «زيادة كمية». الخصم يتم تلقائياً عند صرف الصنف من أمر صيانة (من المخزون).
+            </p>
+          )}
         </div>
       </Sheet>
 
-      <Sheet open={openBatch} title="دفعة إدخال" onClose={() => setOpenBatch(false)} footer={<><Button onClick={() => void saveBatch()}>حفظ</Button><Button variant="secondary" onClick={() => setOpenBatch(false)}>إلغاء</Button></>}>
+      <Sheet open={openBatch} title="زيادة كمية" onClose={() => setOpenBatch(false)} footer={<><Button onClick={() => void saveBatch()}>حفظ</Button><Button variant="secondary" onClick={() => setOpenBatch(false)}>إلغاء</Button></>}>
         <div className="rpm-form-grid">
           <SelectField
             label="الصنف"
             required
-            options={rows.map((i) => ({ value: String(i.id), label: `${i.code} · ${i.name}` }))}
+            options={rows.map((i) => ({ value: String(i.id), label: `${i.code} · ${i.name} · متبقي ${i.remaining}` }))}
             value={batchForm.inventory_item_id}
             onChange={(e) => setBatchForm({ ...batchForm, inventory_item_id: e.target.value })}
           />
           <TextField label="التاريخ" required type="date" value={batchForm.received_on} onChange={(e) => setBatchForm({ ...batchForm, received_on: e.target.value })} />
-          <NumberField label="الكمية" required value={batchForm.quantity} onChange={(e) => setBatchForm({ ...batchForm, quantity: e.target.value })} />
+          <NumberField label="الكمية المضافة" required value={batchForm.quantity} onChange={(e) => setBatchForm({ ...batchForm, quantity: e.target.value })} />
           <MoneyField label="سعر الوحدة" required value={batchForm.unit_cost} onChange={(e) => setBatchForm({ ...batchForm, unit_cost: e.target.value })} />
           <TextField label="المورد (نص حر)" value={batchForm.supplier} onChange={(e) => setBatchForm({ ...batchForm, supplier: e.target.value })} />
         </div>
