@@ -40,21 +40,66 @@ class InventoryController extends Controller
             'reorder_level' => ['required', 'integer', 'min:0'],
             'location' => ['nullable', 'string'],
             'notes' => ['nullable', 'string'],
-        ], [], [
+            // كمية افتتاحية اختيارية في الـ API؛ الواجهة ترسلها دائماً مع سعر الوحدة.
+            'quantity' => ['nullable', 'integer', 'min:1'],
+            'unit_cost' => ['nullable', 'integer', 'min:1', 'required_with:quantity'],
+            'received_on' => ['nullable', 'date'],
+            'supplier' => ['nullable', 'string'],
+            'payment_method' => ['nullable', 'string'],
+            'from_petty_cash' => ['nullable', 'boolean'],
+            'petty_cash_employee_id' => ['nullable', 'integer', 'exists:employees,id', 'required_if:from_petty_cash,true,1'],
+        ], [
+            'quantity.min' => 'الكمية يجب أن تكون ١ على الأقل.',
+            'unit_cost.required_with' => 'سعر الوحدة مطلوب عند إدخال الكمية.',
+            'unit_cost.min' => 'سعر الوحدة مطلوب ويجب أن يكون أكبر من صفر.',
+            'petty_cash_employee_id.required_if' => 'شراء المخزون من العهدة يتطلب تحديد الموظف.',
+        ], [
             'code' => 'الكود',
             'name' => 'الاسم',
             'category' => 'التصنيف',
             'unit' => 'وحدة القياس',
             'reorder_level' => 'حد التنبيه',
+            'quantity' => 'الكمية',
+            'unit_cost' => 'سعر الوحدة',
+            'petty_cash_employee_id' => 'موظف العهدة',
         ]);
 
         if (array_key_exists('code', $data) && ($data['code'] === null || $data['code'] === '')) {
             unset($data['code']);
         }
 
-        $item = $this->inventory->storeItem($data);
+        $opening = null;
+        if (! empty($data['quantity'])) {
+            $opening = [
+                'quantity' => (int) $data['quantity'],
+                'unit_cost' => (int) $data['unit_cost'],
+                'received_on' => $data['received_on'] ?? now()->toDateString(),
+                'supplier' => $data['supplier'] ?? null,
+                'payment_method' => $data['payment_method'] ?? null,
+                'from_petty_cash' => (bool) ($data['from_petty_cash'] ?? false),
+                'petty_cash_employee_id' => $data['petty_cash_employee_id'] ?? null,
+            ];
+        }
+        unset(
+            $data['quantity'],
+            $data['unit_cost'],
+            $data['received_on'],
+            $data['supplier'],
+            $data['payment_method'],
+            $data['from_petty_cash'],
+            $data['petty_cash_employee_id'],
+        );
 
-        return response()->json(['data' => $item, 'message' => 'تم إضافة الصنف.'], 201);
+        try {
+            $item = $this->inventory->storeItem($data, $opening, $request->user()?->id);
+        } catch (\DomainException $e) {
+            return response()->json(['message' => $e->getMessage()], 422);
+        }
+
+        return response()->json([
+            'data' => $this->inventory->present($item->load('batches')),
+            'message' => $opening ? 'تم إضافة الصنف مع الكمية.' : 'تم إضافة الصنف.',
+        ], 201);
     }
 
     public function updateItem(Request $request, InventoryItem $item): JsonResponse
