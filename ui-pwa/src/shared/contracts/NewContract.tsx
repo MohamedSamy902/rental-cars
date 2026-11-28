@@ -176,10 +176,24 @@ export function NewContractProvider({ children }: { children: ReactNode }) {
   const searchVehicles = useCallback(async (q: string) => {
     setVehicleSearching(true)
     try {
-      const params = new URLSearchParams({ per_page: '30' })
+      // نفس مصدر التوفر المستخدم بعد الاختيار (recommend) — ممنوع /vehicles بلا status
+      // وإلا تظهر عربيات محجوزة ثم تُرفض فور الاختيار.
+      if (form.starts_at && form.planned_ends_at) {
+        const params = new URLSearchParams()
+        params.set('from', toApiDateTime(form.starts_at))
+        params.set('to', toApiDateTime(form.planned_ends_at))
+        const v = await api<{ data: Vehicle[] }>(`/vehicles/recommend?${params}`)
+        const needle = q.trim().toLowerCase()
+        setVehicles(
+          needle
+            ? v.data.filter((x) =>
+              `${x.plate} ${x.brand} ${x.model}`.toLowerCase().includes(needle))
+            : v.data,
+        )
+        return
+      }
+      const params = new URLSearchParams({ per_page: '30', status: 'available' })
       if (q) params.set('search', q)
-      if (form.starts_at) params.set('from', toApiDateTime(form.starts_at))
-      if (form.planned_ends_at) params.set('to', toApiDateTime(form.planned_ends_at))
       const v = await api<{ data: Vehicle[] }>(`/vehicles?${params}`)
       setVehicles(v.data)
     } finally {
@@ -257,20 +271,41 @@ export function NewContractProvider({ children }: { children: ReactNode }) {
       .catch((e) => toast.error((e as ApiError).message))
   }, [applyVehicleDefaults, loadVehicles, toast])
 
+  // إعادة التصفية عند تغيّر الفترة فقط — ليس عند كل اختيار عربية (كان يرفض الاختيار خطأً).
   useEffect(() => {
     if (!open) return
     if (!form.starts_at || !form.planned_ends_at) return
+    const starts = form.starts_at
+    const ends = form.planned_ends_at
+    const selectedId = form.vehicle_id
     const handle = window.setTimeout(() => {
-      void loadVehicles(form.starts_at, form.planned_ends_at, lockedVehicleId).then((list) => {
-        if (form.vehicle_id && !list.some((v) => String(v.id) === form.vehicle_id) && Number(form.vehicle_id) !== lockedVehicleId) {
-          setForm((f) => ({ ...f, vehicle_id: '', daily_rate: '', deposit: '', deposit_currency: DEFAULT_DEPOSIT_CURRENCY, odometer: '' }))
+      void loadVehicles(starts, ends, lockedVehicleId).then((list) => {
+        if (
+          selectedId
+          && !list.some((v) => String(v.id) === selectedId)
+          && Number(selectedId) !== lockedVehicleId
+        ) {
+          setForm((f) => ({
+            ...f,
+            vehicle_id: '',
+            daily_rate: '',
+            half_monthly_rate: '',
+            monthly_rate: '',
+            deposit: '',
+            deposit_currency: DEFAULT_DEPOSIT_CURRENCY,
+            odometer: '',
+          }))
           setAccessoryIds([])
+          setDailyCalcDraft('')
+          setPeriodRentDraft(null)
           toast.info('العربية المختارة غير متاحة في هذه الفترة — اختر عربية أخرى.')
         }
       })
     }, 350)
     return () => window.clearTimeout(handle)
-  }, [open, form.starts_at, form.planned_ends_at, form.vehicle_id, loadVehicles, lockedVehicleId, toast])
+    // form.vehicle_id يُلتقط عند تغيّر التواريخ فقط للتحقق — لا يُعاد تشغيل الأثر عند الاختيار
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [open, form.starts_at, form.planned_ends_at, loadVehicles, lockedVehicleId, toast])
 
   function close() {
     setOpen(false)
