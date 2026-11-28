@@ -315,9 +315,9 @@ export function InventoryPage() {
             required
             value={itemForm.category}
             options={categoryOptions}
-            hint="اختر من القائمة أو أضف تصنيفاً غير موجود"
-            addLabel="تصنيف غير موجود في القائمة"
-            addHint="مثال: إضاءة · تكييف"
+            hint="اضغط تصنيفاً جاهزاً، أو أضف تصنيفاً غير موجود بالأسفل"
+            addLabel="تصنيف غير موجود"
+            addHint="مثال: إضاءة · تكييف — ثم إضافة"
             onChange={(category) => setItemForm({ ...itemForm, category })}
             onOptionAdded={(category) => setCategoryOptions((prev) => (prev.includes(category) ? prev : [...prev, category]))}
           />
@@ -326,9 +326,9 @@ export function InventoryPage() {
             required
             value={itemForm.unit}
             options={unitOptions}
-            hint="اختر من القائمة أو أضف وحدة غير موجودة"
-            addLabel="وحدة غير موجودة في القائمة"
-            addHint="مثال: شريط · علبة صغيرة"
+            hint="اضغط وحدة جاهزة، أو أضف وحدة غير موجودة بالأسفل"
+            addLabel="وحدة غير موجودة"
+            addHint="مثال: شريط · علبة صغيرة — ثم إضافة"
             onChange={(unit) => setItemForm({ ...itemForm, unit })}
             onOptionAdded={(unit) => setUnitOptions((prev) => (prev.includes(unit) ? prev : [...prev, unit]))}
           />
