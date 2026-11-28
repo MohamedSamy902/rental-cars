@@ -13,7 +13,7 @@ import { useQueryTab } from '@/shared/lib/useQueryTab'
 import {
   Button, BackNavButton, StatusPill, Sheet, AttentionDot,
   TextField, NumberField, SelectField, TextAreaField, SwitchField, MediaUpload, AuthMediaImage,
-  DateField,
+  DateField, MediaLightbox, useMediaLightbox,
   useToast, SkeletonBlock, ErrorState, QrCode, PhoneActions,
   type AttentionTone,
 } from '@/shared/ui'
@@ -334,6 +334,7 @@ export function VehicleDetailPage() {
   const toast = useToast()
   const { can } = useAuth()
   const { openNewContract } = useNewContract()
+  const photoLightbox = useMediaLightbox()
   const vehicleId = Number(id)
   const canUpdateVehicle = can('vehicles.update')
 
@@ -1397,7 +1398,14 @@ export function VehicleDetailPage() {
         <div className="vd-photos__grid">
           {galleryPhotos.map((m) => (
             <figure key={m.id} className="vd-photo-card">
-              <AuthMediaImage src={m.url} alt={m.original_name} className="vd-photo-card__img" />
+              <button
+                type="button"
+                className="vd-photo-card__zoom"
+                aria-label={`تكبير ${m.original_name}`}
+                onClick={() => photoLightbox.open(m.url, m.original_name)}
+              >
+                <AuthMediaImage src={m.url} alt={m.original_name} className="vd-photo-card__img" />
+              </button>
               <figcaption className="vd-photo-card__cap">{m.original_name}</figcaption>
             </figure>
           ))}
@@ -1735,9 +1743,14 @@ export function VehicleDetailPage() {
             </div>
             <div className="vd-plate-row">
               {primaryPhoto ? (
-                <div className="vd-hero-photo" aria-label="الصورة الأساسية للعربية">
+                <button
+                  type="button"
+                  className="vd-hero-photo vd-hero-photo--zoom"
+                  aria-label="تكبير الصورة الأساسية للعربية"
+                  onClick={() => photoLightbox.open(primaryPhoto.url, primaryPhoto.original_name)}
+                >
                   <AuthMediaImage src={primaryPhoto.url} alt={primaryPhoto.original_name} className="vd-hero-photo__img" />
-                </div>
+                </button>
               ) : (
                 <div className="vd-hero-photo vd-hero-photo--empty" aria-hidden="true">
                   بدون صورة
@@ -1992,6 +2005,12 @@ export function VehicleDetailPage() {
           </div>
         ) : null}
       </Sheet>
+      <MediaLightbox
+        open={photoLightbox.isOpen}
+        src={photoLightbox.src}
+        alt={photoLightbox.alt}
+        onClose={photoLightbox.close}
+      />
     </div>
   )
 }
