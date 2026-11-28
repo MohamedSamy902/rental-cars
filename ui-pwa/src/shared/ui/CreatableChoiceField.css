@@ -4,15 +4,51 @@
   grid-column: 1 / -1;
 }
 
+.rpm-creatable-choice__chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.45rem;
+}
+
+.rpm-creatable-choice__chip {
+  border: 1px solid var(--border, #d6dde8);
+  background: #fff;
+  color: var(--text, #0f172a);
+  border-radius: 999px;
+  padding: 0.5rem 0.85rem;
+  font-size: 0.9rem;
+  font-weight: 700;
+  cursor: pointer;
+  line-height: 1.3;
+  min-height: 2.5rem;
+}
+
+.rpm-creatable-choice__chip.is-active {
+  border-color: var(--accent, #0f766e);
+  background: color-mix(in srgb, var(--accent, #0f766e) 14%, #fff);
+  color: color-mix(in srgb, var(--accent, #0f766e) 70%, #0f172a);
+}
+
+.rpm-creatable-choice__chip.is-custom {
+  border-style: dashed;
+}
+
+.rpm-creatable-choice__chip:disabled {
+  opacity: 0.55;
+  cursor: not-allowed;
+}
+
 .rpm-creatable-choice__add {
   display: grid;
   grid-template-columns: minmax(0, 1fr) auto;
   gap: 0.65rem;
-  align-items: end;
+  align-items: start;
 }
 
+/* Align «إضافة» with the input control (below the field label). */
 .rpm-creatable-choice__add > button {
-  min-height: 2.75rem;
+  margin-block-start: calc(0.9rem * 1.35 + 0.35rem);
+  min-height: 44px;
   white-space: nowrap;
 }
 
@@ -22,6 +58,11 @@
   }
 
   .rpm-creatable-choice__add > button {
+    margin-block-start: 0;
     width: 100%;
   }
+}
+
+[data-theme='dark'] .rpm-creatable-choice__chip {
+  background: color-mix(in srgb, var(--surface, #111827) 92%, #fff);
 }

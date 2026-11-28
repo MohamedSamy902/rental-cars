@@ -1,7 +1,6 @@
 import { useMemo, useState } from 'react'
 import { Button } from './Button'
-import { SelectField, type SelectOption } from './SelectField'
-import { TextField } from './Field'
+import { FieldShell, TextField } from './Field'
 import './CreatableChoiceField.css'
 
 type Props = {
@@ -27,10 +26,10 @@ export function CreatableChoiceField({
   onOptionAdded,
   required,
   error,
-  hint,
+  hint = 'اضغط اختياراً من القائمة، أو أضف خياراً غير موجود',
   disabled,
   addLabel = 'خيار غير موجود في القائمة',
-  addHint = 'اكتب الاسم ثم اضغط إضافة ليظهر في الاختيارات',
+  addHint = 'اكتب الاسم ثم اضغط إضافة',
 }: Props) {
   const [draft, setDraft] = useState('')
   const [localExtra, setLocalExtra] = useState<string[]>([])
@@ -44,11 +43,9 @@ export function CreatableChoiceField({
     return [...set]
   }, [options, localExtra, value])
 
-  const selectOptions: SelectOption[] = merged.map((o) => ({ value: o, label: o }))
-
   function addCustom() {
     const next = draft.trim()
-    if (!next) return
+    if (!next || disabled) return
     if (!merged.includes(next)) {
       setLocalExtra((prev) => [...prev, next])
       onOptionAdded?.(next)
@@ -59,17 +56,27 @@ export function CreatableChoiceField({
 
   return (
     <div className="rpm-creatable-choice">
-      <SelectField
-        label={label}
-        required={required}
-        error={error}
-        hint={hint}
-        disabled={disabled}
-        value={value}
-        options={selectOptions}
-        placeholder="اختر…"
-        onChange={(e) => onChange(e.target.value)}
-      />
+      <FieldShell label={label} required={required} error={error} hint={hint}>
+        <div className="rpm-creatable-choice__chips" role="listbox" aria-label={label} aria-disabled={disabled || undefined}>
+          {merged.map((opt) => {
+            const active = value === opt
+            const isCustom = !options.includes(opt)
+            return (
+              <button
+                key={opt}
+                type="button"
+                role="option"
+                aria-selected={active}
+                disabled={disabled}
+                className={`rpm-creatable-choice__chip${active ? ' is-active' : ''}${isCustom ? ' is-custom' : ''}`}
+                onClick={() => onChange(opt)}
+              >
+                {opt}
+              </button>
+            )
+          })}
+        </div>
+      </FieldShell>
       {!disabled ? (
         <div className="rpm-creatable-choice__add">
           <TextField
