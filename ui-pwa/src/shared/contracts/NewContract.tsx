@@ -147,15 +147,24 @@ export function NewContractProvider({ children }: { children: ReactNode }) {
     const path = qs ? `/vehicles/recommend?${qs}` : '/vehicles/recommend'
     try {
       const v = await api<{ data: Vehicle[] }>(path)
-      setVehicles(v.data)
-      if (preferredId && !v.data.some((x) => x.id === preferredId)) {
-        const fallback = await api<{ data: Vehicle[] }>(`/vehicles?per_page=30&search=`).catch(() => ({ data: [] as Vehicle[] }))
-        const found = fallback.data.find((x) => x.id === preferredId)
-        if (found) setVehicles((prev) => [{ ...found }, ...prev.filter((p) => p.id !== found.id)])
+      let rows = v.data
+      // عربية مقفولة من سياق (صفحة العربية) فقط — بلا حقن من قائمة غير مفلترة
+      if (preferredId && !rows.some((x) => x.id === preferredId)) {
+        try {
+          const one = await api<{ data: Vehicle }>(`/vehicles/${preferredId}`)
+          if (one.data) rows = [{ ...one.data }, ...rows.filter((p) => p.id !== one.data.id)]
+        } catch {
+          /* تجاهل — تبقى قائمة المتاح فقط */
+        }
       }
-      return v.data
+      setVehicles(rows)
+      return rows
     } catch {
-      const fallback = await api<{ data: Vehicle[] }>('/vehicles?per_page=30')
+      // نفس قواعد التوفر؛ ممنوع /vehicles بلا status
+      const fb = new URLSearchParams({ per_page: '50', status: 'available' })
+      if (starts) fb.set('from', toApiDateTime(starts))
+      if (ends) fb.set('to', toApiDateTime(ends))
+      const fallback = await api<{ data: Vehicle[] }>(`/vehicles?${fb}`)
       setVehicles(fallback.data)
       return fallback.data
     }
@@ -176,10 +185,24 @@ export function NewContractProvider({ children }: { children: ReactNode }) {
   const searchVehicles = useCallback(async (q: string) => {
     setVehicleSearching(true)
     try {
-      const params = new URLSearchParams({ per_page: '30' })
+      // نفس مصدر التوفر المستخدم بعد الاختيار (recommend) — ممنوع /vehicles بلا status
+      // وإلا تظهر عربيات محجوزة ثم تُرفض فور الاختيار.
+      if (form.starts_at && form.planned_ends_at) {
+        const params = new URLSearchParams()
+        params.set('from', toApiDateTime(form.starts_at))
+        params.set('to', toApiDateTime(form.planned_ends_at))
+        const v = await api<{ data: Vehicle[] }>(`/vehicles/recommend?${params}`)
+        const needle = q.trim().toLowerCase()
+        setVehicles(
+          needle
+            ? v.data.filter((x) =>
+              `${x.plate} ${x.brand} ${x.model}`.toLowerCase().includes(needle))
+            : v.data,
+        )
+        return
+      }
+      const params = new URLSearchParams({ per_page: '30', status: 'available' })
       if (q) params.set('search', q)
-      if (form.starts_at) params.set('from', toApiDateTime(form.starts_at))
-      if (form.planned_ends_at) params.set('to', toApiDateTime(form.planned_ends_at))
       const v = await api<{ data: Vehicle[] }>(`/vehicles?${params}`)
       setVehicles(v.data)
     } finally {
@@ -257,20 +280,45 @@ export function NewContractProvider({ children }: { children: ReactNode }) {
       .catch((e) => toast.error((e as ApiError).message))
   }, [applyVehicleDefaults, loadVehicles, toast])
 
+  // بعد اختيار الفترة: امسح القائمة القديمة فوراً ثم حمّل المتاح — حتى لا تُختار عربية من قائمة ما قبل الفلترة.
   useEffect(() => {
     if (!open) return
     if (!form.starts_at || !form.planned_ends_at) return
+    const starts = form.starts_at
+    const ends = form.planned_ends_at
+    setVehicles([])
+    setVehicleSearching(true)
     const handle = window.setTimeout(() => {
-      void loadVehicles(form.starts_at, form.planned_ends_at, lockedVehicleId).then((list) => {
-        if (form.vehicle_id && !list.some((v) => String(v.id) === form.vehicle_id) && Number(form.vehicle_id) !== lockedVehicleId) {
-          setForm((f) => ({ ...f, vehicle_id: '', daily_rate: '', deposit: '', deposit_currency: DEFAULT_DEPOSIT_CURRENCY, odometer: '' }))
-          setAccessoryIds([])
-          toast.info('العربية المختارة غير متاحة في هذه الفترة — اختر عربية أخرى.')
-        }
-      })
+      void loadVehicles(starts, ends, lockedVehicleId)
+        .then((list) => {
+          // اقرأ الاختيار الحالي عند وصول الرد (قد يكون المستخدم اختار أثناء التحميل)
+          setForm((f) => {
+            if (!f.vehicle_id) return f
+            if (Number(f.vehicle_id) === lockedVehicleId) return f
+            if (list.some((v) => String(v.id) === f.vehicle_id)) return f
+            setAccessoryIds([])
+            setDailyCalcDraft('')
+            setPeriodRentDraft(null)
+            toast.info('العربية المختارة غير متاحة في هذه الفترة — اختر عربية أخرى.')
+            return {
+              ...f,
+              vehicle_id: '',
+              daily_rate: '',
+              half_monthly_rate: '',
+              monthly_rate: '',
+              deposit: '',
+              deposit_currency: DEFAULT_DEPOSIT_CURRENCY,
+              odometer: '',
+            }
+          })
+        })
+        .finally(() => setVehicleSearching(false))
     }, 350)
-    return () => window.clearTimeout(handle)
-  }, [open, form.starts_at, form.planned_ends_at, form.vehicle_id, loadVehicles, lockedVehicleId, toast])
+    return () => {
+      window.clearTimeout(handle)
+      setVehicleSearching(false)
+    }
+  }, [open, form.starts_at, form.planned_ends_at, loadVehicles, lockedVehicleId, toast])
 
   function close() {
     setOpen(false)
@@ -656,9 +704,22 @@ export function NewContractProvider({ children }: { children: ReactNode }) {
           <SelectField
             label="العربية المتاحة في الفترة"
             required
-            hint={form.starts_at && form.planned_ends_at ? 'تُستبعد العربيات المحجوزة أو المؤجرة في نفس الفترة' : 'حدد فترة الحجز أولاً لتصفية المتاح'}
+            hint={
+              !(form.starts_at && form.planned_ends_at)
+                ? 'حدد فترة الحجز أولاً لتصفية المتاح'
+                : vehicleSearching
+                  ? 'جاري تصفية العربيات حسب الفترة…'
+                  : 'تُستبعد العربيات المحجوزة أو المؤجرة في نفس الفترة'
+            }
             options={[
-              { value: '', label: vehicles.length ? 'اختر عربية…' : 'لا عربيات متاحة في هذه الفترة' },
+              {
+                value: '',
+                label: vehicleSearching
+                  ? 'جاري التحميل…'
+                  : vehicles.length
+                    ? 'اختر عربية…'
+                    : 'لا عربيات متاحة في هذه الفترة',
+              },
               ...vehicles.map((v) => vehicleSelectOption(v)),
             ]}
             value={form.vehicle_id}
@@ -668,11 +729,20 @@ export function NewContractProvider({ children }: { children: ReactNode }) {
             searchPlaceholder="ابحث باللوحة أو الموديل…"
             onChange={(e) => {
               const id = e.target.value
+              if (!id) {
+                setForm({ ...form, vehicle_id: '', daily_rate: '', half_monthly_rate: '', monthly_rate: '', deposit: '', odometer: '' })
+                setAccessoryIds([])
+                return
+              }
               const v = vehicles.find((x) => String(x.id) === id)
+              if (!v) {
+                toast.info('العربية غير موجودة في قائمة المتاح لهذه الفترة — اختر من القائمة بعد التحميل.')
+                return
+              }
               setDailyCalcDraft('')
               setPeriodRentDraft(null)
               setForm(applyVehicleDefaults(v, { ...form, vehicle_id: id }))
-              setAccessoryIds((v?.accessories || []).map((a) => a.id))
+              setAccessoryIds((v.accessories || []).map((a) => a.id))
             }}
           />
 
