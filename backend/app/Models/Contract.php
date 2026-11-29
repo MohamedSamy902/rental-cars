@@ -14,7 +14,7 @@ class Contract extends Model
 
     protected $fillable = [
         'number', 'customer_id', 'vehicle_id', 'guarantor_customer_id', 'status',
-        'starts_at', 'planned_ends_at', 'actual_ends_at', 'approved_days', 'min_days',
+        'starts_at', 'planned_ends_at', 'actual_ends_at', 'approved_days', 'rental_day_basis', 'min_days',
         'frozen_daily_rate', 'rent_basis', 'frozen_half_monthly_rate', 'frozen_monthly_rate',
         'frozen_daily_km_allowance', 'frozen_excess_km_rate',
         'prepaid_excess_km', 'prepaid_excess_km_amount',

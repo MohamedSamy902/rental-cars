@@ -688,7 +688,12 @@ HTML;
             return 0;
         }
 
-        return $this->pricing->countRentalDays($start, $end);
+        return $this->pricing->countRentalDays(
+            $start,
+            $end,
+            null,
+            $this->pricing->normalizeDayBasis($contract->rental_day_basis ?? null),
+        );
     }
 
     private function invoiceNumber(string $contractNumber): string

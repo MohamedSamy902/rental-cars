@@ -55,6 +55,12 @@ class ContractLifecycleService
         return (int) $hours;
     }
 
+    /** عقود قديمة بلا عمود/قيمة → elapsed_24h (ك٫١). */
+    private function dayBasisFor(?Contract $contract): string
+    {
+        return $this->pricing->normalizeDayBasis($contract?->rental_day_basis);
+    }
+
     /**
      * @param  array<string, mixed>  $data
      */
@@ -121,10 +127,12 @@ class ContractLifecycleService
                 : ($vehicle->monthly_rate !== null
                     ? (int) $vehicle->monthly_rate
                     : (int) round($dailyRate * $monthlyFactor));
+            $dayBasis = ContractPricingService::DAY_BASIS_CALENDAR;
             $plannedDays = $this->pricing->countRentalDays(
                 Carbon::parse($data['starts_at']),
                 Carbon::parse($data['planned_ends_at']),
                 $this->fractionDayThreshold(),
+                $dayBasis,
             );
             $rentBasis = $this->pricing->resolveRentBasisFromDays($plannedDays);
             // بدل الكم وسعر الزيادة يُحدَّدان عند الإنشاء لأي منشئ (بلا صلاحية تجاوز السعر).
@@ -169,6 +177,7 @@ class ContractLifecycleService
                 'starts_at' => $data['starts_at'],
                 'planned_ends_at' => $data['planned_ends_at'],
                 'min_days' => $data['min_days'] ?? null,
+                'rental_day_basis' => $dayBasis,
                 'frozen_daily_rate' => $dailyRate,
                 'rent_basis' => $rentBasis,
                 'frozen_half_monthly_rate' => $halfMonthlyRate,
@@ -318,6 +327,7 @@ class ContractLifecycleService
                 $locked->starts_at,
                 $locked->planned_ends_at,
                 $this->fractionDayThreshold(),
+                $this->dayBasisFor($locked),
             );
 
             // ن٫٥ / RSD ٣٫٤: الأسعار المجمّدة عند الإنشاء تبقى بلا استثناء — لا تُستبدل بسعر العربية الحيّ.
@@ -427,6 +437,7 @@ class ContractLifecycleService
                     Carbon::parse($startsAt),
                     Carbon::parse($endsAt),
                     $this->fractionDayThreshold(),
+                    $this->dayBasisFor($locked),
                 ),
             );
 
@@ -833,15 +844,16 @@ class ContractLifecycleService
             ], $userId);
 
             $threshold = $this->fractionDayThreshold();
+            $dayBasis = $this->dayBasisFor($locked);
             $end = $returnedAt ?? now();
-            $days = $this->pricing->countRentalDays($locked->starts_at, $end, $threshold);
+            $days = $this->pricing->countRentalDays($locked->starts_at, $end, $threshold, $dayBasis);
             $minDays = (int) ($locked->frozen_min_days ?? $locked->min_days ?? 0);
             $billableDays = max($days, $minDays);
 
             $plannedEnd = $locked->planned_ends_at;
             $lateDays = 0;
             if ($end > $plannedEnd) {
-                $lateDays = $this->pricing->countLateDays($plannedEnd, $end, $threshold);
+                $lateDays = $this->pricing->countLateDays($plannedEnd, $end, $threshold, $dayBasis);
             }
 
             $rentBasis = $this->pricing->resolveRentBasisFromDays($billableDays);
@@ -1067,18 +1079,21 @@ class ContractLifecycleService
             );
 
             $threshold = $this->fractionDayThreshold();
+            $dayBasis = $this->dayBasisFor($locked);
             $previousDays = (int) ($locked->approved_days ?? 0);
             if ($previousDays < 1) {
                 $previousDays = $this->pricing->countRentalDays(
                     $locked->starts_at,
                     $currentEnd,
                     $threshold,
+                    $dayBasis,
                 );
             }
             $newDays = $this->pricing->countRentalDays(
                 $locked->starts_at,
                 $newEnd,
                 $threshold,
+                $dayBasis,
             );
             $previousBasis = $locked->rent_basis !== null ? (string) $locked->rent_basis : null;
             $normalizedPreviousBasis = $previousBasis !== null && $previousBasis !== ''
