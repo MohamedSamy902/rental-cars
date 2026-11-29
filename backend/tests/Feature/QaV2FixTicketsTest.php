@@ -55,7 +55,7 @@ class QaV2FixTicketsTest extends TestCase
             'customer_id' => $customer->id,
             'vehicle_id' => $vehicle->id,
             'starts_at' => '2026-01-30T00:00:00+02:00',
-            'planned_ends_at' => '2026-02-03T00:00:00+02:00',
+            'planned_ends_at' => '2026-02-03T00:00:00+02:00', // ٥ أيام تقويمية · توزيع زمني متساوٍ ٢+٢
             'daily_rate' => 100,
             'deposit' => 0,
             'odometer' => 1000,
@@ -70,12 +70,12 @@ class QaV2FixTicketsTest extends TestCase
         $this->postJson('/api/accounting/lock-month', ['year' => 2026, 'month' => 1])->assertOk();
         $jan = $this->getJson('/api/accounting/months/2026/1')->assertOk()->json('data');
         $this->assertTrue($jan['lock']['locked']);
-        $this->assertSame(200, $jan['summary']['rent_revenue']);
+        $this->assertSame(250, $jan['summary']['rent_revenue']);
         $this->assertNotEmpty($jan['rents']);
 
         $this->postJson('/api/accounting/lock-month', ['year' => 2026, 'month' => 2])->assertOk();
         $feb = $this->getJson('/api/accounting/months/2026/2')->assertOk()->json('data');
-        $this->assertSame(200, $feb['summary']['rent_revenue']);
+        $this->assertSame(250, $feb['summary']['rent_revenue']);
 
         $this->postJson('/api/accounting/lock-month', ['year' => 2026, 'month' => 1])->assertStatus(422);
         $rentRecogBefore = JournalEntry::query()->where('source', 'like', 'rent_recog:%')->count();
@@ -85,7 +85,7 @@ class QaV2FixTicketsTest extends TestCase
             'year' => 2026, 'month' => 1, 'reason' => 'اختبار إعادة فتح',
         ])->assertOk();
         $this->postJson('/api/accounting/lock-month', ['year' => 2026, 'month' => 1])->assertOk();
-        $this->assertSame(200, $this->getJson('/api/accounting/months/2026/1')->json('data.summary.rent_revenue'));
+        $this->assertSame(250, $this->getJson('/api/accounting/months/2026/1')->json('data.summary.rent_revenue'));
         $this->assertSame(
             $rentRecogBefore,
             JournalEntry::query()->where('source', 'like', 'rent_recog:%')->count(),
@@ -96,7 +96,7 @@ class QaV2FixTicketsTest extends TestCase
     public function test_b02_rejects_contract_overpayment(): void
     {
         [$customer, $vehicle] = $this->party('B02');
-        $id = $this->approvedContract($customer, $vehicle, 100, '2026-03-01T00:00:00+02:00', '2026-03-05T00:00:00+02:00');
+        $id = $this->approvedContract($customer, $vehicle, 100, '2026-03-01T00:00:00+02:00', '2026-03-04T00:00:00+02:00'); // ٤ أيام
 
         $this->postJson('/api/accounting/payments', [
             'amount' => 100,
@@ -386,7 +386,7 @@ class QaV2FixTicketsTest extends TestCase
     public function test_b13_statement_shows_live_contract_charges(): void
     {
         [$customer, $vehicle] = $this->party('B13');
-        $id = $this->approvedContract($customer, $vehicle, 100, '2026-07-01T00:00:00+02:00', '2026-07-03T00:00:00+02:00');
+        $id = $this->approvedContract($customer, $vehicle, 100, '2026-07-01T00:00:00+02:00', '2026-07-02T00:00:00+02:00'); // يومان
 
         $this->postJson('/api/accounting/payments', [
             'amount' => 25,
@@ -407,7 +407,7 @@ class QaV2FixTicketsTest extends TestCase
     public function test_b14_customer_detail_includes_contract_accounts(): void
     {
         [$customer, $vehicle] = $this->party('B14');
-        $id = $this->approvedContract($customer, $vehicle, 100, '2026-08-01T00:00:00+02:00', '2026-08-03T00:00:00+02:00');
+        $id = $this->approvedContract($customer, $vehicle, 100, '2026-08-01T00:00:00+02:00', '2026-08-02T00:00:00+02:00'); // يومان
 
         $this->postJson('/api/accounting/payments', [
             'amount' => 40,

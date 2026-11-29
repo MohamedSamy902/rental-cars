@@ -125,7 +125,7 @@ class ContractLifecycleTest extends TestCase
             'customer_id' => $this->customer->id,
             'vehicle_id' => $this->vehicle->id,
             'starts_at' => now()->startOfDay()->toIso8601String(),
-            'planned_ends_at' => now()->startOfDay()->addDays(3)->toIso8601String(),
+            'planned_ends_at' => now()->startOfDay()->addDays(2)->toIso8601String(), // ٣ أيام تقويمية
             'daily_rate' => 1000,
             'daily_km_allowance' => 200,
             'excess_km_rate' => 5,
@@ -151,7 +151,7 @@ class ContractLifecycleTest extends TestCase
         // 3 days × 200 = 600 allowed; driven 1800 → excess 1200; prepaid 1000 → billable 200 × 5 = 1000.
         $ret = $this->postJson("/api/contracts/{$id}/return", [
             'odometer_in' => 11800,
-            'returned_at' => now()->startOfDay()->addDays(3)->toIso8601String(),
+            'returned_at' => now()->startOfDay()->addDays(2)->toIso8601String(),
             'signature_data' => $signature,
         ])->assertOk();
 
@@ -188,7 +188,7 @@ class ContractLifecycleTest extends TestCase
             'customer_id' => $this->customer->id,
             'vehicle_id' => $vehicle->id,
             'starts_at' => now()->startOfDay()->toIso8601String(),
-            'planned_ends_at' => now()->startOfDay()->addDays(3)->toIso8601String(),
+            'planned_ends_at' => now()->startOfDay()->addDays(2)->toIso8601String(), // ٣ أيام تقويمية
             'daily_rate' => 1000,
             'daily_km_allowance' => 200,
             'excess_km_rate' => 5,
@@ -211,7 +211,7 @@ class ContractLifecycleTest extends TestCase
         // allowed 600; driven 900 → excess 300 < prepaid 1000 → no additional charge.
         $ret = $this->postJson("/api/contracts/{$id}/return", [
             'odometer_in' => 5900,
-            'returned_at' => now()->startOfDay()->addDays(3)->toIso8601String(),
+            'returned_at' => now()->startOfDay()->addDays(2)->toIso8601String(),
             'signature_data' => $signature,
         ])->assertOk();
 
@@ -356,7 +356,7 @@ class ContractLifecycleTest extends TestCase
             'customer_id' => $this->customer->id,
             'vehicle_id' => $this->vehicle->id,
             'starts_at' => now()->toIso8601String(),
-            'planned_ends_at' => now()->addDays(15)->toIso8601String(),
+            'planned_ends_at' => now()->addDays(14)->toIso8601String(), // ١٥ يوماً تقويمية
             'daily_rate' => 1000,
             'half_monthly_rate' => 15000,
             'monthly_rate' => 22000,
