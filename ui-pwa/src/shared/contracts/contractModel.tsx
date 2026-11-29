@@ -69,6 +69,8 @@ export type Contract = {
   min_days?: number | null
   excess_km?: number | null
   approved_days?: number
+  /** elapsed_24h = عقود قديمة · calendar_inclusive = عقود جديدة */
+  rental_day_basis?: 'elapsed_24h' | 'calendar_inclusive' | string | null
   odometer_out?: number
   odometer_in?: number
   final_total?: number
