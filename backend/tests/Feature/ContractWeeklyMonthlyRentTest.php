@@ -45,7 +45,7 @@ class ContractWeeklyMonthlyRentTest extends TestCase
             'customer_id' => $customer->id,
             'vehicle_id' => $vehicle->id,
             'starts_at' => now()->addDay()->startOfDay()->toIso8601String(),
-            'planned_ends_at' => now()->addDays(11)->startOfDay()->toIso8601String(), // 10 أيام
+            'planned_ends_at' => now()->addDays(10)->startOfDay()->toIso8601String(), // ١٠ أيام تقويمية (شامل)
             'daily_rate' => 1000,
             'half_monthly_rate' => 15000,
             'monthly_rate' => 22000,
@@ -69,7 +69,7 @@ class ContractWeeklyMonthlyRentTest extends TestCase
             'customer_id' => $customer->id,
             'vehicle_id' => $vehicle->id,
             'starts_at' => now()->addDay()->startOfDay()->toIso8601String(),
-            'planned_ends_at' => now()->addDays(19)->startOfDay()->toIso8601String(), // 18 يوماً
+            'planned_ends_at' => now()->addDays(18)->startOfDay()->toIso8601String(), // ١٨ يوماً تقويمية
             'daily_rate' => 1000,
             'half_monthly_rate' => 15000,
             'monthly_rate' => 22000,
@@ -94,7 +94,7 @@ class ContractWeeklyMonthlyRentTest extends TestCase
             'customer_id' => $customer->id,
             'vehicle_id' => $vehicle->id,
             'starts_at' => now()->addDay()->startOfDay()->toIso8601String(),
-            'planned_ends_at' => now()->addDays(33)->startOfDay()->toIso8601String(), // 32 يوماً
+            'planned_ends_at' => now()->addDays(32)->startOfDay()->toIso8601String(), // ٣٢ يوماً تقويمية
             'daily_rate' => 1000,
             'half_monthly_rate' => 15000,
             'monthly_rate' => 22000,

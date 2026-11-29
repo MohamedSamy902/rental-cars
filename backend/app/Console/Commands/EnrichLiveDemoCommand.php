@@ -150,7 +150,12 @@ class EnrichLiveDemoCommand extends Command
                 if (! $start || ! $end || $rate <= 0 || $end <= $start) {
                     return;
                 }
-                $days = max(1, (int) ($c->approved_days ?: $pricing->countRentalDays($start, $end)));
+                $days = max(1, (int) ($c->approved_days ?: $pricing->countRentalDays(
+                    $start,
+                    $end,
+                    null,
+                    $pricing->normalizeDayBasis($c->rental_day_basis ?? null),
+                )));
                 $rent = $pricing->periodRent(
                     $days,
                     (string) ($c->rent_basis ?? ContractPricingService::BASIS_DAILY),

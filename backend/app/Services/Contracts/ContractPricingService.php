@@ -186,21 +186,51 @@ class ContractPricingService
         return max(1, (int) round($periodRent / $days));
     }
 
+    /** عدّ ٢٤ ساعة (عقود قديمة — ك٫١). */
+    public const DAY_BASIS_ELAPSED_24H = 'elapsed_24h';
+
+    /** عدّ تقويمي شامل الطرفين: ٢٩/١١→٥/١٢ = ٧ أيام (عقود جديدة). */
+    public const DAY_BASIS_CALENDAR = 'calendar_inclusive';
+
+    public function normalizeDayBasis(?string $basis): string
+    {
+        return $basis === self::DAY_BASIS_CALENDAR
+            ? self::DAY_BASIS_CALENDAR
+            : self::DAY_BASIS_ELAPSED_24H;
+    }
+
     /**
-     * Full rental days without auto-billing an extra day for a fractional
-     * remainder past the start hour. Optional threshold (hours): when the
-     * remainder exceeds it, one extra day is added (tenant setting).
+     * Full rental days.
      *
-     * Examples (threshold null/0):
+     * - elapsed_24h (قديم): floor(مدة/٢٤س)؛ عتبة كسر اختيارية.
+     * - calendar_inclusive (جديد): فرق التواريخ بالأيام + ١ (شامل البداية والنهاية).
+     *
+     * Examples elapsed_24h (threshold null/0):
      * - 1 Oct 10:00 → 2 Oct 10:00 = 1 day
-     * - 1 Oct 10:00 → 2 Oct 11:00 = 1 day (fraction does NOT force day 2)
      * - same calendar day with any positive duration = 1 day
+     *
+     * Examples calendar_inclusive:
+     * - 29 Nov → 5 Dec = 7 days
+     * - same calendar day = 1 day
      */
     public function countRentalDays(
         \DateTimeInterface $start,
         \DateTimeInterface $end,
         ?int $fractionExtraDayAfterHours = null,
+        ?string $dayBasis = null,
     ): int {
+        $basis = $this->normalizeDayBasis($dayBasis);
+
+        if ($basis === self::DAY_BASIS_CALENDAR) {
+            $startDay = \Carbon\Carbon::parse($start)->startOfDay();
+            $endDay = \Carbon\Carbon::parse($end)->startOfDay();
+            if ($endDay->lt($startDay)) {
+                return 0;
+            }
+
+            return (int) max(1, $startDay->diffInDays($endDay) + 1);
+        }
+
         if ($end <= $start) {
             return 0;
         }
@@ -219,14 +249,27 @@ class ContractPricingService
     }
 
     /**
-     * Tagged late days are full days past the planned end only.
-     * A remainder shorter than a day is not tagged, and there is no separate penalty.
+     * Tagged late days past the planned end only.
+     * calendar_inclusive: فرق تواريخ التقويم بعد يوم النهاية المخططة (بلا +١).
      */
     public function countLateDays(
         \DateTimeInterface $plannedEnd,
         \DateTimeInterface $actualEnd,
         ?int $fractionExtraDayAfterHours = null,
+        ?string $dayBasis = null,
     ): int {
+        $basis = $this->normalizeDayBasis($dayBasis);
+
+        if ($basis === self::DAY_BASIS_CALENDAR) {
+            $plannedDay = \Carbon\Carbon::parse($plannedEnd)->startOfDay();
+            $actualDay = \Carbon\Carbon::parse($actualEnd)->startOfDay();
+            if ($actualDay->lte($plannedDay)) {
+                return 0;
+            }
+
+            return (int) $plannedDay->diffInDays($actualDay);
+        }
+
         if ($actualEnd <= $plannedEnd) {
             return 0;
         }

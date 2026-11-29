@@ -98,6 +98,23 @@ export function toApiDateTime(dateOrDateTime: string): string {
   return `${d}T${hm}:00`
 }
 
+/**
+ * عدّ أيام الإيجار التقويمي الشامل (ن٫٢ عقود جديدة):
+ * ٢٩/١١ → ٥/١٢ = ٧ أيام. نفس اليوم = ١.
+ */
+export function countCalendarRentalDays(startsAt: string, endsAt: string): number {
+  const a = toDateOnly(startsAt)
+  const b = toDateOnly(endsAt)
+  if (!a || !b) return 0
+  const [ay, am, ad] = a.split('-').map(Number)
+  const [by, bm, bd] = b.split('-').map(Number)
+  if (![ay, am, ad, by, bm, bd].every((n) => Number.isFinite(n))) return 0
+  const t0 = Date.UTC(ay, am - 1, ad)
+  const t1 = Date.UTC(by, bm - 1, bd)
+  if (t1 < t0) return 0
+  return Math.max(1, Math.round((t1 - t0) / 86400000) + 1)
+}
+
 export function formatTime(iso: string): string {
   return new Intl.DateTimeFormat('ar-EG', {
     hour: '2-digit',

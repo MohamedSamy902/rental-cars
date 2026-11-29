@@ -58,6 +58,44 @@ class ContractPricingServiceTest extends TestCase
         $this->assertSame(2, $this->pricing->countRentalDays($start, $end));
     }
 
+    public function test_calendar_inclusive_counts_both_endpoints(): void
+    {
+        $start = new DateTimeImmutable('2026-11-29 10:00:00');
+        $end = new DateTimeImmutable('2026-12-05 10:00:00');
+
+        $this->assertSame(6, $this->pricing->countRentalDays($start, $end)); // قديم
+        $this->assertSame(
+            7,
+            $this->pricing->countRentalDays($start, $end, null, ContractPricingService::DAY_BASIS_CALENDAR),
+        );
+    }
+
+    public function test_calendar_same_day_is_one(): void
+    {
+        $start = new DateTimeImmutable('2026-11-29 09:00:00');
+        $end = new DateTimeImmutable('2026-11-29 21:00:00');
+
+        $this->assertSame(
+            1,
+            $this->pricing->countRentalDays($start, $end, null, ContractPricingService::DAY_BASIS_CALENDAR),
+        );
+    }
+
+    public function test_calendar_late_days_are_dates_after_planned(): void
+    {
+        $planned = new DateTimeImmutable('2026-12-05 10:00:00');
+        $actual = new DateTimeImmutable('2026-12-07 18:00:00');
+
+        $this->assertSame(
+            2,
+            $this->pricing->countLateDays($planned, $actual, null, ContractPricingService::DAY_BASIS_CALENDAR),
+        );
+        $this->assertSame(
+            0,
+            $this->pricing->countLateDays($planned, $planned, null, ContractPricingService::DAY_BASIS_CALENDAR),
+        );
+    }
+
     public function test_allowed_kilometers(): void
     {
         $this->assertSame(600, $this->pricing->allowedKilometers(200, 3));

@@ -241,7 +241,12 @@ class AccountingService
             }
         }
 
-        $days = max(1, (int) ($contract->approved_days ?: $this->pricing->countRentalDays($start, $end)));
+        $days = max(1, (int) ($contract->approved_days ?: $this->pricing->countRentalDays(
+            $start,
+            $end,
+            null,
+            $this->pricing->normalizeDayBasis($contract->rental_day_basis ?? null),
+        )));
 
         return $this->pricing->periodRent(
             $days,

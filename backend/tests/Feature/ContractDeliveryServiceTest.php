@@ -74,7 +74,8 @@ class ContractDeliveryServiceTest extends TestCase
             'customer_id' => $this->customer->id,
             'vehicle_id' => $this->vehicle->id,
             'starts_at' => now()->startOfDay()->toIso8601String(),
-            'planned_ends_at' => now()->startOfDay()->addDay()->toIso8601String(),
+            // نفس اليوم التقويمي = يوم إيجار واحد
+            'planned_ends_at' => now()->startOfDay()->addHours(8)->toIso8601String(),
             'daily_rate' => 1000,
             'deposit' => 2500,
             'has_delivery_service' => true,
@@ -98,8 +99,8 @@ class ContractDeliveryServiceTest extends TestCase
         $this->postJson('/api/contracts', [
             'customer_id' => $this->customer->id,
             'vehicle_id' => $this->vehicle->id,
-            'starts_at' => now()->addDays(10)->toIso8601String(),
-            'planned_ends_at' => now()->addDays(11)->toIso8601String(),
+            'starts_at' => now()->addDays(10)->startOfDay()->toIso8601String(),
+            'planned_ends_at' => now()->addDays(10)->startOfDay()->addHours(8)->toIso8601String(),
             'daily_rate' => 1000,
             'has_delivery_service' => true,
             'delivery_service_fee' => 1000,

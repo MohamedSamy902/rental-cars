@@ -3,7 +3,7 @@ import { api, type ApiError } from '@/shared/api/client'
 import {
   Button, Sheet, TextField, SelectField, MoneyField, TextAreaField, DateTimeField, DateField, MediaUpload, NumberField, SwitchField, useToast,
 } from '@/shared/ui'
-import { toApiDateTime, formatMoney, formatDepositAmount, DEFAULT_DEPOSIT_CURRENCY } from '@/shared/lib/format'
+import { toApiDateTime, formatMoney, formatDepositAmount, DEFAULT_DEPOSIT_CURRENCY, countCalendarRentalDays } from '@/shared/lib/format'
 import { DEFAULT_NATIONALITY } from '@/shared/lib/nationalities'
 import { NationalityField } from '@/shared/forms/NationalityField'
 import { vehicleSelectOption } from '@/shared/lib/vehicleSelect'
@@ -363,12 +363,8 @@ export function NewContractProvider({ children }: { children: ReactNode }) {
     const monthly = Number(form.monthly_rate || 0)
     let days = 0
     if (form.starts_at && form.planned_ends_at) {
-      const a = new Date(form.starts_at)
-      const b = new Date(form.planned_ends_at)
-      if (!Number.isNaN(a.getTime()) && !Number.isNaN(b.getTime()) && b > a) {
-        // مطابقة عدّ الأيام في الباكند: أيام كاملة (floor) بلا ceil
-        days = Math.max(1, Math.floor((b.getTime() - a.getTime()) / 86400000))
-      }
+      // ن٫٢ عقود جديدة: عدّ تقويمي شامل الطرفين (٢٩/١١→٥/١٢ = ٧)
+      days = countCalendarRentalDays(form.starts_at, form.planned_ends_at)
     }
     const excessRate = Number(form.excess_km_rate || 0)
     const prepaidKm = Math.max(0, Number(form.prepaid_excess_km || 0))
@@ -462,12 +458,8 @@ export function NewContractProvider({ children }: { children: ReactNode }) {
 
   const estimatedDays = useMemo(() => {
     if (!form.starts_at || !form.planned_ends_at) return 0
-    const a = new Date(form.starts_at)
-    const b = new Date(form.planned_ends_at)
-    if (Number.isNaN(a.getTime()) || Number.isNaN(b.getTime()) || b <= a) return 0
-    const ms = b.getTime() - a.getTime()
-    // مطابقة ن٫٢ / ContractPricingService::countRentalDays — أيام كاملة بلا ceil
-    return Math.max(1, Math.floor(ms / 86400000))
+    // ن٫٢ عقود جديدة: عدّ تقويمي شامل — مطابق ContractPricingService::DAY_BASIS_CALENDAR
+    return countCalendarRentalDays(form.starts_at, form.planned_ends_at)
   }, [form.starts_at, form.planned_ends_at])
 
   const rentTier = useMemo(() => resolveRentTier(estimatedDays), [estimatedDays])

@@ -94,6 +94,7 @@ class ContractLedgerMath
                 $contract->starts_at,
                 $contract->planned_ends_at,
                 $threshold > 0 ? $threshold : null,
+                $this->pricing->normalizeDayBasis($contract->rental_day_basis ?? null),
             );
         }
         $days = max(1, $days);

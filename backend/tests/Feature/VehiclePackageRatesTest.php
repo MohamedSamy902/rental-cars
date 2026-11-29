@@ -105,7 +105,7 @@ class VehiclePackageRatesTest extends TestCase
             'customer_id' => $customer->id,
             'vehicle_id' => $vehicleId,
             'starts_at' => now()->addDay()->startOfDay()->toIso8601String(),
-            'planned_ends_at' => now()->addDays(19)->startOfDay()->toIso8601String(), // 18 يوماً → نص شهري
+            'planned_ends_at' => now()->addDays(18)->startOfDay()->toIso8601String(), // ١٨ يوماً تقويمية → نص شهري
             'deposit' => 2000,
             'odometer' => 2000,
         ])->assertCreated()->json('data.id');

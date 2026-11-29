@@ -1076,7 +1076,12 @@ class DueNotificationService
             return 0;
         }
 
-        $days = (int) ($contract->approved_days ?: $this->pricing->countRentalDays($contract->starts_at, $contract->planned_ends_at));
+        $days = (int) ($contract->approved_days ?: $this->pricing->countRentalDays(
+            $contract->starts_at,
+            $contract->planned_ends_at,
+            null,
+            $this->pricing->normalizeDayBasis($contract->rental_day_basis ?? null),
+        ));
 
         return $this->pricing->periodRent(
             max(1, $days),
