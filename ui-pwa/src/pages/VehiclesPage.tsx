@@ -287,8 +287,11 @@ export function VehiclesPage() {
       qs.set('page', String(nextPage))
       qs.set('per_page', String(LIST_PER_PAGE))
       if (nextSearch.trim()) qs.set('search', nextSearch.trim())
+      // من/إلى بدون حالة صريحة = عربيات بلا حجز في المدة (حتى من تاب الكل).
+      const periodActive = Boolean(dateFrom || dateTo)
       const effectiveStatus = statusFilter
         || (nextChip !== 'all' ? nextChip : '')
+        || (periodActive ? 'available' : '')
       if (effectiveStatus) qs.set('status', effectiveStatus)
       if (nextChip === 'expiring' && !statusFilter) qs.set('within_days', String(days))
       if (nextChip === 'license_expiring' && !statusFilter) qs.set('within_days', String(licenseDays))
@@ -755,7 +758,7 @@ export function VehiclesPage() {
         </div>
         {dateFrom || dateTo ? (
           <p className="vehicles-filters__hint muted">
-            المدة تحدّد المتاح / المحجوز / المؤجّر حسب تقاطع العقود مع الفترة — غيّر التاب أو الحالة عشان تشوف كل مجموعة.
+            من/إلى يعرض العربيات اللي معلههاش حجز أو تأجير يتقاطع مع المدة دي. غيّر الحالة لمحجوز/مؤجّر لو عايز اللي متقاطعين مع الفترة.
           </p>
         ) : null}
         {hasAdvancedFilters ? (
