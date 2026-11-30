@@ -578,7 +578,6 @@ export function DashboardPage() {
                   {formatNumber(collectionTasks.length - collectionTasks.filter((t) => t.title.includes('متأخر')).length)}
                 </b>
               </span>
-              <Link to="/contracts?tab=with_balance" className="db-collect__link">كل المتبقي</Link>
             </div>
           </header>
           <ul className="db-collect__list">

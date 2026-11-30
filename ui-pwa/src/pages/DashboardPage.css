@@ -73,13 +73,6 @@
   border-color: color-mix(in srgb, var(--warning, #d68910) 35%, var(--border));
 }
 
-.db-collect__link {
-  font-size: 0.8rem;
-  font-weight: 700;
-  color: var(--brand, var(--text));
-  text-decoration: none;
-}
-
 .db-collect__list {
   list-style: none;
   margin: 0;
