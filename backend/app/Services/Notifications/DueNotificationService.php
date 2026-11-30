@@ -18,6 +18,7 @@ use App\Models\VehicleDocument;
 use App\Models\VehicleTire;
 use App\Models\Violation;
 use App\Models\WorkOrder;
+use App\Services\Contracts\ContractLedgerMath;
 use App\Services\Contracts\ContractPricingService;
 use App\Support\CivilDate;
 use App\Support\DepositCurrency;
@@ -53,6 +54,7 @@ class DueNotificationService
     public function __construct(
         private readonly NotificationDispatchService $notifications,
         private readonly ContractPricingService $pricing,
+        private readonly ContractLedgerMath $ledgerMath,
     ) {}
 
     /**
@@ -418,22 +420,27 @@ class DueNotificationService
                 continue;
             }
 
-            // تاريخ تحصيل المتبقي: يبدأ التنبيه قبل الموعد بيومين ويستمر حتى السداد الكامل.
+            // تاريخ تحصيل المتبقي: قبل الموعد بيومين ويستمر يومياً بعد فواته حتى السداد الكامل.
             if ($contract->balance_due_on) {
                 if (! $this->dateDue($contract->balance_due_on)) {
                     continue;
                 }
+            } elseif (! $this->unscheduledBalanceDue($contract)) {
+                // بلا موعد تحصيل: نبّه عند قرب/فوات نهاية العقد أو عند وجود إجمالي مقفل.
+                continue;
             }
 
             $who = $contract->customer?->full_name ?: 'العميل';
             $dueLabel = $contract->balance_due_on
                 ? ' · استحقاق '.CivilDate::formatDisplay($contract->balance_due_on)
                 : '';
+            $overdue = $contract->balance_due_on
+                && Carbon::parse($contract->balance_due_on)->startOfDay()->lt(now()->copy()->startOfDay());
             $alerts[] = new DueAlert(
                 ruleKey: 'contract_balance',
                 subjectType: 'contract',
                 subjectId: (int) $contract->id,
-                title: "مبلغ مستحق على العقد {$contract->number}",
+                title: ($overdue ? 'تحصيل متبقي متأخر · ' : 'مبلغ مستحق على العقد ').$contract->number,
                 body: "متبقي {$this->money($balance)} على {$who} من أصل {$this->money($obligation)}{$dueLabel}.",
                 linkType: 'contract',
                 linkId: (int) $contract->id,
@@ -1050,46 +1057,29 @@ class DueNotificationService
         return $alerts;
     }
 
+    /**
+     * نفس إجمالي التحصيل المستخدم في الدفتر — حتى أثناء الإيجار مع balance_due_on.
+     */
     private function obligation(Contract $contract): int
     {
-        if ($contract->final_total !== null) {
-            return (int) $contract->final_total;
+        return max(0, $this->ledgerMath->chargeTotal($contract));
+    }
+
+    /**
+     * متبقي بلا موعد تحصيل مجدول: عند قرب/فوات نهاية العقد أو إجمالي مقفل فقط
+     * حتى لا تُرسل إشعارات لكل عقد نشط من أول يوم.
+     */
+    private function unscheduledBalanceDue(Contract $contract): bool
+    {
+        if ($contract->final_total !== null && (int) $contract->final_total > 0) {
+            return true;
         }
 
-        // بعد الإقفال فقط نثق بـ period_rent المخزّن؛ قبله الحساب الحيّ (ن٫٥).
-        if ((string) $contract->status === 'completed' && $contract->period_rent !== null) {
-            return max(0, (int) $contract->period_rent
-                - (int) $contract->discount
-                + (int) ($contract->excess_km_amount ?? 0)
-                + (int) $contract->damage_fee
-                + (int) $contract->other_fees
-                + (int) ($contract->delivery_service_fee ?? 0)
-                + (int) ($contract->frozen_operating_insurance_fee ?? 0));
+        if ((string) $contract->status === 'completed') {
+            return true;
         }
 
-        if ($contract->status !== 'active' || ! $this->momentDue($contract->planned_ends_at)) {
-            return 0;
-        }
-
-        $rate = (int) ($contract->frozen_daily_rate ?? 0);
-        if ($rate < 1 || ! $contract->starts_at || ! $contract->planned_ends_at) {
-            return 0;
-        }
-
-        $days = (int) ($contract->approved_days ?: $this->pricing->countRentalDays(
-            $contract->starts_at,
-            $contract->planned_ends_at,
-            null,
-            $this->pricing->normalizeDayBasis($contract->rental_day_basis ?? null),
-        ));
-
-        return $this->pricing->periodRent(
-            max(1, $days),
-            (string) ($contract->rent_basis ?? \App\Services\Contracts\ContractPricingService::BASIS_DAILY),
-            $rate,
-            $contract->frozen_half_monthly_rate !== null ? (int) $contract->frozen_half_monthly_rate : null,
-            $contract->frozen_monthly_rate !== null ? (int) $contract->frozen_monthly_rate : null,
-        );
+        return $this->momentDue($contract->planned_ends_at);
     }
 
     private function momentDue(mixed $at): bool

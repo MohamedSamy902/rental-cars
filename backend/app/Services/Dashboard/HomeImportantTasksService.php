@@ -4,12 +4,15 @@ namespace App\Services\Dashboard;
 
 use App\Models\Contract;
 use App\Models\InventoryItem;
+use App\Models\Payment;
 use App\Models\User;
 use App\Models\Vehicle;
 use App\Models\VehicleDocument;
 use App\Models\Violation;
 use App\Models\WorkOrder;
+use App\Services\Contracts\ContractLedgerMath;
 use App\Support\MaintenanceContractLabel;
+use Carbon\Carbon;
 use Illuminate\Support\Collection;
 
 /**
@@ -25,7 +28,14 @@ class HomeImportantTasksService
 
     public const MAINTENANCE_LEAD_DAYS = 7;
 
+    /** متوافق مع DueNotificationService::LEAD_DAYS */
+    public const BALANCE_LEAD_DAYS = 2;
+
     public const LIMIT = 20;
+
+    public function __construct(
+        private readonly ContractLedgerMath $ledgerMath,
+    ) {}
 
     /**
      * @return list<array{
@@ -50,9 +60,14 @@ class HomeImportantTasksService
     {
         $items = [];
         $fleet = $preloaded['fleet_vehicles'] ?? null;
+        $showCustomer = $this->can($user, 'customers.view');
 
+        // تحصيل المتبقي أولاً — أهم بند تشغيلي يومي.
+        if ($this->can($user, 'contracts.view') || $this->can($user, 'payments.view')) {
+            $items = array_merge($items, $this->contractBalanceTasks($showCustomer));
+        }
         if ($this->can($user, 'contracts.view')) {
-            $items = array_merge($items, $this->contractTasks($this->can($user, 'customers.view')));
+            $items = array_merge($items, $this->contractTasks($showCustomer));
         }
         if ($this->can($user, 'maintenance.view') || $this->can($user, 'vehicles.view')) {
             $items = array_merge($items, $this->maintenanceTasks(
@@ -78,6 +93,12 @@ class HomeImportantTasksService
         }
 
         usort($items, function (array $a, array $b) {
+            // متبقي العقد دائماً فوق باقي المهام.
+            $moneyA = ($a['rule'] ?? '') === 'contract_balance' ? 0 : 1;
+            $moneyB = ($b['rule'] ?? '') === 'contract_balance' ? 0 : 1;
+            if ($moneyA !== $moneyB) {
+                return $moneyA <=> $moneyB;
+            }
             $rank = ['critical' => 0, 'warning' => 1, 'info' => 2];
             $sa = $rank[$a['severity']] ?? 9;
             $sb = $rank[$b['severity']] ?? 9;
@@ -96,6 +117,93 @@ class HomeImportantTasksService
     private function can(User $user, string $permission): bool
     {
         return $user->hasPermission($permission);
+    }
+
+    /**
+     * متبقي إيجار مستحق التحصيل — يظهر يومياً من قبل الموعد بيومين حتى السداد.
+     *
+     * @return list<array<string, mixed>>
+     */
+    private function contractBalanceTasks(bool $showCustomer): array
+    {
+        $items = [];
+        $with = $showCustomer
+            ? ['customer:id,full_name', 'vehicle:id,brand,model,plate']
+            : ['vehicle:id,brand,model,plate'];
+
+        $horizon = now()->copy()->startOfDay()->addDays(self::BALANCE_LEAD_DAYS)->toDateString();
+        $endHorizon = now()->copy()->addDays(self::BALANCE_LEAD_DAYS);
+
+        $pool = Contract::query()
+            ->with($with)
+            ->whereIn('status', ['pending', 'approved', 'active', 'completed'])
+            ->where(function ($q) use ($horizon, $endHorizon) {
+                $q->where(function ($due) use ($horizon) {
+                    $due->whereNotNull('balance_due_on')
+                        ->whereDate('balance_due_on', '<=', $horizon);
+                })->orWhere(function ($near) use ($endHorizon) {
+                    $near->whereNull('balance_due_on')
+                        ->where(function ($inner) use ($endHorizon) {
+                            $inner->whereNotNull('final_total')
+                                ->orWhere('status', 'completed')
+                                ->orWhere(function ($activeNear) use ($endHorizon) {
+                                    $activeNear->where('status', 'active')
+                                        ->where('planned_ends_at', '<=', $endHorizon);
+                                });
+                        });
+                });
+            })
+            ->orderByRaw('CASE WHEN balance_due_on IS NULL THEN 1 ELSE 0 END')
+            ->orderBy('balance_due_on')
+            ->limit(40)
+            ->get();
+
+        if ($pool->isEmpty()) {
+            return [];
+        }
+
+        $nets = Payment::query()
+            ->where('link_type', 'contract')
+            ->whereIn('link_id', $pool->pluck('id'))
+            ->groupBy('link_id')
+            ->selectRaw("link_id, SUM(CASE WHEN direction = 'in' THEN amount ELSE -amount END) as net")
+            ->pluck('net', 'link_id')
+            ->mapWithKeys(fn ($net, $id) => [(int) $id => (int) $net]);
+
+        $today = now()->copy()->startOfDay();
+        foreach ($pool as $c) {
+            $obligation = max(0, $this->ledgerMath->chargeTotal($c));
+            $balance = $obligation - (int) ($nets[$c->id] ?? 0);
+            if ($obligation < 1 || $balance < 1) {
+                continue;
+            }
+
+            $dueOn = $c->balance_due_on?->toDateString();
+            $overdue = $dueOn !== null && Carbon::parse($dueOn)->startOfDay()->lt($today);
+            $severity = ($overdue || ($dueOn !== null && Carbon::parse($dueOn)->startOfDay()->lte($today)))
+                ? 'critical'
+                : 'warning';
+
+            $who = $showCustomer ? ($c->customer?->full_name ?? 'عميل') : 'عميل';
+            $money = number_format($balance, 0, '.', ',').' ج.م';
+            $items[] = $this->item(
+                'contract_balance:'.$c->id,
+                'contract_balance',
+                $severity,
+                ($overdue ? 'تحصيل متبقي متأخر · ' : 'تحصيل متبقي · ').$c->number,
+                $who.' · متبقي '.$money
+                    .($dueOn ? ' · استحقاق '.$dueOn : '')
+                    .' · '.trim(($c->vehicle?->brand ?? '').' '.($c->vehicle?->model ?? ''))
+                    .' · '.($c->vehicle?->plate ?? ''),
+                '/contracts/'.$c->id,
+                $dueOn ?? $c->planned_ends_at?->toDateString(),
+            );
+            if (count($items) >= 10) {
+                break;
+            }
+        }
+
+        return $items;
     }
 
     /**

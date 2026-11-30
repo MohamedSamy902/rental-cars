@@ -198,6 +198,7 @@ function severityPill(severity: ImportantTask['severity'], dueOn: string | null)
 }
 
 function taskIcon(rule: string) {
+  if (rule === 'contract_balance') return <IconWallet size={14} />
   if (rule.startsWith('work_order') || rule.startsWith('maintenance')) return <IconWrench size={14} />
   if (rule.startsWith('license') || rule.startsWith('sim') || rule.startsWith('owner_agreement')) {
     return <IconCar size={14} />
