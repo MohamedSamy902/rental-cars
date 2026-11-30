@@ -126,6 +126,32 @@ class VehiclesIndexPeriodFiltersTest extends TestCase
         $this->assertFalse($rentedIds->contains($reserved->id));
     }
 
+    public function test_period_without_status_defaults_to_available_in_window(): void
+    {
+        $free = $this->vehicle('PER-DEF-FREE', 'ف د 1');
+        $busy = $this->vehicle('PER-DEF-BUSY', 'ف د 2');
+
+        Contract::query()->create([
+            'number' => 'C-PER-DEF',
+            'customer_id' => $this->customer->id,
+            'vehicle_id' => $busy->id,
+            'status' => 'approved',
+            'starts_at' => '2026-06-05T10:00:00+02:00',
+            'planned_ends_at' => '2026-06-12T10:00:00+02:00',
+            'frozen_daily_rate' => 500,
+            'frozen_agreed_deposit' => 1000,
+        ]);
+
+        $ids = collect(
+            $this->getJson('/api/vehicles?from=2026-06-01&to=2026-06-15&per_page=50')
+                ->assertOk()
+                ->json('data')
+        )->pluck('id');
+
+        $this->assertTrue($ids->contains($free->id));
+        $this->assertFalse($ids->contains($busy->id));
+    }
+
     public function test_sort_plate_asc(): void
     {
         $this->vehicle('S1', 'ب ب 2');

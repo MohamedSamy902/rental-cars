@@ -108,7 +108,13 @@ class VehicleController extends Controller
         $periodTo = $this->parseFleetPeriodBound($request->input('to'), true);
         $hasPeriod = $periodFrom !== null || $periodTo !== null;
 
-        if ($status = $request->string('status')->toString()) {
+        // من/إلى بدون status = عربيات بلا حجز/تأجير يتقاطع مع المدة (نفس منطق المتاح بالفترة).
+        $status = $request->string('status')->toString();
+        if ($status === '' && $hasPeriod) {
+            $status = 'available';
+        }
+
+        if ($status !== '') {
             if ($status === 'maintenance') {
                 $q->where('manual_status', 'maintenance');
             } elseif ($status === 'available') {

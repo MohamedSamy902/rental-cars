@@ -23,6 +23,8 @@ use App\Services\Operations\AuditNarrator;
 use App\Services\Operations\PettyCashLedgerService;
 use App\Support\PaginationInput;
 use App\Support\PublicAppUrl;
+use App\Support\VehiclePrimaryPhoto;
+use Carbon\Carbon;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
@@ -35,17 +37,15 @@ class OperationsController extends Controller
         private readonly VehicleQrVisitorService $qrVisitor,
     ) {}
 
-    public function showroom(): JsonResponse
+    public function showroom(Request $request): JsonResponse
     {
         $settings = TenantSetting::query()->first();
         $flags = $settings?->feature_flags ?? [];
         abort_unless(($flags['showroom'] ?? true) === true, 403, 'وضع المعرض غير مفعّل.');
 
-        $activeIds = Contract::query()->where('status', 'active')->pluck('vehicle_id')->flip();
-        $reservedIds = Contract::query()
-            ->whereIn('status', ['pending', 'approved'])
-            ->pluck('vehicle_id')
-            ->flip();
+        $periodFrom = $this->parseShowroomPeriodBound($request->input('from'), false);
+        $periodTo = $this->parseShowroomPeriodBound($request->input('to'), true);
+        $hasPeriod = $periodFrom !== null || $periodTo !== null;
 
         $ops = is_array($settings?->operational) ? $settings->operational : [];
         $halfMonthlyFactor = is_numeric($ops['showroom_half_monthly_factor'] ?? null)
@@ -60,7 +60,32 @@ class OperationsController extends Controller
             ? trim((string) $ops['print_phone'])
             : (string) config('rpm.center_public_phone', '01125253888');
 
-        $fleet = Vehicle::query()->where('is_active', true)->orderBy('brand')->orderBy('model')->get();
+        $fleetQuery = Vehicle::query()->where('is_active', true)->orderBy('brand')->orderBy('model');
+        if ($hasPeriod) {
+            // من/إلى: استبعاد أي حجز معلّق/معتمد أو تأجير نشط يتقاطع مع المدة.
+            $fleetQuery->where(function ($qq) {
+                $qq->whereNull('manual_status')->orWhereNotIn('manual_status', ['maintenance', 'out_of_service', 'sold']);
+            })->whereDoesntHave('contracts', function ($c) use ($periodFrom, $periodTo) {
+                $c->whereIn('status', ['pending', 'approved', 'active']);
+                if ($periodTo !== null) {
+                    $c->where('starts_at', '<', $periodTo);
+                }
+                if ($periodFrom !== null) {
+                    $c->where(function ($qq) use ($periodFrom) {
+                        $qq->where(function ($inner) use ($periodFrom) {
+                            $inner->whereNull('actual_ends_at')->where('planned_ends_at', '>', $periodFrom);
+                        })->orWhere('actual_ends_at', '>', $periodFrom);
+                    });
+                }
+            });
+        }
+        $fleet = $fleetQuery->get();
+
+        $activeIds = Contract::query()->where('status', 'active')->pluck('vehicle_id')->flip();
+        $reservedIds = Contract::query()
+            ->whereIn('status', ['pending', 'approved'])
+            ->pluck('vehicle_id')
+            ->flip();
         $blockingWo = WorkOrder::query()
             ->where('puts_in_maintenance', true)
             ->whereIn('status', ['open', 'in_progress'])
@@ -74,13 +99,29 @@ class OperationsController extends Controller
             ->groupBy('vehicle_id')
             ->map(fn ($group) => $group->first()->planned_ends_at);
 
-        $rows = $fleet->map(function (Vehicle $v) use ($activeIds, $reservedIds, $halfMonthlyFactor, $monthlyFactor, $blockingWo, $returningByVehicle) {
-            $status = $this->availability->statusOnDate([
-                'manual_status' => $v->manual_status,
-                'has_active_handover' => $activeIds->has($v->id),
-                'has_approved_covering_date' => $reservedIds->has($v->id),
-                'open_work_order_blocks' => $v->manual_status === 'maintenance' || $blockingWo->has($v->id),
-            ]);
+        $photoUrls = VehiclePrimaryPhoto::urlsByVehicleIds($fleet->pluck('id')->all());
+
+        $rows = $fleet->map(function (Vehicle $v) use (
+            $activeIds,
+            $reservedIds,
+            $halfMonthlyFactor,
+            $monthlyFactor,
+            $blockingWo,
+            $returningByVehicle,
+            $photoUrls,
+            $hasPeriod,
+        ) {
+            if ($hasPeriod) {
+                // بعد فلتر المدة: كل الصفوف متاحة للفترة المطلوبة.
+                $status = 'available';
+            } else {
+                $status = $this->availability->statusOnDate([
+                    'manual_status' => $v->manual_status,
+                    'has_active_handover' => $activeIds->has($v->id),
+                    'has_approved_covering_date' => $reservedIds->has($v->id),
+                    'open_work_order_blocks' => $v->manual_status === 'maintenance' || $blockingWo->has($v->id),
+                ]);
+            }
 
             $returning = $status !== 'available' ? $returningByVehicle->get($v->id) : null;
 
@@ -110,6 +151,7 @@ class OperationsController extends Controller
                 'status' => $status,
                 'available' => $status === 'available',
                 'returning_on' => $returning?->toDateString(),
+                'primary_photo_url' => $photoUrls[(int) $v->id] ?? null,
             ];
         })->values();
 
@@ -124,9 +166,27 @@ class OperationsController extends Controller
                 'center_name' => $settings?->center_name,
                 'center_phone' => $phone,
                 'min_rental_days' => $minRentalDays,
+                'period' => [
+                    'from' => $periodFrom?->toDateString(),
+                    'to' => $periodTo?->toDateString(),
+                ],
                 'vehicles' => $rows,
             ],
         ]);
+    }
+
+    private function parseShowroomPeriodBound(mixed $raw, bool $endOfDay): ?Carbon
+    {
+        if ($raw === null || $raw === '') {
+            return null;
+        }
+        try {
+            $c = Carbon::parse((string) $raw);
+        } catch (\Throwable) {
+            return null;
+        }
+
+        return $endOfDay ? $c->endOfDay() : $c->startOfDay();
     }
 
     public function departmentNotice(Request $request): JsonResponse
