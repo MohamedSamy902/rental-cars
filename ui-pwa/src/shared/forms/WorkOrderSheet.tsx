@@ -72,7 +72,6 @@ export function WorkOrderSheet({ open, onClose, onSaved, vehicle, custodyEmploye
   const [vehicleSearching, setVehicleSearching] = useState(false)
   const [inventorySearching, setInventorySearching] = useState(false)
   const [saving, setSaving] = useState(false)
-  const [firstUpcoming, setFirstUpcoming] = useState(true)
   const [putsInMaintenance, setPutsInMaintenance] = useState(false)
   const [selectedItems, setSelectedItems] = useState<string[]>([])
   const [extraItems, setExtraItems] = useState<string[]>([])
@@ -82,9 +81,6 @@ export function WorkOrderSheet({ open, onClose, onSaved, vehicle, custodyEmploye
   const lockedId = vehicle?.id
   const lockedOdometer = vehicle?.odometer
   const lockCustody = Boolean(custodyEmployee?.id)
-  const baselineMode = firstUpcoming && !lockCustody
-  /** Normal WO (and custody quick-action) must fund from stock or petty cash — baseline stays free. */
-  const spendMode = !baselineMode
 
   const stockItems = useMemo(
     () => items.filter((i) => Number(i.remaining ?? 0) > 0),
@@ -141,7 +137,6 @@ export function WorkOrderSheet({ open, onClose, onSaved, vehicle, custodyEmploye
     setFieldErrors({})
     setSelectedItems([])
     setExtraItems([])
-    setFirstUpcoming(!lockCustody)
     setPutsInMaintenance(false)
     const requests: Promise<unknown>[] = [
       api<{ data: Item[] }>('/inventory?per_page=30')
@@ -204,21 +199,20 @@ export function WorkOrderSheet({ open, onClose, onSaved, vehicle, custodyEmploye
     if (!form.odometer) next.odometer = 'أدخل قراءة العداد.'
     if (!form.opened_at) next.opened_at = 'أدخل تاريخ ووقت الصيانة.'
     if (chosenLabels.length < 1) next.items = 'اختر بند صيانة واحداً على الأقل، أو أضف بنداً.'
-    if (spendMode) {
-      if (!form.funding) next.funding = 'حدّد مصدر الفلوس: مخزون أو عهدة.'
-      if (form.funding === 'stock') {
-        if (!form.inventory_item_id) next.inventory_item_id = 'اختر صنف المخزون.'
-        else if (!selectedItem) next.inventory_item_id = 'الصنف غير متاح أو نفد رصيده.'
-      } else if (form.funding === 'custody') {
-        if (!canManagePetty && !ownEmployeeId) {
-          next.employee_id = 'حسابك غير مرتبط بموظف — إدارة العهدة فقط تخصم عهدة الغير.'
-        } else if (!form.employee_id) {
-          next.employee_id = canManagePetty ? 'اختر موظف العهدة.' : 'تعذّر تحديد عهدتك.'
-        }
-        if (!form.unit_price || Number(form.unit_price) < 1) next.unit_price = 'المبلغ لازم يكون أكبر من صفر.'
+    if (!form.funding) next.funding = 'حدّد مصدر الفلوس: مخزون أو عهدة.'
+    if (form.funding === 'stock') {
+      if (!form.inventory_item_id) next.inventory_item_id = 'اختر صنف المخزون.'
+      else if (!selectedItem) next.inventory_item_id = 'الصنف غير متاح أو نفد رصيده.'
+    } else if (form.funding === 'custody') {
+      if (!canManagePetty && !ownEmployeeId) {
+        next.employee_id = 'حسابك غير مرتبط بموظف — إدارة العهدة فقط تخصم عهدة الغير.'
+      } else if (!form.employee_id) {
+        next.employee_id = canManagePetty ? 'اختر موظف العهدة.' : 'تعذّر تحديد عهدتك.'
       }
-      if (!form.quantity || Number(form.quantity) < 1) next.quantity = 'الكمية يجب أن تكون ١ فأكثر.'
+      if (!form.unit_price || Number(form.unit_price) < 1) next.unit_price = 'المبلغ لازم يكون أكبر من صفر.'
     }
+    if (!form.quantity || Number(form.quantity) < 1) next.quantity = 'الكمية يجب أن تكون ١ فأكثر.'
+
     const hasDate = Boolean(form.next_service_on)
     const hasOdo = form.next_service_odometer !== ''
     if (!hasDate && !hasOdo) {
@@ -233,16 +227,6 @@ export function WorkOrderSheet({ open, onClose, onSaved, vehicle, custodyEmploye
   }
 
   function buildLines(): LinePayload[] {
-    if (!spendMode) {
-      return chosenLabels.map((description) => ({
-        description,
-        part_source: 'purchase',
-        quantity: 1,
-        unit_price: 0,
-        from_petty_cash: false,
-      }))
-    }
-
     const fromStock = form.funding === 'stock'
     const inventoryItemId = Number(form.inventory_item_id)
     const joined = chosenLabels.join(' · ')
@@ -271,9 +255,6 @@ export function WorkOrderSheet({ open, onClose, onSaved, vehicle, custodyEmploye
     }
     setSaving(true)
     try {
-      const notes = baselineMode
-        ? 'تسجيل أساس — أول صيانة قادمة'
-        : undefined
       await api('/work-orders', {
         method: 'POST',
         json: {
@@ -281,18 +262,16 @@ export function WorkOrderSheet({ open, onClose, onSaved, vehicle, custodyEmploye
           odometer: Number(form.odometer),
           workshop: form.workshop || undefined,
           labor_cost: 0,
-          puts_in_maintenance: baselineMode ? false : putsInMaintenance,
+          puts_in_maintenance: putsInMaintenance,
           force_after_resolution: true,
           opened_at: form.opened_at || undefined,
           opened_on: form.opened_at ? civilDateOnly(form.opened_at) : undefined,
           next_service_on: form.next_service_on || undefined,
           next_service_odometer: form.next_service_odometer !== '' ? Number(form.next_service_odometer) : undefined,
-          baseline: baselineMode,
-          notes,
           lines: buildLines(),
         },
       })
-      toast.success(baselineMode ? 'تم تسجيل أول صيانة قادمة.' : 'تم فتح أمر الصيانة.')
+      toast.success('تم فتح أمر الصيانة.')
       onClose()
       onSaved?.()
     } catch (e) {
@@ -310,40 +289,18 @@ export function WorkOrderSheet({ open, onClose, onSaved, vehicle, custodyEmploye
   return (
     <Sheet
       open={open}
-      title={vehicle
-        ? (baselineMode ? `أول صيانة قادمة · ${vehicle.label}` : `صيانة · ${vehicle.label}`)
-        : (baselineMode ? 'تسجيل أول صيانة قادمة' : 'صيانة جديدة')}
+      title={vehicle ? `صيانة · ${vehicle.label}` : 'صيانة جديدة'}
       onClose={onClose}
       footer={
         <>
           <Button loading={saving} onClick={() => void save()}>
-            {baselineMode ? 'حفظ الموعد' : 'فتح أمر الصيانة'}
+            فتح أمر الصيانة
           </Button>
           <Button variant="secondary" onClick={onClose}>إلغاء</Button>
         </>
       }
     >
       <div className="rpm-form-grid">
-        {!lockCustody ? (
-          <SwitchField
-            label="تسجيل أول صيانة قادمة (بدون مبلغ / عهدة)"
-            checked={firstUpcoming}
-            onChange={(v) => {
-              setFirstUpcoming(v)
-              if (v) {
-                setPutsInMaintenance(false)
-                setForm((prev) => ({ ...prev, unit_price: '', inventory_item_id: '' }))
-              } else {
-                setForm((prev) => ({
-                  ...prev,
-                  funding: prev.funding || 'stock',
-                  unit_price: prev.unit_price === '0' ? '' : prev.unit_price,
-                }))
-              }
-            }}
-          />
-        ) : null}
-
         {!vehicle ? (
           <SelectField
             label="العربية"
@@ -362,7 +319,7 @@ export function WorkOrderSheet({ open, onClose, onSaved, vehicle, custodyEmploye
           />
         ) : null}
         <DateTimeField
-          label={baselineMode ? 'تاريخ آخر صيانة (نقطة الأساس)' : 'تاريخ ووقت الصيانة'}
+          label="تاريخ ووقت الصيانة"
           required
           error={fieldErrors.opened_at}
           value={form.opened_at}
@@ -428,127 +385,119 @@ export function WorkOrderSheet({ open, onClose, onSaved, vehicle, custodyEmploye
           <Button type="button" variant="secondary" onClick={addCustomItem}>إضافة</Button>
         </div>
 
-        {!baselineMode ? (
-          <SwitchField
-            label="يضع العربية في صيانة"
-            checked={putsInMaintenance}
-            onChange={setPutsInMaintenance}
+        <SwitchField
+          label="يضع العربية في صيانة"
+          checked={putsInMaintenance}
+          onChange={setPutsInMaintenance}
+        />
+
+        <SelectField
+          label="مصدر التمويل / القطع"
+          required
+          error={fieldErrors.funding}
+          hint="إلزامي — مخزون أو عهدة (مش بدون فلوس)"
+          value={form.funding}
+          onChange={(e) => {
+            const funding = e.target.value as 'stock' | 'custody'
+            if (funding === 'custody' && !canManagePetty && !ownEmployeeId) {
+              toast.error('حسابك غير مرتبط بموظف — إدارة العهدة فقط تخصم عهدة الغير.')
+              return
+            }
+            setForm({
+              ...form,
+              funding,
+              inventory_item_id: '',
+              employee_id: funding === 'custody'
+                ? (canManagePetty
+                  ? (custodyEmployee?.id ? String(custodyEmployee.id) : '')
+                  : String(ownEmployeeId))
+                : '',
+              unit_price: '',
+            })
+            setFieldErrors((prev) => ({ ...prev, funding: '', inventory_item_id: '', employee_id: '', unit_price: '' }))
+          }}
+          options={[
+            { value: 'stock', label: 'من المخزون (سعر مسجّل تلقائياً)' },
+            { value: 'custody', label: 'شراء من عهدة موظف' },
+          ]}
+        />
+
+        {form.funding === 'stock' ? (
+          <SelectField
+            label="صنف المخزون"
+            required
+            error={fieldErrors.inventory_item_id}
+            hint={
+              stockItems.length === 0
+                ? 'لا أصناف متاحة برصيد — أضف دفعة مخزون أولاً'
+                : selectedItem?.unit_cost != null
+                  ? `السعر من المخزون (FIFO): ${formatMoney(selectedItem.unit_cost)} — بلا إدخال يدوي`
+                  : 'يُسحب السعر تلقائياً من أقدم دفعة عند الحفظ'
+            }
+            options={stockItems.map((i) => ({
+              value: String(i.id),
+              label: `${i.code} · ${i.name} · متبقي ${i.remaining ?? 0}${i.unit_cost != null ? ` · ${formatMoney(i.unit_cost)}` : ''}`,
+            }))}
+            value={form.inventory_item_id}
+            onRemoteSearch={searchInventory}
+            remoteSearching={inventorySearching}
+            searchPlaceholder="ابحث عن صنف…"
+            onChange={(e) => {
+              setForm({ ...form, inventory_item_id: e.target.value })
+              setFieldErrors((prev) => ({ ...prev, inventory_item_id: '' }))
+            }}
           />
-        ) : null}
-
-        {spendMode ? (
+        ) : (
           <>
-            <SelectField
-              label="مصدر التمويل / القطع"
-              required
-              error={fieldErrors.funding}
-              hint="إلزامي في أمر الصيانة العادي — مخزون أو عهدة (مش بدون فلوس)"
-              value={form.funding}
-              onChange={(e) => {
-                const funding = e.target.value as 'stock' | 'custody'
-                if (funding === 'custody' && !canManagePetty && !ownEmployeeId) {
-                  toast.error('حسابك غير مرتبط بموظف — إدارة العهدة فقط تخصم عهدة الغير.')
-                  return
-                }
-                setForm({
-                  ...form,
-                  funding,
-                  inventory_item_id: '',
-                  employee_id: funding === 'custody'
-                    ? (canManagePetty
-                      ? (custodyEmployee?.id ? String(custodyEmployee.id) : '')
-                      : String(ownEmployeeId))
-                    : '',
-                  unit_price: '',
-                })
-                setFieldErrors((prev) => ({ ...prev, funding: '', inventory_item_id: '', employee_id: '', unit_price: '' }))
-              }}
-              options={[
-                { value: 'stock', label: 'من المخزون (سعر مسجّل تلقائياً)' },
-                { value: 'custody', label: 'شراء من عهدة موظف' },
-              ]}
-            />
-
-            {form.funding === 'stock' ? (
+            {canManagePetty ? (
               <SelectField
-                label="صنف المخزون"
+                label="موظف العهدة"
                 required
-                error={fieldErrors.inventory_item_id}
-                hint={
-                  stockItems.length === 0
-                    ? 'لا أصناف متاحة برصيد — أضف دفعة مخزون أولاً'
-                    : selectedItem?.unit_cost != null
-                      ? `السعر من المخزون (FIFO): ${formatMoney(selectedItem.unit_cost)} — بلا إدخال يدوي`
-                      : 'يُسحب السعر تلقائياً من أقدم دفعة عند الحفظ'
-                }
-                options={stockItems.map((i) => ({
-                  value: String(i.id),
-                  label: `${i.code} · ${i.name} · متبقي ${i.remaining ?? 0}${i.unit_cost != null ? ` · ${formatMoney(i.unit_cost)}` : ''}`,
-                }))}
-                value={form.inventory_item_id}
-                onRemoteSearch={searchInventory}
-                remoteSearching={inventorySearching}
-                searchPlaceholder="ابحث عن صنف…"
+                error={fieldErrors.employee_id}
+                hint="الإدارة فقط تختار عهدة موظف آخر"
+                options={[
+                  { value: '', label: 'اختر…' },
+                  ...employees.map((e) => ({ value: String(e.id), label: e.name })),
+                ]}
+                value={form.employee_id}
                 onChange={(e) => {
-                  setForm({ ...form, inventory_item_id: e.target.value })
-                  setFieldErrors((prev) => ({ ...prev, inventory_item_id: '' }))
+                  setForm({ ...form, employee_id: e.target.value })
+                  setFieldErrors((prev) => ({ ...prev, employee_id: '' }))
                 }}
               />
             ) : (
-              <>
-                {canManagePetty ? (
-                  <SelectField
-                    label="موظف العهدة"
-                    required
-                    error={fieldErrors.employee_id}
-                    hint="الإدارة فقط تختار عهدة موظف آخر"
-                    options={[
-                      { value: '', label: 'اختر…' },
-                      ...employees.map((e) => ({ value: String(e.id), label: e.name })),
-                    ]}
-                    value={form.employee_id}
-                    onChange={(e) => {
-                      setForm({ ...form, employee_id: e.target.value })
-                      setFieldErrors((prev) => ({ ...prev, employee_id: '' }))
-                    }}
-                  />
-                ) : (
-                  <TextField
-                    label="موظف العهدة"
-                    value={custodyEmployee?.name || user?.name || `موظف #${ownEmployeeId}`}
-                    disabled
-                    onChange={() => undefined}
-                    hint="يُخصم من عهدتك فقط — لا يمكن اختيار موظف آخر"
-                    error={fieldErrors.employee_id}
-                  />
-                )}
-                <MoneyField
-                  label="سعر شراء الوحدة"
-                  required
-                  error={fieldErrors.unit_price}
-                  value={form.unit_price}
-                  onChange={(e) => {
-                    setForm({ ...form, unit_price: e.target.value })
-                    setFieldErrors((prev) => ({ ...prev, unit_price: '' }))
-                  }}
-                />
-              </>
+              <TextField
+                label="موظف العهدة"
+                value={custodyEmployee?.name || user?.name || `موظف #${ownEmployeeId}`}
+                disabled
+                onChange={() => undefined}
+                hint="يُخصم من عهدتك فقط — لا يمكن اختيار موظف آخر"
+                error={fieldErrors.employee_id}
+              />
             )}
-
-            <NumberField
-              label="الكمية"
+            <MoneyField
+              label="سعر شراء الوحدة"
               required
-              error={fieldErrors.quantity}
-              value={form.quantity}
+              error={fieldErrors.unit_price}
+              value={form.unit_price}
               onChange={(e) => {
-                setForm({ ...form, quantity: e.target.value })
-                setFieldErrors((prev) => ({ ...prev, quantity: '' }))
+                setForm({ ...form, unit_price: e.target.value })
+                setFieldErrors((prev) => ({ ...prev, unit_price: '' }))
               }}
             />
           </>
-        ) : baselineMode ? (
-          <p className="rpm-maint-free-hint">بدون مبلغ ولا عهدة — البنود تُسجَّل توثيقاً فقط مع موعد/عداد الصيانة التالية.</p>
-        ) : null}
+        )}
+
+        <NumberField
+          label="الكمية"
+          required
+          error={fieldErrors.quantity}
+          value={form.quantity}
+          onChange={(e) => {
+            setForm({ ...form, quantity: e.target.value })
+            setFieldErrors((prev) => ({ ...prev, quantity: '' }))
+          }}
+        />
 
         <DateField
           label="موعد الصيانة التالية"
