@@ -213,16 +213,17 @@ export function OwnerDetailPage() {
     )
   }
 
-  const balance = owner.balance
+  const currentOwner = owner
+  const balance = currentOwner.balance
   const overdue = balance?.overdue ?? balance?.remaining ?? 0
 
   async function onDeleteOwner() {
     if (!id) return
-    const vehiclesCount = owner.vehicles?.length ?? 0
+    const vehiclesCount = currentOwner.vehicles?.length ?? 0
     const ok = window.confirm(
       vehiclesCount > 0 || overdue > 0
-        ? `حذف المالك «${owner.full_name}»؟\nلازم تتقفل المستحقات وتتحذف العربيات أولاً — السيرفر هيرفض لو لسه فيه.`
-        : `حذف المالك «${owner.full_name}» نهائياً من القائمة؟`,
+        ? `حذف المالك «${currentOwner.full_name}»؟\nلازم تتقفل المستحقات وتتحذف العربيات أولاً — السيرفر هيرفض لو لسه فيه.`
+        : `حذف المالك «${currentOwner.full_name}» نهائياً من القائمة؟`,
     )
     if (!ok) return
     setDeleting(true)
