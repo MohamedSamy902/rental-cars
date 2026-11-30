@@ -337,7 +337,7 @@ Query شائع: `?per_page=50&page=1&search=...`
 
 | Method | Path | الحالة المتوقعة |
 |--------|------|------------------|
-| GET | `/contracts` | قائمة + summary + `ledger` مختصر — `vehicle.primary_photo_url` · `?status=&search=&tab=upcoming\|handover_today\|overdue_handover\|due_receive\|with_balance` (`due_receive` = نشط يحتاج استلام: متأخر أو اليوم أو بكرة · مرتّب بالأقدم · `overdue_handover` = تسليم فائت أو استلام متأخر · `with_balance` = متبقي على العميل) |
+| GET | `/contracts` | قائمة + summary + `ledger` مختصر — `vehicle.primary_photo_url` · `?status=&search=&tab=upcoming\|handover_today\|overdue_handover\|due_receive\|with_balance` · `from`/`to` (YYYY-MM-DD · تقاطع مع نافذة الإيجار على كل التابات) · `sort=id_desc\|id_asc\|starts_at_asc\|starts_at_desc\|ends_at_asc\|ends_at_desc` (صريح يتجاوز ترتيب التاب) (`due_receive` = نشط يحتاج استلام: متأخر أو اليوم أو بكرة · مرتّب بالأقدم · `overdue_handover` = تسليم فائت أو استلام متأخر · `with_balance` = متبقي على العميل) |
 | POST | `/contracts` | إنشاء → `pending` |
 | GET | `/contracts/{id}` | تفاصيل + deposit + inspections + `return_km_basis` (`prior_driven_km` · `segment_start_odometer`) لتقدير كيلو الزيادة عند الاستلام |
 | POST | `/contracts/{id}/approve` | → `approved` + تثبيت أسعار |

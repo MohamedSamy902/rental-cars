@@ -113,6 +113,30 @@ class ContractController extends Controller
             $q->where('vehicle_id', $vehicleId);
         }
 
+        // فترة من/إلى: تقاطع مع نافذة الإيجار (يعمل مع أي تاب/حالة).
+        $from = $request->string('from')->toString();
+        $to = $request->string('to')->toString();
+        if ($from !== '' && preg_match('/^\d{4}-\d{2}-\d{2}$/', $from)) {
+            $q->whereDate('planned_ends_at', '>=', $from);
+        }
+        if ($to !== '' && preg_match('/^\d{4}-\d{2}-\d{2}$/', $to)) {
+            $q->whereDate('starts_at', '<=', $to);
+        }
+
+        // ترتيب صريح يتجاوز ترتيب التاب الافتراضي (مثل due_receive).
+        $sort = $request->string('sort')->toString();
+        if ($sort !== '') {
+            $q->reorder();
+            match ($sort) {
+                'id_asc' => $q->orderBy('id'),
+                'starts_at_asc' => $q->orderBy('starts_at')->orderBy('id'),
+                'starts_at_desc' => $q->orderByDesc('starts_at')->orderByDesc('id'),
+                'ends_at_asc' => $q->orderBy('planned_ends_at')->orderBy('id'),
+                'ends_at_desc' => $q->orderByDesc('planned_ends_at')->orderByDesc('id'),
+                default => $q->orderByDesc('id'),
+            };
+        }
+
         $perPage = PaginationInput::perPage($request, 20, PaginationInput::MAX_PER_PAGE);
         $page = PaginationInput::page($request);
         $rows = $q->paginate($perPage, [
