@@ -3,6 +3,9 @@ import { createContext, useContext } from 'react'
 export type NewContractOptions = {
   vehicleId?: number
   customerId?: number
+  /** قيمة datetime-local أو تاريخ مدني YYYY-MM-DD — تُملأ في شيت العقد */
+  startsAt?: string
+  plannedEndsAt?: string
 }
 
 export type NewContractApi = {

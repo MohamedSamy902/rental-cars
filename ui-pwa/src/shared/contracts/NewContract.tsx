@@ -243,14 +243,26 @@ export function NewContractProvider({ children }: { children: ReactNode }) {
     setPeriodRentDraft(null)
     setDailyCalcDraft('')
     setLockedVehicleId(opts?.vehicleId)
+    const startsPrefill = opts?.startsAt
+      ? (opts.startsAt.includes('T') ? opts.startsAt.slice(0, 16) : `${opts.startsAt.slice(0, 10)}T10:00`)
+      : ''
+    const endsPrefill = opts?.plannedEndsAt
+      ? (opts.plannedEndsAt.includes('T') ? opts.plannedEndsAt.slice(0, 16) : `${opts.plannedEndsAt.slice(0, 10)}T10:00`)
+      : ''
     setForm({
       ...emptyForm,
       vehicle_id: opts?.vehicleId ? String(opts.vehicleId) : '',
       customer_id: opts?.customerId ? String(opts.customerId) : '',
+      starts_at: startsPrefill,
+      planned_ends_at: endsPrefill,
     })
     void Promise.all([
       api<{ data: Customer[] }>('/customers?per_page=30'),
-      loadVehicles(undefined, undefined, opts?.vehicleId),
+      loadVehicles(
+        startsPrefill || undefined,
+        endsPrefill || undefined,
+        opts?.vehicleId,
+      ),
       api<{ data: { operational?: Record<string, unknown> } }>('/settings/tenant')
         .catch(() => ({ data: { operational: {} as Record<string, unknown> } })),
     ])
@@ -267,6 +279,8 @@ export function NewContractProvider({ children }: { children: ReactNode }) {
           const next = {
             ...f,
             customer_id: opts?.customerId ? String(opts.customerId) : f.customer_id,
+            starts_at: startsPrefill || f.starts_at,
+            planned_ends_at: endsPrefill || f.planned_ends_at,
             daily_km_allowance: String(Number.isFinite(kmDefault) ? kmDefault : DEFAULT_DAILY_KM),
             excess_km_rate: String(Number.isFinite(excessDefault) ? excessDefault : DEFAULT_EXCESS_KM_RATE),
           }

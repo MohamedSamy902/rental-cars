@@ -1,23 +1,40 @@
 .rpm-showroom__filters {
   display: grid;
   gap: 0.75rem;
+  width: 100%;
+  min-width: 0;
+  padding-block: 1rem;
+  padding-inline: 1rem;
+  border-radius: 18px;
+  background: var(--surface);
+  border: 1px solid var(--border);
+  box-shadow: var(--shadow-xs);
 }
 
 .rpm-showroom__filter-fields {
   display: grid;
   gap: 0.75rem;
   grid-template-columns: repeat(2, minmax(0, 1fr));
+  min-width: 0;
+}
+
+.rpm-showroom__filter-fields > * {
+  min-width: 0;
+}
+
+.rpm-showroom__filter-footer {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.65rem;
 }
 
 .rpm-showroom__filter-hint {
   margin: 0;
-  font-size: 0.875rem;
+  font-size: 0.85rem;
   line-height: 1.45;
-}
-
-.rpm-showroom__filter-actions {
-  display: flex;
-  justify-content: flex-end;
+  flex: 1 1 12rem;
 }
 
 .rpm-showroom__chips {
@@ -28,26 +45,23 @@
 
 .rpm-showroom__grid {
   display: grid;
-  gap: 1.4rem;
-  grid-template-columns: repeat(auto-fill, minmax(340px, 1fr));
+  gap: 1.15rem;
+  grid-template-columns: repeat(auto-fill, minmax(300px, 1fr));
 }
 
 .rpm-showroom__card {
   display: grid;
-  gap: 1.15rem;
-  padding: 1.4rem;
-  border-radius: 1.15rem;
+  grid-template-rows: auto 1fr;
+  min-width: 0;
+  border-radius: 18px;
   border: 1px solid var(--border);
   background: var(--surface);
   box-shadow: var(--shadow-xs);
-  min-width: 0;
   overflow: hidden;
 }
 
-.rpm-showroom__media {
-  margin-block-start: -1.4rem;
-  margin-inline: -1.4rem;
-  margin-block-end: 0;
+.rpm-showroom__hero {
+  position: relative;
   aspect-ratio: 16 / 10;
   background: var(--surface-2);
   overflow: hidden;
@@ -58,29 +72,46 @@
   width: 100%;
   height: 100%;
   object-fit: cover;
+  background: var(--surface-2);
 }
 
 .rpm-showroom__photo.is-empty {
+  display: grid;
+  place-items: center;
+  color: var(--text-muted);
+  font-size: 2.5rem;
+  font-weight: 700;
+  letter-spacing: -0.02em;
   background:
-    linear-gradient(135deg, color-mix(in srgb, var(--surface-2) 70%, var(--accent-soft)), var(--surface-2));
+    linear-gradient(
+      160deg,
+      color-mix(in srgb, var(--surface-2) 70%, var(--accent-soft)) 0%,
+      var(--surface-2) 100%
+    );
 }
 
-.rpm-showroom__card-top {
-  display: flex;
-  align-items: flex-start;
-  justify-content: space-between;
-  gap: 0.9rem;
+.rpm-showroom__hero-badge {
+  position: absolute;
+  inset-block-start: 0.75rem;
+  inset-inline-end: 0.75rem;
+}
+
+.rpm-showroom__body {
+  display: grid;
+  gap: 0.95rem;
+  padding: 1.05rem 1.15rem 1.15rem;
+  min-width: 0;
 }
 
 .rpm-showroom__identity {
   display: grid;
-  gap: 0.45rem;
+  gap: 0.35rem;
   min-width: 0;
 }
 
-.rpm-showroom__card-top h3 {
+.rpm-showroom__identity h3 {
   margin: 0;
-  font-size: 1.2rem;
+  font-size: 1.125rem;
   font-weight: 750;
   line-height: 1.35;
   letter-spacing: -0.01em;
@@ -92,9 +123,6 @@
   align-items: center;
   gap: 0.45rem;
   margin: 0;
-}
-
-.rpm-showroom__year {
   font-size: 0.875rem;
   color: var(--text-muted);
   font-weight: 550;
@@ -103,9 +131,9 @@
 .rpm-showroom__plate {
   display: inline-flex;
   align-items: center;
-  min-height: 1.65rem;
-  padding-inline: 0.65rem;
-  border-radius: 0.55rem;
+  min-height: 1.55rem;
+  padding-inline: 0.55rem;
+  border-radius: 0.5rem;
   border: 1px solid var(--border);
   background: var(--surface-2);
   font-size: 0.8125rem;
@@ -117,8 +145,8 @@
 .rpm-showroom__category {
   display: inline-flex;
   width: fit-content;
-  padding-inline: 0.65rem;
-  padding-block: 0.2rem;
+  padding-inline: 0.6rem;
+  padding-block: 0.15rem;
   border-radius: 999px;
   background: var(--accent-soft);
   color: var(--accent-ink);
@@ -129,33 +157,33 @@
 .rpm-showroom__specs {
   display: flex;
   flex-wrap: wrap;
-  gap: 0.45rem;
+  gap: 0.4rem;
   margin: 0;
   padding: 0;
   list-style: none;
 }
 
 .rpm-showroom__specs li {
-  padding-inline: 0.65rem;
-  padding-block: 0.3rem;
-  border-radius: 0.55rem;
+  padding-inline: 0.55rem;
+  padding-block: 0.25rem;
+  border-radius: 0.5rem;
   background: var(--surface-2);
   border: 1px solid var(--border);
-  font-size: 0.8rem;
+  font-size: 0.78rem;
   color: var(--text-muted);
 }
 
 .rpm-showroom__rates {
   display: grid;
   grid-template-columns: repeat(3, minmax(0, 1fr));
-  gap: 0.7rem;
+  gap: 0.5rem;
 }
 
 .rpm-showroom__rate {
   display: grid;
-  gap: 0.35rem;
-  padding: 0.85rem 0.7rem;
-  border-radius: 0.85rem;
+  gap: 0.25rem;
+  padding: 0.7rem 0.45rem;
+  border-radius: 0.75rem;
   border: 1px solid var(--border);
   background: var(--surface-2);
   text-align: center;
@@ -163,13 +191,13 @@
 }
 
 .rpm-showroom__rate span {
-  font-size: 0.75rem;
+  font-size: 0.72rem;
   font-weight: 600;
   color: var(--text-muted);
 }
 
 .rpm-showroom__rate strong {
-  font-size: 0.95rem;
+  font-size: 0.88rem;
   font-weight: 750;
   line-height: 1.3;
   overflow-wrap: anywhere;
@@ -180,13 +208,13 @@
   flex-wrap: wrap;
   align-items: center;
   justify-content: space-between;
-  gap: 0.5rem 0.85rem;
+  gap: 0.45rem 0.75rem;
   margin: 0;
-  padding: 0.8rem 0.95rem;
-  border-radius: 0.85rem;
+  padding: 0.7rem 0.85rem;
+  border-radius: 0.75rem;
   border: 1px solid var(--border);
   background: color-mix(in srgb, var(--surface-2) 88%, var(--accent-soft));
-  font-size: 0.875rem;
+  font-size: 0.85rem;
   color: var(--text-muted);
 }
 
@@ -197,38 +225,42 @@
 
 .rpm-showroom__actions {
   display: grid;
-  grid-template-columns: 1.2fr 1fr;
-  gap: 0.65rem;
+  grid-template-columns: 1.35fr 1fr;
+  gap: 0.55rem;
 }
 
 .rpm-showroom__actions .rpm-btn {
   width: 100%;
   justify-content: center;
-  min-height: 2.45rem;
+  min-height: 2.4rem;
 }
 
 @media (max-width: 720px) {
-  .rpm-showroom__grid {
-    grid-template-columns: 1fr;
-    gap: 1.1rem;
+  .rpm-showroom__filters {
+    padding-block: 0.85rem;
+    padding-inline: 0.85rem;
+    border-radius: 16px;
   }
 
   .rpm-showroom__filter-fields {
     grid-template-columns: 1fr;
   }
 
-  /* الأسعار الثلاثة جنب بعض حتى على الموبايل */
+  .rpm-showroom__grid {
+    grid-template-columns: 1fr;
+    gap: 1rem;
+  }
+
   .rpm-showroom__rates {
-    grid-template-columns: repeat(3, minmax(0, 1fr));
-    gap: 0.45rem;
+    gap: 0.4rem;
   }
 
   .rpm-showroom__rate {
-    padding: 0.7rem 0.4rem;
+    padding: 0.6rem 0.35rem;
   }
 
   .rpm-showroom__rate strong {
-    font-size: 0.82rem;
+    font-size: 0.8rem;
   }
 
   .rpm-showroom__actions {
@@ -238,6 +270,6 @@
 
 @media (min-width: 721px) and (max-width: 1100px) {
   .rpm-showroom__grid {
-    grid-template-columns: repeat(auto-fill, minmax(320px, 1fr));
+    grid-template-columns: repeat(auto-fill, minmax(280px, 1fr));
   }
 }
