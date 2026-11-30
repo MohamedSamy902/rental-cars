@@ -153,14 +153,14 @@ class OwnerVehicleContractRequiredFieldsTest extends TestCase
             'payment_amount' => -50,
         ])->assertStatus(422)->assertJsonValidationErrors(['payment_amount']);
 
-        // يومان × 500 = 1000 — دفعة 1500 مرفوضة
+        // start→+٢ أيام تقويمية شاملة = ٣ أيام × 500 = 1500 — دفعة أعلى من السقف تترفض
         $this->postJson('/api/contracts', [
             'customer_id' => $this->customer->id,
             'vehicle_id' => $this->vehicle->id,
             'starts_at' => $starts->toDateTimeString(),
             'planned_ends_at' => $ends->toDateTimeString(),
             'daily_rate' => 500,
-            'payment_amount' => 1500,
+            'payment_amount' => 1501,
         ])->assertStatus(422)->assertJsonValidationErrors(['payment_amount']);
 
         $this->postJson('/api/contracts', [
