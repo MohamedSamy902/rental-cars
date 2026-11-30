@@ -245,7 +245,7 @@ Query شائع: `?per_page=50&page=1&search=...`
 
 | Method | Path | وصف |
 |--------|------|-----|
-| GET | `/vehicles` | قائمة + summary — كل صف يتضمن `primary_photo_url` · `status=expiring&within_days=N` = نشطة `planned_ends_at` ≤ الآن+N يوماً **يشمل المتأخر** (الأقدم أولاً) · `sim_recharge` = كل العربيات بشريحة؛ `due_only=1&within_days=N` للمستحقة · `license_expiring` · `owner_agreement_expiring` · `tracker_sim_*` بما فيها `tracker_sim_last_recharge_amount` |
+| GET | `/vehicles` | قائمة + summary — كل صف يتضمن `primary_photo_url` · `status=available\|reserved\|rented` مع `from`/`to` (تقاطع عقود النافذة · متاح يستبعد معلّق/معتمد/نشط · محجوز=معلّق/معتمد · مؤجر=نشط) · بلا فترة: متاح/محجوز/مؤجر كما السابق (الآن) · `sort=id_desc\|id_asc\|plate_asc\|plate_desc\|brand_asc\|daily_rate_asc\|daily_rate_desc` · `status=expiring&within_days=N` = نشطة `planned_ends_at` ≤ الآن+N يوماً **يشمل المتأخر** (الأقدم أولاً) · `sim_recharge` = كل العربيات بشريحة؛ `due_only=1&within_days=N` للمستحقة · `license_expiring` · `owner_agreement_expiring` · `tracker_sim_*` بما فيها `tracker_sim_last_recharge_amount` |
 | POST | `/vehicles/{id}/sim-recharge` | `{ amount, recharged_on?, next_recharge_on, notes? }` — يسجّل شحن الشريحة + سجل |
 | GET | `/vehicles/{id}/sim-recharges` | سجل شحنات الشريحة |
 | GET | `/vehicles/catalogs` | ماركات + بيانات الإضافة + `next_code` |
