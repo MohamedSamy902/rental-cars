@@ -8,6 +8,7 @@ import { DEFAULT_NATIONALITY } from '@/shared/lib/nationalities'
 import { NationalityField } from '@/shared/forms/NationalityField'
 import { useQueryTab } from '@/shared/lib/useQueryTab'
 import { useSharedAttentionSignals } from '@/shared/lib/useAttentionSignals'
+import { useAuth } from '@/shared/auth/AuthContext'
 import {
   PageHeader, FilterBar, Button, Sheet, Fab, DataTable, TextField, TextAreaField, SwitchField,
   StatusPill, useToast, IconEye, MediaUpload, PhoneActions, type DataColumn,
@@ -59,6 +60,8 @@ export function OwnersPage() {
   const toast = useToast()
   const navigate = useNavigate()
   const location = useLocation()
+  const { can, isIntegrator } = useAuth()
+  const canDelete = can('owners.delete') || isIntegrator
   const openOwner = (id: number, suffix = '') => {
     pinScrollForNavigation(routeScrollKey(location.pathname, location.search), readScrollY())
     navigate(`/owners/${id}${suffix}`, { state: detailNavState(location.pathname, location.search) })
@@ -74,6 +77,24 @@ export function OwnersPage() {
   const [fieldErrors, setFieldErrors] = useState<Record<string, string>>({})
   const [chip, setChip] = useQueryTab({ allowed: OwnersPageTabs, defaultValue: 'all' })
   const { counts: attention } = useSharedAttentionSignals()
+
+  async function onDeleteOwner(o: Owner) {
+    const overdue = ownerOverdue(o)
+    const vehiclesCount = o.vehicles_count ?? 0
+    const ok = window.confirm(
+      vehiclesCount > 0 || overdue > 0
+        ? `حذف المالك «${o.full_name}»؟\nلازم تتقفل المستحقات وتتحذف العربيات أولاً.`
+        : `حذف المالك «${o.full_name}»؟`,
+    )
+    if (!ok) return
+    try {
+      const res = await api<{ message?: string }>(`/owners/${o.id}`, { method: 'DELETE' })
+      toast.success(res.message || 'تم حذف المالك.')
+      await load(page)
+    } catch (e) {
+      toast.error((e as ApiError).message || 'تعذّر حذف المالك.')
+    }
+  }
 
   const chips = useMemo(
     () => [
@@ -262,6 +283,9 @@ export function OwnersPage() {
           rowActions={(o) => [
           { id: 'view', label: 'عرض الملف', icon: <IconEye size={16} />, onSelect: () => openOwner(o.id) },
           { id: 'edit', label: 'تعديل', onSelect: () => openOwner(o.id, '?edit=1') },
+          ...(canDelete
+            ? [{ id: 'delete', label: 'حذف', tone: 'danger' as const, onSelect: () => void onDeleteOwner(o) }]
+            : []),
         ]}
         emptyTitle="لا ملاك بعد"
         emptyDescription="أضف مالكاً ثم اربطه من شاشة العربيات مع المبلغ الشهري"

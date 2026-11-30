@@ -11,6 +11,7 @@ import { useAuth } from '@/shared/auth/AuthContext'
 import {
   PageHeader, MetricCardGrid, FilterBar, Button, StatusPill, Fab, DataTable, RentalProgressBar,
   ErrorState, IconClipboard, IconAlert, IconCheck, IconKey, PhoneActions, VehicleThumb, useToast,
+  DateField, SelectField,
   type DataColumn,
 } from '@/shared/ui'
 import { useNewContract } from '@/shared/contracts/newContractContext'
@@ -22,8 +23,29 @@ import { useContractLifecycle } from '@/shared/contracts/useContractLifecycle'
 import { useContractPrint } from '@/shared/contracts/ContractPrintSheet'
 import { shareContractInvoiceWhatsApp } from '@/shared/contracts/shareContractInvoice'
 import './pages.css'
+import './BookingsPage.css'
 
 const BookingsPageTabs = ['all', 'due_receive', 'overdue_handover', 'handover_today', 'upcoming', 'pending', 'approved', 'active', 'completed', 'with_balance', 'cancelled'] as const
+const SPECIAL_TABS = new Set(['upcoming', 'handover_today', 'overdue_handover', 'due_receive', 'with_balance'])
+const STATUS_FILTER_OPTIONS = [
+  { value: '', label: 'كل الحالات' },
+  { value: 'pending', label: statusLabel.pending },
+  { value: 'approved', label: statusLabel.approved },
+  { value: 'active', label: statusLabel.active },
+  { value: 'completed', label: statusLabel.completed },
+  { value: 'cancelled', label: statusLabel.cancelled },
+]
+const SORT_OPTIONS = [
+  { value: '', label: 'الترتيب الافتراضي' },
+  { value: 'id_desc', label: 'الأحدث أولاً' },
+  { value: 'id_asc', label: 'الأقدم أولاً' },
+  { value: 'starts_at_asc', label: 'بداية الإيجار ↑' },
+  { value: 'starts_at_desc', label: 'بداية الإيجار ↓' },
+  { value: 'ends_at_asc', label: 'نهاية الإيجار ↑' },
+  { value: 'ends_at_desc', label: 'نهاية الإيجار ↓' },
+]
+const ALLOWED_SORT = new Set(['id_desc', 'id_asc', 'starts_at_asc', 'starts_at_desc', 'ends_at_asc', 'ends_at_desc'])
+const ALLOWED_STATUS = new Set(['pending', 'approved', 'active', 'completed', 'cancelled'])
 
 /** استعجال الاستلام لتاب «تحتاج استلام». */
 function receiveUrgency(plannedEndsAt?: string | null): 'overdue' | 'today' | 'tomorrow' | null {
@@ -69,6 +91,12 @@ export function BookingsPage() {
   })
   const [search, setSearch] = useState('')
   const [chip, setChip] = useQueryTab({ allowed: BookingsPageTabs, defaultValue: 'all' })
+  const dateFrom = searchParams.get('from') || ''
+  const dateTo = searchParams.get('to') || ''
+  const statusFilterRaw = searchParams.get('status_filter') || ''
+  const statusFilter = ALLOWED_STATUS.has(statusFilterRaw) ? statusFilterRaw : ''
+  const sortRaw = searchParams.get('sort') || ''
+  const sort = ALLOWED_SORT.has(sortRaw) ? sortRaw : ''
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState('')
   const beginRequest = useLatestRequest()
@@ -77,6 +105,20 @@ export function BookingsPage() {
   const { openPrint, printSheet } = useContractPrint()
   const toast = useToast()
   const { counts: attention } = useSharedAttentionSignals()
+
+  function patchFilters(patch: Record<string, string | null>) {
+    setSearchParams((prev) => {
+      const next = new URLSearchParams(prev)
+      for (const [key, value] of Object.entries(patch)) {
+        if (value == null || value === '') next.delete(key)
+        else next.set(key, value)
+      }
+      return next
+    }, { replace: true })
+    setPage(1)
+  }
+
+  const hasAdvancedFilters = Boolean(dateFrom || dateTo || statusFilter || sort)
 
   async function shareInvoice(b: Contract) {
     const result = await shareContractInvoiceWhatsApp({
@@ -163,17 +205,16 @@ export function BookingsPage() {
       qs.set('page', String(nextPage))
       qs.set('per_page', String(LIST_PER_PAGE))
       if (search.trim()) qs.set('search', search.trim())
-      if (
-        chip === 'upcoming'
-        || chip === 'handover_today'
-        || chip === 'overdue_handover'
-        || chip === 'due_receive'
-        || chip === 'with_balance'
-      ) {
+      if (SPECIAL_TABS.has(chip)) {
         qs.set('tab', chip)
-      } else if (chip !== 'all') {
+      } else if (chip !== 'all' && !statusFilter) {
         qs.set('status', chip)
       }
+      // حالة صريحة تشتغل مع كل التابات (AND مع التاب).
+      if (statusFilter) qs.set('status', statusFilter)
+      if (dateFrom) qs.set('from', dateFrom)
+      if (dateTo) qs.set('to', dateTo)
+      if (sort) qs.set('sort', sort)
       const res = await api<{ data: Contract[]; summary: typeof summary; meta?: PageMeta }>(`/contracts?${qs}`)
       if (!isCurrent()) return
       setRows(res.data)
@@ -206,7 +247,7 @@ export function BookingsPage() {
   useEffect(() => {
     const t = window.setTimeout(() => void load(page), 250)
     return () => window.clearTimeout(t)
-  }, [search, chip, createdVersion, page])
+  }, [search, chip, createdVersion, page, dateFrom, dateTo, statusFilter, sort])
 
   const wantNew = searchParams.get('new') === '1'
   useEffect(() => {
@@ -368,6 +409,45 @@ export function BookingsPage() {
         onChipChange={(id) => { setChip(id); setPage(1) }}
         placeholder="بحث برقم العقد أو العميل أو اللوحة…"
       />
+
+      <section className="bookings-filters" aria-label="فلاتر الحجوزات">
+        <div className="bookings-filters__fields">
+          <DateField
+            label="من تاريخ"
+            value={dateFrom}
+            onChange={(e) => patchFilters({ from: e.target.value })}
+          />
+          <DateField
+            label="إلى تاريخ"
+            value={dateTo}
+            onChange={(e) => patchFilters({ to: e.target.value })}
+          />
+          <SelectField
+            label="الحالة"
+            options={STATUS_FILTER_OPTIONS}
+            value={statusFilter}
+            onChange={(e) => patchFilters({ status_filter: e.target.value })}
+            placeholder="كل الحالات"
+          />
+          <SelectField
+            label="الترتيب"
+            options={SORT_OPTIONS}
+            value={sort}
+            onChange={(e) => patchFilters({ sort: e.target.value })}
+            placeholder="الترتيب الافتراضي"
+          />
+        </div>
+        {hasAdvancedFilters ? (
+          <div className="bookings-filters__actions">
+            <Button
+              variant="ghost"
+              onClick={() => patchFilters({ from: null, to: null, status_filter: null, sort: null })}
+            >
+              مسح الفلاتر
+            </Button>
+          </div>
+        ) : null}
+      </section>
 
       {error && rows.length === 0 ? (
         <ErrorState title="تعذّر تحميل العقود" description={error} action={<Button onClick={() => void load(page)}>إعادة المحاولة</Button>} />

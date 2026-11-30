@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react'
-import { Link, useParams, useSearchParams } from 'react-router-dom'
+import { Link, useNavigate, useParams, useSearchParams } from 'react-router-dom'
 import { api, type ApiError } from '@/shared/api/client'
 import { useAuth } from '@/shared/auth/AuthContext'
 import { todayCivilIso } from '@/shared/lib/dates'
@@ -73,15 +73,18 @@ const emptyForm = {
 /** ملف المالك = بيانات + عربيات مربوطة + صرف شهري. ممنوع عقود تأجير / صيانة / مصروف / ترحيل محاسبي. */
 export function OwnerDetailPage() {
   const { id } = useParams()
+  const navigate = useNavigate()
   const [searchParams, setSearchParams] = useSearchParams()
   const toast = useToast()
   const { can, isIntegrator } = useAuth()
   const canPayout = can('owners.payout') || isIntegrator
+  const canDelete = can('owners.delete') || isIntegrator
   const [owner, setOwner] = useState<Owner | null>(null)
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState('')
   const [editing, setEditing] = useState(false)
   const [saving, setSaving] = useState(false)
+  const [deleting, setDeleting] = useState(false)
   const [voidingPayoutId, setVoidingPayoutId] = useState<number | null>(null)
   const [printingAgreementId, setPrintingAgreementId] = useState<number | null>(null)
   const [form, setForm] = useState(emptyForm)
@@ -210,8 +213,30 @@ export function OwnerDetailPage() {
     )
   }
 
-  const balance = owner.balance
+  const currentOwner = owner
+  const balance = currentOwner.balance
   const overdue = balance?.overdue ?? balance?.remaining ?? 0
+
+  async function onDeleteOwner() {
+    if (!id) return
+    const vehiclesCount = currentOwner.vehicles?.length ?? 0
+    const ok = window.confirm(
+      vehiclesCount > 0 || overdue > 0
+        ? `حذف المالك «${currentOwner.full_name}»؟\nلازم تتقفل المستحقات وتتحذف العربيات أولاً — السيرفر هيرفض لو لسه فيه.`
+        : `حذف المالك «${currentOwner.full_name}» نهائياً من القائمة؟`,
+    )
+    if (!ok) return
+    setDeleting(true)
+    try {
+      const res = await api<{ message?: string }>(`/owners/${id}`, { method: 'DELETE' })
+      toast.success(res.message || 'تم حذف المالك.')
+      navigate('/owners')
+    } catch (e) {
+      toast.error((e as ApiError).message || 'تعذّر حذف المالك.')
+    } finally {
+      setDeleting(false)
+    }
+  }
 
   return (
     <div className="rpm-stack">
@@ -237,6 +262,9 @@ export function OwnerDetailPage() {
                 })
                 setPayoutOpen(true)
               }}>تسجيل صرف</Button>
+            ) : null}
+            {canDelete ? (
+              <Button variant="danger" loading={deleting} onClick={() => void onDeleteOwner()}>حذف المالك</Button>
             ) : null}
           </>
         }

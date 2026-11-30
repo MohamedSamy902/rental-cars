@@ -59,6 +59,49 @@ class VehicleOwnerService
     }
 
     /**
+     * حذف ناعم للمالك: لازم تتحذف العربيات أولاً وتتقفل المستحقات المتأخرة.
+     */
+    public function deleteOwner(VehicleOwner $owner): void
+    {
+        $vehiclesCount = $owner->vehicles()->count();
+        if ($vehiclesCount > 0) {
+            throw new DomainException(
+                "لا يمكن حذف المالك لوجود {$vehiclesCount} عربية مرتبطة. احذف العربيات أولاً."
+            );
+        }
+
+        // مستحقات حتى لو العربيات اتشالت ناعماً لسه عليها owner_id.
+        $tz = config('app.timezone', 'Africa/Cairo');
+        $today = now()->timezone($tz)->toDateString();
+        $countsFrom = $this->duesCountsFrom();
+        $earnedTotal = 0;
+        $linked = Vehicle::withTrashed()
+            ->where('owner_id', $owner->id)
+            ->whereNotNull('owner_monthly_amount')
+            ->where('owner_monthly_amount', '>', 0)
+            ->get(['owner_monthly_amount', 'owner_agreement_starts_on', 'owner_agreement_ends_on']);
+        foreach ($linked as $vehicle) {
+            $shares = $this->rentSchedule->shares(
+                $vehicle->owner_agreement_starts_on?->toDateString(),
+                $vehicle->owner_agreement_ends_on?->toDateString(),
+                (int) $vehicle->owner_monthly_amount,
+                $today,
+                $countsFrom,
+            );
+            $earnedTotal += (int) array_sum($shares);
+        }
+        $paidTotal = (int) OwnerPayout::query()->where('owner_id', $owner->id)->sum('amount');
+        $overdue = max(0, $earnedTotal - $paidTotal);
+        if ($overdue > 0) {
+            throw new DomainException(
+                'لا يمكن حذف المالك لوجود مستحقات متأخرة ('.number_format($overdue).' ج). اقفل المستحقات أولاً.'
+            );
+        }
+
+        $owner->delete();
+    }
+
+    /**
      * يرحّل أشهر المالك المنتهية فقط، حتى شهر الاتفاق، وبمبالغ مقسّمة على أيام القاهرة.
      *
      * @return int عدد الاستحقاقات الجديدة

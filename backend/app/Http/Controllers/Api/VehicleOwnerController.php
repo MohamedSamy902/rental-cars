@@ -104,6 +104,17 @@ class VehicleOwnerController extends Controller
         return response()->json(['data' => $this->present($owner, null, $canViewNid), 'message' => 'تم تحديث المالك.']);
     }
 
+    public function destroy(VehicleOwner $owner): JsonResponse
+    {
+        try {
+            $this->owners->deleteOwner($owner);
+        } catch (DomainException $e) {
+            return response()->json(['message' => $e->getMessage()], 422);
+        }
+
+        return response()->json(['message' => 'تم حذف المالك.']);
+    }
+
     public function balance(Request $request, VehicleOwner $owner): JsonResponse
     {
         $ym = $request->string('month')->toString() ?: now()->format('Y-m');

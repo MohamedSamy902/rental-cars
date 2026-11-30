@@ -43,9 +43,7 @@ class OperationsController extends Controller
 
         $activeIds = Contract::query()->where('status', 'active')->pluck('vehicle_id')->flip();
         $reservedIds = Contract::query()
-            ->where('status', 'approved')
-            ->where('starts_at', '<=', now())
-            ->where('planned_ends_at', '>=', now())
+            ->whereIn('status', ['pending', 'approved'])
             ->pluck('vehicle_id')
             ->flip();
 

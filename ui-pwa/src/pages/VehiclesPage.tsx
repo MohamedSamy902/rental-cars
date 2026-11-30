@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useState } from 'react'
 import { useLatestRequest } from '@/shared/lib/useLatestRequest'
-import { useLocation, useNavigate } from 'react-router-dom'
+import { useLocation, useNavigate, useSearchParams } from 'react-router-dom'
 import { detailNavState } from '@/shared/lib/detailNav'
 import { pinScrollForNavigation, readScrollY, routeScrollKey } from '@/shared/lib/scrollMemory'
 import { api, type ApiError } from '@/shared/api/client'
@@ -8,11 +8,12 @@ import { addCivilDays, todayCivilIso } from '@/shared/lib/dates'
 import { formatDate, formatMoney, formatNumber } from '@/shared/lib/format'
 import { shareVehicleWhatsApp, shareVehicleWhatsAppError } from '@/shared/lib/shareVehicleWhatsApp'
 import { useQueryTab } from '@/shared/lib/useQueryTab'
+import { useAuth } from '@/shared/auth/AuthContext'
 import {
   PageHeader, MetricCardGrid, FilterBar, Button, StatusPill, Badge, Fab, DataTable,
   useToast, ErrorState, IconEye, IconCalendar, IconClipboard, IconCar, IconCheck, IconKey, IconWrench, IconEdit,
-  Sheet, MoneyField, DateField, TextAreaField, AuthMediaImage,
-  type DataColumn, type MenuItem,
+  Sheet, MoneyField, DateField, TextAreaField, SelectField, AuthMediaImage,
+  type DataColumn, type MenuItem, type SelectOption,
 } from '@/shared/ui'
 import { VehicleFormSheet } from '@/shared/forms/VehicleFormSheet'
 import './pages.css'
@@ -22,6 +23,25 @@ const VEHICLE_TABS = [
   'all', 'available', 'rented', 'reserved', 'maintenance',
   'expiring', 'license_expiring', 'sim_recharge', 'owner_agreement_expiring',
 ] as const
+const STATUS_FILTER_OPTIONS = [
+  { value: '', label: 'كل الحالات' },
+  { value: 'available', label: 'متاحة' },
+  { value: 'reserved', label: 'محجوزة' },
+  { value: 'rented', label: 'مؤجرة' },
+  { value: 'maintenance', label: 'في صيانة' },
+]
+const SORT_OPTIONS = [
+  { value: '', label: 'الترتيب الافتراضي' },
+  { value: 'id_desc', label: 'الأحدث أولاً' },
+  { value: 'id_asc', label: 'الأقدم أولاً' },
+  { value: 'plate_asc', label: 'اللوحة أ→ي' },
+  { value: 'plate_desc', label: 'اللوحة ي→أ' },
+  { value: 'brand_asc', label: 'الماركة أ→ي' },
+  { value: 'daily_rate_asc', label: 'سعر اليوم ↑' },
+  { value: 'daily_rate_desc', label: 'سعر اليوم ↓' },
+]
+const ALLOWED_SORT = new Set(['id_desc', 'id_asc', 'plate_asc', 'plate_desc', 'brand_asc', 'daily_rate_asc', 'daily_rate_desc'])
+const ALLOWED_STATUS_FILTER = new Set(['available', 'reserved', 'rented', 'maintenance'])
 const EXPIRING_PRESETS = [1, 2, 3, 7] as const
 const LICENSE_EXPIRING_PRESETS = [7, 14, 30] as const
 const LICENSE_EXPIRING_DEFAULT_DAYS = 30
@@ -117,6 +137,9 @@ export function VehiclesPage() {
   const toast = useToast()
   const navigate = useNavigate()
   const location = useLocation()
+  const [searchParams, setSearchParams] = useSearchParams()
+  const { can, isIntegrator } = useAuth()
+  const canOwners = can('owners.view') || isIntegrator
   const openVehicle = (id: number) => {
     pinScrollForNavigation(routeScrollKey(location.pathname, location.search), readScrollY())
     navigate(`/vehicles/${id}`, { state: detailNavState(location.pathname, location.search) })
@@ -132,7 +155,47 @@ export function VehiclesPage() {
     current_page: 1, last_page: 1, total: 0,
   })
   const [chip, setChip] = useQueryTab({ allowed: VEHICLE_TABS, defaultValue: 'all' })
+  const dateFrom = searchParams.get('from') || ''
+  const dateTo = searchParams.get('to') || ''
+  const statusFilterRaw = searchParams.get('status_filter') || ''
+  const statusFilter = ALLOWED_STATUS_FILTER.has(statusFilterRaw) ? statusFilterRaw : ''
+  const sortRaw = searchParams.get('sort') || ''
+  const sort = ALLOWED_SORT.has(sortRaw) ? sortRaw : ''
+  const ownerFilter = searchParams.get('owner_id') || ''
+  const [ownerOptions, setOwnerOptions] = useState<SelectOption[]>([{ value: '', label: 'كل الملاك' }])
   const [withinDays, setWithinDays] = useState(2)
+
+  function patchFilters(patch: Record<string, string | null>) {
+    setSearchParams((prev) => {
+      const next = new URLSearchParams(prev)
+      for (const [key, value] of Object.entries(patch)) {
+        if (value == null || value === '') next.delete(key)
+        else next.set(key, value)
+      }
+      return next
+    }, { replace: true })
+    setPage(1)
+  }
+
+  const hasAdvancedFilters = Boolean(dateFrom || dateTo || statusFilter || sort || ownerFilter)
+
+  useEffect(() => {
+    if (!canOwners) return
+    let cancelled = false
+    void (async () => {
+      try {
+        const res = await api<{ data: { id: number; full_name: string }[] }>('/owners?per_page=200&active_only=1')
+        if (cancelled) return
+        setOwnerOptions([
+          { value: '', label: 'كل الملاك' },
+          ...res.data.map((o) => ({ value: String(o.id), label: o.full_name })),
+        ])
+      } catch {
+        // فلتر الملاك اختياري — القائمة تفضل بدون خيارات لو فشل التحميل
+      }
+    })()
+    return () => { cancelled = true }
+  }, [canOwners])
   const [licenseWithinDays, setLicenseWithinDays] = useState(LICENSE_EXPIRING_DEFAULT_DAYS)
   const [simWithinDays, setSimWithinDays] = useState(SIM_RECHARGE_DEFAULT_DAYS)
   const [simDueOnly, setSimDueOnly] = useState(false)
@@ -224,14 +287,21 @@ export function VehiclesPage() {
       qs.set('page', String(nextPage))
       qs.set('per_page', String(LIST_PER_PAGE))
       if (nextSearch.trim()) qs.set('search', nextSearch.trim())
-      if (nextChip !== 'all') qs.set('status', nextChip)
-      if (nextChip === 'expiring') qs.set('within_days', String(days))
-      if (nextChip === 'license_expiring') qs.set('within_days', String(licenseDays))
-      if (nextChip === 'sim_recharge' && simDueOnly) {
+      const effectiveStatus = statusFilter
+        || (nextChip !== 'all' ? nextChip : '')
+      if (effectiveStatus) qs.set('status', effectiveStatus)
+      if (nextChip === 'expiring' && !statusFilter) qs.set('within_days', String(days))
+      if (nextChip === 'license_expiring' && !statusFilter) qs.set('within_days', String(licenseDays))
+      if (nextChip === 'sim_recharge' && !statusFilter && simDueOnly) {
         qs.set('due_only', '1')
         qs.set('within_days', String(simDays))
       }
-      if (nextChip === 'owner_agreement_expiring') qs.set('within_days', String(agreementDays))
+      if (nextChip === 'owner_agreement_expiring' && !statusFilter) qs.set('within_days', String(agreementDays))
+      // من/إلى: نافذة توفر/حجز/تأجير — تُرسل مع كل التابات؛ الـAPI يطبّقها على المتاح/المحجوز/المؤجر.
+      if (dateFrom) qs.set('from', dateFrom)
+      if (dateTo) qs.set('to', dateTo)
+      if (sort) qs.set('sort', sort)
+      if (ownerFilter) qs.set('owner_id', ownerFilter)
       const res = await api<{
         data: Vehicle[]
         summary: typeof summary
@@ -267,7 +337,7 @@ export function VehiclesPage() {
   useEffect(() => {
     const t = window.setTimeout(() => void load(), 250)
     return () => window.clearTimeout(t)
-  }, [search, chip, withinDays, licenseWithinDays, simWithinDays, simDueOnly, agreementWithinDays, page])
+  }, [search, chip, withinDays, licenseWithinDays, simWithinDays, simDueOnly, agreementWithinDays, page, dateFrom, dateTo, statusFilter, sort, ownerFilter])
 
   const columns: DataColumn<Vehicle>[] = useMemo(() => {
     if (chip === 'owner_agreement_expiring') {
@@ -644,6 +714,61 @@ export function VehiclesPage() {
         onChipChange={(id) => { setChip(id); setPage(1) }}
         placeholder="بحث بالكود أو اللوحة أو الموديل أو المالك…"
       />
+
+      <section className="vehicles-filters" aria-label="فلاتر العربيات">
+        <div className="vehicles-filters__fields">
+          <DateField
+            label="من تاريخ"
+            value={dateFrom}
+            onChange={(e) => patchFilters({ from: e.target.value })}
+          />
+          <DateField
+            label="إلى تاريخ"
+            value={dateTo}
+            onChange={(e) => patchFilters({ to: e.target.value })}
+          />
+          <SelectField
+            label="الحالة"
+            options={STATUS_FILTER_OPTIONS}
+            value={statusFilter}
+            onChange={(e) => patchFilters({ status_filter: e.target.value })}
+            placeholder="كل الحالات"
+          />
+          <SelectField
+            label="الترتيب"
+            options={SORT_OPTIONS}
+            value={sort}
+            onChange={(e) => patchFilters({ sort: e.target.value })}
+            placeholder="الترتيب الافتراضي"
+          />
+          {canOwners ? (
+            <SelectField
+              label="المالك"
+              searchable
+              searchPlaceholder="بحث عن مالك…"
+              options={ownerOptions}
+              value={ownerFilter}
+              onChange={(e) => patchFilters({ owner_id: e.target.value })}
+              placeholder="كل الملاك"
+            />
+          ) : null}
+        </div>
+        {dateFrom || dateTo ? (
+          <p className="vehicles-filters__hint muted">
+            المدة تحدّد المتاح / المحجوز / المؤجّر حسب تقاطع العقود مع الفترة — غيّر التاب أو الحالة عشان تشوف كل مجموعة.
+          </p>
+        ) : null}
+        {hasAdvancedFilters ? (
+          <div className="vehicles-filters__actions">
+            <Button
+              variant="ghost"
+              onClick={() => patchFilters({ from: null, to: null, status_filter: null, sort: null, owner_id: null })}
+            >
+              مسح الفلاتر
+            </Button>
+          </div>
+        ) : null}
+      </section>
 
       {chip === 'expiring' ? (
         <div className="vh-expiring-bar" role="group" aria-label="نافذة قرب انتهاء التأجير">

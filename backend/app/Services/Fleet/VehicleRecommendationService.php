@@ -36,9 +36,7 @@ class VehicleRecommendationService
 
         $activeIds = Contract::query()->where('status', 'active')->pluck('vehicle_id')->flip();
         $reservedIds = Contract::query()
-            ->where('status', 'approved')
-            ->where('starts_at', '<=', $asOf)
-            ->where('planned_ends_at', '>=', $asOf)
+            ->whereIn('status', ['pending', 'approved'])
             ->pluck('vehicle_id')
             ->flip();
 
