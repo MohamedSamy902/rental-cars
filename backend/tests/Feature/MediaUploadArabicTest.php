@@ -81,7 +81,7 @@ class MediaUploadArabicTest extends TestCase
     {
         $this->getJson('/api/media/limits')
             ->assertOk()
-            ->assertJsonPath('data.image_max_mb', 12)
-            ->assertJsonPath('data.video_max_mb', 50);
+            ->assertJsonPath('data.image_max_mb', 400)
+            ->assertJsonPath('data.video_max_mb', 400);
     }
 }

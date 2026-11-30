@@ -211,7 +211,7 @@ stateDiagram-v2
 | صيانة | `invoice_path` على أمر الشغل | غير إلزامي | — |
 | GPS | لا مرفقات | — | خارج النطاق الحي |
 
-الرفع: صور ≤ ٥ ميجا، فيديو ≤ ٥٠، أنواع محددة (`MediaUploadService.php:13–19, 32–38`). الحذف يمسح الملف ثم soft-delete للسجل. حذف العقد **لا** ينظف `media_files` المورفية (لا cascade). **مقترح:** تنظيف عند force-delete / أمر صيانة.
+الرفع: صور ≤ ٤٠٠ ميجا، فيديو ≤ ٤٠٠ ميجا، أنواع محددة (`config/uploads.php` + `MediaUploadService`). المخالفات: حتى ٥ مسارات في `photo_paths`. الحذف يمسح الملف ثم soft-delete للسجل. حذف العقد **لا** ينظف `media_files` المورفية (لا cascade). **مقترح:** تنظيف عند force-delete / أمر صيانة.
 
 ---
 
