@@ -152,6 +152,62 @@ class ContractBalanceDueTest extends TestCase
         $this->assertGreaterThan(0, Notification::query()->where('title', 'like', '%CNT-DUE-1%')->count());
     }
 
+    public function test_mid_rental_balance_due_notifies_without_final_total_and_keeps_after_due_date(): void
+    {
+        // سيناريو الحي: دفعة جزئية + موعد تحصيل ٢٥ والعودة لاحقاً — بلا final_total.
+        $dueOn = now()->addDays(3)->toDateString();
+        $contract = Contract::query()->create([
+            'number' => 'CNT-MID-25',
+            'customer_id' => $this->customer->id,
+            'vehicle_id' => $this->vehicle->id,
+            'status' => 'active',
+            'starts_at' => now()->subDays(2),
+            'planned_ends_at' => now()->addDays(20),
+            'approved_days' => 22,
+            'frozen_daily_rate' => 1000,
+            'frozen_agreed_deposit' => 0,
+            'balance_due_on' => $dueOn,
+        ]);
+
+        $this->postJson('/api/accounting/payments', [
+            'amount' => 2000,
+            'method' => 'cash',
+            'direction' => 'in',
+            'link_type' => 'contract',
+            'link_id' => $contract->id,
+            'balance_due_on' => $dueOn,
+        ])->assertCreated();
+
+        $remaining = app(ContractLedgerMath::class)->remainingCollectible($contract->fresh());
+        $this->assertGreaterThan(0, $remaining);
+
+        // قبل نافذة اليومين: لا إشعار
+        app(DueNotificationService::class)->scan();
+        $this->assertSame(0, Notification::query()->where('title', 'like', '%CNT-MID-25%')->count());
+
+        // يوم قبل الاستحقاق (داخل المهلة)
+        $this->travelTo(Carbon::parse($dueOn)->subDay()->setTime(14, 0));
+        app(DueNotificationService::class)->scan();
+        $beforeDue = Notification::query()->where('title', 'like', '%CNT-MID-25%')->count();
+        $this->assertGreaterThan(0, $beforeDue);
+
+        // بعد فوات الموعد والباقي لم يُسدَّد: يستمر الإشعار اليومي
+        $this->travelTo(Carbon::parse($dueOn)->addDays(2)->setTime(14, 0));
+        app(DueNotificationService::class)->scan();
+        $afterDue = Notification::query()->where('title', 'like', '%CNT-MID-25%')->count();
+        $this->assertGreaterThan($beforeDue, $afterDue);
+        $this->assertTrue(
+            Notification::query()->where('title', 'like', '%تحصيل متبقي متأخر%CNT-MID-25%')->exists()
+        );
+
+        // يظهر أولاً في مهام الهوم
+        Sanctum::actingAs($this->admin);
+        $tasks = $this->getJson('/api/dashboard')->assertOk()->json('important_tasks');
+        $this->assertNotEmpty($tasks);
+        $this->assertSame('contract_balance', $tasks[0]['rule']);
+        $this->assertSame('contract_balance:'.$contract->id, $tasks[0]['id']);
+    }
+
     public function test_contracts_index_with_balance_tab_and_ledger(): void
     {
         $owed = Contract::query()->create([
