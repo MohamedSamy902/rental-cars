@@ -7,7 +7,7 @@ import { useQueryTab } from '@/shared/lib/useQueryTab'
 import { shareVehicleWhatsApp, shareVehicleWhatsAppError } from '@/shared/lib/shareVehicleWhatsApp'
 import {
   PageHeader, EmptyState, SkeletonBlock, ErrorState, StatusPill, Button,
-  DateField, AuthMediaImage, useToast,
+  DateField, AuthMediaImage, CollapsibleFilters, useToast,
 } from '@/shared/ui'
 import './pages.css'
 import './ShowroomPage.css'
@@ -125,34 +125,26 @@ export function ShowroomPage() {
         action={<Button variant="secondary" onClick={() => void load()}>تحديث</Button>}
       />
 
-      <section className="rpm-showroom__filters" aria-label="فلاتر المعرض">
-        <div className="rpm-showroom__filter-fields">
-          <DateField
-            label="من تاريخ"
-            value={dateFrom}
-            onChange={(e) => patchFilters({ from: e.target.value })}
-          />
-          <DateField
-            label="إلى تاريخ"
-            value={dateTo}
-            onChange={(e) => patchFilters({ to: e.target.value })}
-          />
-        </div>
-        {hasPeriod ? (
-          <div className="rpm-showroom__filter-footer">
-            <p className="rpm-showroom__filter-hint muted">
-              عربيات بلا حجز في المدة — اضغط حجز فوري وهتتنقل المدة للعقد.
-            </p>
-            <Button variant="ghost" size="sm" onClick={() => patchFilters({ from: null, to: null })}>
-              مسح المدة
-            </Button>
-          </div>
-        ) : (
-          <p className="rpm-showroom__filter-hint muted">
-            اختَر من/إلى عشان تشوف العربيات الفاضية في المدة دي.
-          </p>
-        )}
-      </section>
+      <CollapsibleFilters
+        label="فلتر المدة"
+        activeCount={[dateFrom, dateTo].filter(Boolean).length}
+        onClear={() => patchFilters({ from: null, to: null })}
+        clearLabel="مسح المدة"
+        hint={hasPeriod
+          ? 'عربيات بلا حجز في المدة — اضغط حجز فوري وهتتنقل المدة للعقد.'
+          : 'اختَر من/إلى عشان تشوف العربيات الفاضية في المدة دي.'}
+      >
+        <DateField
+          label="من تاريخ"
+          value={dateFrom}
+          onChange={(e) => patchFilters({ from: e.target.value })}
+        />
+        <DateField
+          label="إلى تاريخ"
+          value={dateTo}
+          onChange={(e) => patchFilters({ to: e.target.value })}
+        />
+      </CollapsibleFilters>
 
       {!hasPeriod ? (
         <div className="rpm-showroom__chips" role="tablist" aria-label="تصفية التوفر">
