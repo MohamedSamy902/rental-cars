@@ -5,6 +5,7 @@ namespace App\Http\Requests;
 use App\Http\Requests\Concerns\NormalizesDigits;
 use App\Models\TenantSetting;
 use App\Models\Vehicle;
+use App\Services\Contracts\ContractPricingService;
 use Carbon\Carbon;
 use Illuminate\Foundation\Http\FormRequest;
 use Illuminate\Validation\Rule;
@@ -148,7 +149,17 @@ class StoreContractRequest extends FormRequest
             if ($b->lte($a)) {
                 return;
             }
-            $days = max(1, (int) ceil($a->diffInSeconds($b) / 86400));
+            // عقود جديدة = calendar_inclusive (مثل الواجهة وContractLifecycleService) — مش ceil(ثواني/٨٦٤٠٠).
+            $pricing = app(ContractPricingService::class);
+            $days = $pricing->countRentalDays(
+                $a,
+                $b,
+                null,
+                ContractPricingService::DAY_BASIS_CALENDAR,
+            );
+            if ($days < 1) {
+                return;
+            }
             $deliveryEnabled = filter_var($this->input('has_delivery_service', false), FILTER_VALIDATE_BOOLEAN);
             $deliveryFee = $deliveryEnabled ? (int) $this->input('delivery_service_fee', 0) : 0;
             $otherFees = (int) $this->input('other_fees', 0);
@@ -163,13 +174,13 @@ class StoreContractRequest extends FormRequest
             $prepaidAmount = $prepaidKm * max(0, $excessRate);
             $halfFactor = is_numeric($ops['showroom_half_monthly_factor'] ?? null)
                 ? (float) $ops['showroom_half_monthly_factor']
-                : \App\Services\Contracts\ContractPricingService::DEFAULT_HALF_MONTHLY_FACTOR;
+                : ContractPricingService::DEFAULT_HALF_MONTHLY_FACTOR;
             $monthlyFactor = is_numeric($ops['showroom_monthly_factor'] ?? null)
                 ? (float) $ops['showroom_monthly_factor']
-                : \App\Services\Contracts\ContractPricingService::DEFAULT_MONTHLY_FACTOR;
+                : ContractPricingService::DEFAULT_MONTHLY_FACTOR;
             $half = $this->input('half_monthly_rate', $this->input('weekly_rate'));
             $monthly = $this->input('monthly_rate');
-            $rent = app(\App\Services\Contracts\ContractPricingService::class)->periodRent(
+            $rent = $pricing->periodRent(
                 $days,
                 null,
                 $rate,

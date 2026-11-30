@@ -129,4 +129,65 @@ class CalendarRentalDaysTest extends TestCase
         // ٦ أيام × ١٠٠٠ — لا يقفز لـ ٧
         $this->assertSame(6000, $ledger);
     }
+
+    public function test_create_payment_cap_uses_calendar_days_with_delivery_and_edited_rate(): void
+    {
+        $adminRole = Role::query()->where('name', 'super_admin')->firstOrFail();
+        Sanctum::actingAs(User::factory()->create([
+            'role_id' => $adminRole->id,
+            'password' => Hash::make('password'),
+            'is_active' => true,
+        ]));
+
+        $customer = Customer::query()->create([
+            'full_name' => 'عميل دفع تقويم',
+            'phone' => '01077776666',
+            'birth_date' => '1992-01-01',
+            'license_number' => 'LIC-PAY-CAL',
+            'license_expires_on' => now()->addYear()->toDateString(),
+            'status' => 'active',
+        ]);
+        $vehicle = Vehicle::query()->create([
+            'code' => 'PAY-CAL-1',
+            'plate' => 'ق د 22',
+            'brand' => 'تويوتا',
+            'model' => 'كورولا',
+            'year' => 2022,
+            'category' => 'اقتصادي',
+            'fuel_type' => 'بنزين',
+            'odometer' => 3000,
+            'daily_rate' => 800,
+            'default_deposit' => 2000,
+            'is_active' => true,
+        ]);
+
+        // ٢٩/١١ ١٠:٠٠ → ٥/١٢ ١٠:٠٠ = ٦×٢٤س بالثواني، لكن ٧ أيام تقويمية.
+        // سعر معدّل ١٢٠٠ + توصيل ٥٠٠ → إجمالي ٧×١٢٠٠+٥٠٠ = ٨٩٠٠.
+        // السقف القديم (ceil ثواني) كان ٦×١٢٠٠+٥٠٠ = ٧٧٠٠ ويرفض ٨٩٠٠.
+        $this->postJson('/api/contracts', [
+            'customer_id' => $customer->id,
+            'vehicle_id' => $vehicle->id,
+            'starts_at' => '2026-11-29T10:00:00',
+            'planned_ends_at' => '2026-12-05T10:00:00',
+            'daily_rate' => 1200,
+            'has_delivery_service' => true,
+            'delivery_service_fee' => 500,
+            'payment_amount' => 8900,
+            'payment_method' => 'cash',
+            'balance_due_on' => '2026-12-01',
+        ])->assertCreated();
+
+        $this->postJson('/api/contracts', [
+            'customer_id' => $customer->id,
+            'vehicle_id' => $vehicle->id,
+            'starts_at' => '2026-12-10T10:00:00',
+            'planned_ends_at' => '2026-12-16T10:00:00',
+            'daily_rate' => 1200,
+            'has_delivery_service' => true,
+            'delivery_service_fee' => 500,
+            'payment_amount' => 9000,
+            'payment_method' => 'cash',
+            'balance_due_on' => '2026-12-12',
+        ])->assertStatus(422)->assertJsonValidationErrors(['payment_amount']);
+    }
 }
