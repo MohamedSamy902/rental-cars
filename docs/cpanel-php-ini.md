@@ -4,15 +4,16 @@
 
 | المفتاح | القيمة المطلوبة |
 |---------|-----------------|
-| `upload_max_filesize` | `64M` |
-| `post_max_size` | `72M` |
+| `upload_max_filesize` | `400M` |
+| `post_max_size` | `450M` |
 | `max_file_uploads` | `20` |
-| `max_execution_time` | `120` |
-| `memory_limit` | `256M` |
+| `max_execution_time` | `600` |
+| `memory_limit` | `512M` |
 | `file_uploads` | `On` |
 
 ملاحظات:
-- `post_max_size` أكبر من أكبر فيديو (50 ميجا) بهامش multipart.
-- حدود التطبيق في `config/uploads.php`: صورة 12 ميجا · فيديو 50 ميجا · PDF 12 ميجا.
-- إن بقي PHP على 2M ستظهر رسالة عربية عبر المعالج العام، لكن الرفع سيفشل حتى تُرفع الحدود.
+- `post_max_size` أكبر من أكبر ملف (400 ميجا) بهامش multipart.
+- حدود التطبيق في `config/uploads.php`: صورة **400 ميجا** · فيديو **400 ميجا** · PDF 40 ميجا.
+- صور العربية حتى ١٢ · صور/فيديو المخالفة حتى ٥ (`photo_paths`).
+- إن بقي PHP على 2M ستظهر رسالة عربية عبر المعالج العام، لكن الرفع سيفشل حتى تُرفع الحدود على الاستضافة.
 - لا Livewire/Filament في هذا المشروع؛ الرفع عبر `POST /api/media` فقط.

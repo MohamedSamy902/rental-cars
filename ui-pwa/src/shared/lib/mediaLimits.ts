@@ -12,10 +12,10 @@ export type MediaLimits = {
 }
 
 export const DEFAULT_MEDIA_LIMITS: MediaLimits = {
-  image_max_mb: 12,
-  video_max_mb: 50,
-  document_max_mb: 12,
-  hint: 'المسموح: صور (jpg/png/webp/gif/heic) وفيديو (mp4/mov/webm) — الحد الأقصى للصورة 12 ميجا وللفيديو 50 ميجا.',
+  image_max_mb: 400,
+  video_max_mb: 400,
+  document_max_mb: 40,
+  hint: 'المسموح: صور (jpg/png/webp/gif/heic) وفيديو (mp4/mov/webm) — الحد الأقصى للصورة أو الفيديو الواحد 400 ميجا.',
   accept_image: 'image/jpeg,image/png,image/webp,image/gif,image/heic,image/heif,.heic,.heif,image/*',
   accept_video: 'video/mp4,video/webm,video/quicktime,video/3gpp,video/x-m4v',
   accept_both:

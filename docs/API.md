@@ -653,9 +653,12 @@ KPIs: ذمم · مدفوعات · عقود · أسطول · إيجار حسب ا
   "location": "القاهرة",
   "amount": 200,
   "notes": null,
-  "contract_id": null
+  "contract_id": null,
+  "photo_paths": ["/media/11/file", "/media/12/file"]
 }
 ```
+
+`photo_paths` اختياري · حتى **٥** مسارات (صورة أو فيديو لكل مسار عبر `POST /media` · ≤ ٤٠٠ ميجا للملف). أول مسار يُنسخ أيضاً إلى `photo_path`.
 
 ---
 
@@ -672,7 +675,7 @@ KPIs: ذمم · مدفوعات · عقود · أسطول · إيجار حسب ا
 | DELETE | `/media/{id}` | حذف ناعم + إزالة من التخزين |
 
 **POST حقول**
-- `file` (مطلوب) — صورة: jpeg/png/webp/gif ≤ ٥ ميجا · فيديو: mp4/webm/mov ≤ ٥٠ ميجا
+- `file` (مطلوب) — صورة: jpeg/png/webp/gif/heic ≤ **٤٠٠ ميجا** · فيديو: mp4/webm/mov ≤ **٤٠٠ ميجا** · PDF ≤ ٤٠ ميجا (`GET /media/limits` يعيد الحدود الحية)
 - `collection` — مثل `customers_id` · `vehicle_docs` · `vehicle_photos` · `inspection_damage` · `general`
 - `purpose` — `national_id` · `license` · `document` · `damage` · `primary` · `photo` · …
 - `attachable_type` — `customer` · `vehicle` · `contract` · `inspection`
