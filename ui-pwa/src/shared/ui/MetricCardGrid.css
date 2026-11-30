@@ -86,26 +86,35 @@
   line-height: 1.4;
 }
 
+/* صف واحد قابل للتمرير الأفقي — نفس سلوك ملخص العقود */
+.rpm-metrics--scroll {
+  display: flex;
+  gap: 0.65rem;
+  overflow-x: auto;
+  overscroll-behavior-x: contain;
+  scroll-snap-type: x proximity;
+  scroll-padding-inline: 0.1rem;
+  scrollbar-width: none;
+  padding-block: 0.1rem 0.25rem;
+}
+.rpm-metrics--scroll::-webkit-scrollbar {
+  display: none;
+}
+.rpm-metrics--scroll .rpm-metric {
+  flex: 0 0 auto;
+  width: max(10.5rem, 22%);
+  max-width: 14rem;
+  scroll-snap-align: start;
+  container-type: normal;
+}
+.rpm-metrics--scroll .rpm-metric__value {
+  font-size: 1.25rem;
+}
+
 @media (max-width: 980px) {
-  .rpm-metrics--scroll {
-    display: flex;
-    gap: 0.6rem;
-    overflow-x: auto;
-    overscroll-behavior-x: contain;
-    scroll-snap-type: x proximity;
-    scroll-padding-inline: 0.1rem;
-    scrollbar-width: none;
-    padding-block: 0.1rem 0.25rem;
-  }
-  .rpm-metrics--scroll::-webkit-scrollbar {
-    display: none;
-  }
-  /* Cards size to their content so currency values are never clipped */
   .rpm-metrics--scroll .rpm-metric {
-    flex: 0 0 auto;
-    min-width: max(9.25rem, 40%);
-    scroll-snap-align: start;
-    container-type: normal;
+    width: max(9.25rem, 40%);
+    max-width: none;
   }
   .rpm-metrics--scroll .rpm-metric__value {
     font-size: 1.2rem;

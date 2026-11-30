@@ -9,7 +9,7 @@ import { useQueryTab } from '@/shared/lib/useQueryTab'
 import { useSharedAttentionSignals } from '@/shared/lib/useAttentionSignals'
 import { useAuth } from '@/shared/auth/AuthContext'
 import {
-  PageHeader, MetricCardGrid, FilterBar, Button, StatusPill, Fab, DataTable, RentalProgressBar,
+  PageHeader, MetricCardGrid, FilterBar, CollapsibleFilters, Button, StatusPill, Fab, DataTable, RentalProgressBar,
   ErrorState, IconClipboard, IconAlert, IconCheck, IconKey, PhoneActions, VehicleThumb, useToast,
   DateField, SelectField,
   type DataColumn,
@@ -117,8 +117,6 @@ export function BookingsPage() {
     }, { replace: true })
     setPage(1)
   }
-
-  const hasAdvancedFilters = Boolean(dateFrom || dateTo || statusFilter || sort)
 
   async function shareInvoice(b: Contract) {
     const result = await shareContractInvoiceWhatsApp({
@@ -410,44 +408,36 @@ export function BookingsPage() {
         placeholder="بحث برقم العقد أو العميل أو اللوحة…"
       />
 
-      <section className="bookings-filters" aria-label="فلاتر الحجوزات">
-        <div className="bookings-filters__fields">
-          <DateField
-            label="من تاريخ"
-            value={dateFrom}
-            onChange={(e) => patchFilters({ from: e.target.value })}
-          />
-          <DateField
-            label="إلى تاريخ"
-            value={dateTo}
-            onChange={(e) => patchFilters({ to: e.target.value })}
-          />
-          <SelectField
-            label="الحالة"
-            options={STATUS_FILTER_OPTIONS}
-            value={statusFilter}
-            onChange={(e) => patchFilters({ status_filter: e.target.value })}
-            placeholder="كل الحالات"
-          />
-          <SelectField
-            label="الترتيب"
-            options={SORT_OPTIONS}
-            value={sort}
-            onChange={(e) => patchFilters({ sort: e.target.value })}
-            placeholder="الترتيب الافتراضي"
-          />
-        </div>
-        {hasAdvancedFilters ? (
-          <div className="bookings-filters__actions">
-            <Button
-              variant="ghost"
-              onClick={() => patchFilters({ from: null, to: null, status_filter: null, sort: null })}
-            >
-              مسح الفلاتر
-            </Button>
-          </div>
-        ) : null}
-      </section>
+      <CollapsibleFilters
+        label="فلاتر المدة والحالة"
+        activeCount={[dateFrom, dateTo, statusFilter, sort].filter(Boolean).length}
+        onClear={() => patchFilters({ from: null, to: null, status_filter: null, sort: null })}
+      >
+        <DateField
+          label="من تاريخ"
+          value={dateFrom}
+          onChange={(e) => patchFilters({ from: e.target.value })}
+        />
+        <DateField
+          label="إلى تاريخ"
+          value={dateTo}
+          onChange={(e) => patchFilters({ to: e.target.value })}
+        />
+        <SelectField
+          label="الحالة"
+          options={STATUS_FILTER_OPTIONS}
+          value={statusFilter}
+          onChange={(e) => patchFilters({ status_filter: e.target.value })}
+          placeholder="كل الحالات"
+        />
+        <SelectField
+          label="الترتيب"
+          options={SORT_OPTIONS}
+          value={sort}
+          onChange={(e) => patchFilters({ sort: e.target.value })}
+          placeholder="الترتيب الافتراضي"
+        />
+      </CollapsibleFilters>
 
       {error && rows.length === 0 ? (
         <ErrorState title="تعذّر تحميل العقود" description={error} action={<Button onClick={() => void load(page)}>إعادة المحاولة</Button>} />

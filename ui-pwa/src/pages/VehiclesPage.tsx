@@ -10,7 +10,7 @@ import { shareVehicleWhatsApp, shareVehicleWhatsAppError } from '@/shared/lib/sh
 import { useQueryTab } from '@/shared/lib/useQueryTab'
 import { useAuth } from '@/shared/auth/AuthContext'
 import {
-  PageHeader, MetricCardGrid, FilterBar, Button, StatusPill, Badge, Fab, DataTable,
+  PageHeader, MetricCardGrid, FilterBar, CollapsibleFilters, Button, StatusPill, Badge, Fab, DataTable,
   useToast, ErrorState, IconEye, IconCalendar, IconClipboard, IconCar, IconCheck, IconKey, IconWrench, IconEdit,
   Sheet, MoneyField, DateField, TextAreaField, SelectField, AuthMediaImage,
   type DataColumn, type MenuItem, type SelectOption,
@@ -176,8 +176,6 @@ export function VehiclesPage() {
     }, { replace: true })
     setPage(1)
   }
-
-  const hasAdvancedFilters = Boolean(dateFrom || dateTo || statusFilter || sort || ownerFilter)
 
   useEffect(() => {
     if (!canOwners) return
@@ -693,7 +691,7 @@ export function VehiclesPage() {
 
       <MetricCardGrid
         label="ملخص الأسطول"
-        mobile="wrap"
+        mobile="scroll"
         items={[
           { id: 'total', label: 'إجمالي الأسطول', value: summary.total, icon: <IconCar size={16} /> },
           {
@@ -718,60 +716,50 @@ export function VehiclesPage() {
         placeholder="بحث بالكود أو اللوحة أو الموديل أو المالك…"
       />
 
-      <section className="vehicles-filters" aria-label="فلاتر العربيات">
-        <div className="vehicles-filters__fields">
-          <DateField
-            label="من تاريخ"
-            value={dateFrom}
-            onChange={(e) => patchFilters({ from: e.target.value })}
-          />
-          <DateField
-            label="إلى تاريخ"
-            value={dateTo}
-            onChange={(e) => patchFilters({ to: e.target.value })}
-          />
+      <CollapsibleFilters
+        label="فلاتر المدة والحالة"
+        activeCount={[dateFrom, dateTo, statusFilter, sort, ownerFilter].filter(Boolean).length}
+        onClear={() => patchFilters({ from: null, to: null, status_filter: null, sort: null, owner_id: null })}
+        hint={dateFrom || dateTo
+          ? 'من/إلى يعرض العربيات اللي معلههاش حجز أو تأجير يتقاطع مع المدة دي.'
+          : undefined}
+      >
+        <DateField
+          label="من تاريخ"
+          value={dateFrom}
+          onChange={(e) => patchFilters({ from: e.target.value })}
+        />
+        <DateField
+          label="إلى تاريخ"
+          value={dateTo}
+          onChange={(e) => patchFilters({ to: e.target.value })}
+        />
+        <SelectField
+          label="الحالة"
+          options={STATUS_FILTER_OPTIONS}
+          value={statusFilter}
+          onChange={(e) => patchFilters({ status_filter: e.target.value })}
+          placeholder="كل الحالات"
+        />
+        <SelectField
+          label="الترتيب"
+          options={SORT_OPTIONS}
+          value={sort}
+          onChange={(e) => patchFilters({ sort: e.target.value })}
+          placeholder="الترتيب الافتراضي"
+        />
+        {canOwners ? (
           <SelectField
-            label="الحالة"
-            options={STATUS_FILTER_OPTIONS}
-            value={statusFilter}
-            onChange={(e) => patchFilters({ status_filter: e.target.value })}
-            placeholder="كل الحالات"
+            label="المالك"
+            searchable
+            searchPlaceholder="بحث عن مالك…"
+            options={ownerOptions}
+            value={ownerFilter}
+            onChange={(e) => patchFilters({ owner_id: e.target.value })}
+            placeholder="كل الملاك"
           />
-          <SelectField
-            label="الترتيب"
-            options={SORT_OPTIONS}
-            value={sort}
-            onChange={(e) => patchFilters({ sort: e.target.value })}
-            placeholder="الترتيب الافتراضي"
-          />
-          {canOwners ? (
-            <SelectField
-              label="المالك"
-              searchable
-              searchPlaceholder="بحث عن مالك…"
-              options={ownerOptions}
-              value={ownerFilter}
-              onChange={(e) => patchFilters({ owner_id: e.target.value })}
-              placeholder="كل الملاك"
-            />
-          ) : null}
-        </div>
-        {dateFrom || dateTo ? (
-          <p className="vehicles-filters__hint muted">
-            من/إلى يعرض العربيات اللي معلههاش حجز أو تأجير يتقاطع مع المدة دي. غيّر الحالة لمحجوز/مؤجّر لو عايز اللي متقاطعين مع الفترة.
-          </p>
         ) : null}
-        {hasAdvancedFilters ? (
-          <div className="vehicles-filters__actions">
-            <Button
-              variant="ghost"
-              onClick={() => patchFilters({ from: null, to: null, status_filter: null, sort: null, owner_id: null })}
-            >
-              مسح الفلاتر
-            </Button>
-          </div>
-        ) : null}
-      </section>
+      </CollapsibleFilters>
 
       {chip === 'expiring' ? (
         <div className="vh-expiring-bar" role="group" aria-label="نافذة قرب انتهاء التأجير">
