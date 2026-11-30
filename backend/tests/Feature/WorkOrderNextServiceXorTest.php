@@ -2,6 +2,7 @@
 
 namespace Tests\Feature;
 
+use App\Models\InventoryItem;
 use App\Models\Role;
 use App\Models\User;
 use App\Models\Vehicle;
@@ -15,6 +16,8 @@ class WorkOrderNextServiceXorTest extends TestCase
     use RefreshDatabase;
 
     private Vehicle $vehicle;
+
+    private int $stockItemId;
 
     protected function setUp(): void
     {
@@ -38,6 +41,28 @@ class WorkOrderNextServiceXorTest extends TestCase
             'default_deposit' => 3000,
             'is_active' => true,
         ]);
+        $item = $this->postJson('/api/inventory/items', [
+            'name' => 'زيت اختبار',
+            'category' => 'زيوت',
+            'unit' => 'لتر',
+            'reorder_level' => 1,
+            'quantity' => 50,
+            'unit_cost' => 100,
+        ])->assertCreated();
+        $this->stockItemId = (int) $item->json('data.id');
+    }
+
+    /**
+     * @return list<array<string, mixed>>
+     */
+    private function fundedLine(string $description = 'فحص'): array
+    {
+        return [[
+            'description' => $description,
+            'part_source' => 'stock',
+            'inventory_item_id' => $this->stockItemId,
+            'quantity' => 1,
+        ]];
     }
 
     public function test_rejects_missing_both_next_service_fields(): void
@@ -45,15 +70,9 @@ class WorkOrderNextServiceXorTest extends TestCase
         $this->postJson('/api/work-orders', [
             'vehicle_id' => $this->vehicle->id,
             'odometer' => 10050,
-            'baseline' => true,
             'puts_in_maintenance' => false,
             'labor_cost' => 0,
-            'lines' => [[
-                'description' => 'فحص',
-                'part_source' => 'purchase',
-                'quantity' => 1,
-                'unit_price' => 0,
-            ]],
+            'lines' => $this->fundedLine(),
         ])->assertStatus(422);
     }
 
@@ -62,17 +81,11 @@ class WorkOrderNextServiceXorTest extends TestCase
         $this->postJson('/api/work-orders', [
             'vehicle_id' => $this->vehicle->id,
             'odometer' => 10050,
-            'baseline' => true,
             'puts_in_maintenance' => false,
             'labor_cost' => 0,
             'next_service_on' => now()->addMonths(3)->toDateString(),
             'next_service_odometer' => 20000,
-            'lines' => [[
-                'description' => 'فحص',
-                'part_source' => 'purchase',
-                'quantity' => 1,
-                'unit_price' => 0,
-            ]],
+            'lines' => $this->fundedLine(),
         ])->assertStatus(422);
     }
 
@@ -81,40 +94,27 @@ class WorkOrderNextServiceXorTest extends TestCase
         $this->postJson('/api/work-orders', [
             'vehicle_id' => $this->vehicle->id,
             'odometer' => 10050,
-            'baseline' => true,
             'puts_in_maintenance' => false,
             'labor_cost' => 0,
             'next_service_on' => now()->addMonths(3)->toDateString(),
-            'lines' => [[
-                'description' => 'توقيت',
-                'part_source' => 'purchase',
-                'quantity' => 1,
-                'unit_price' => 0,
-            ]],
+            'lines' => $this->fundedLine('توقيت'),
         ])->assertCreated();
 
         $this->postJson('/api/work-orders', [
             'vehicle_id' => $this->vehicle->id,
             'odometer' => 10100,
-            'baseline' => true,
             'puts_in_maintenance' => false,
             'labor_cost' => 0,
             'next_service_odometer' => 25000,
-            'lines' => [[
-                'description' => 'كيلومتر',
-                'part_source' => 'purchase',
-                'quantity' => 1,
-                'unit_price' => 0,
-            ]],
+            'lines' => $this->fundedLine('كيلومتر'),
         ])->assertCreated();
     }
 
-    public function test_accepts_first_upcoming_baseline_without_money_or_petty(): void
+    public function test_rejects_baseline_style_zero_purchase_without_funding(): void
     {
-        $res = $this->postJson('/api/work-orders', [
+        $this->postJson('/api/work-orders', [
             'vehicle_id' => $this->vehicle->id,
             'odometer' => 10200,
-            'baseline' => true,
             'puts_in_maintenance' => false,
             'labor_cost' => 0,
             'notes' => 'تسجيل أساس — أول صيانة قادمة',
@@ -127,28 +127,10 @@ class WorkOrderNextServiceXorTest extends TestCase
                     'unit_price' => 0,
                     'from_petty_cash' => false,
                 ],
-                [
-                    'description' => 'فلتر هوا',
-                    'part_source' => 'purchase',
-                    'quantity' => 1,
-                    'unit_price' => 0,
-                    'from_petty_cash' => false,
-                ],
-                [
-                    'description' => 'بطانة فرامل',
-                    'part_source' => 'purchase',
-                    'quantity' => 1,
-                    'unit_price' => 0,
-                    'from_petty_cash' => false,
-                ],
             ],
-        ])->assertCreated();
+        ])->assertStatus(422);
 
-        $this->assertSame(0, (int) $res->json('data.parts_cost'));
-        $this->assertFalse((bool) $res->json('data.puts_in_maintenance'));
-        $this->assertCount(3, $res->json('data.lines') ?? []);
-        $this->vehicle->refresh();
-        $this->assertNull($this->vehicle->manual_status);
+        $this->assertSame(50, (int) InventoryItem::query()->findOrFail($this->stockItemId)->remainingQuantity());
     }
 
     public function test_rejects_regular_work_order_without_funding_source_or_zero_amount(): void

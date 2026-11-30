@@ -115,7 +115,6 @@ class WorkOrderController extends Controller
             'puts_in_maintenance' => ['nullable', 'boolean'],
             'labor_cost' => ['nullable', 'integer', 'min:0'],
             'notes' => ['nullable', 'string'],
-            'baseline' => ['nullable', 'boolean'],
             'next_service_on' => ['nullable', 'date', 'required_without:next_service_odometer', 'prohibits:next_service_odometer'],
             'next_service_odometer' => ['nullable', 'integer', 'min:0', 'required_without:next_service_on', 'prohibits:next_service_on'],
             'lines' => ['nullable', 'array'],
@@ -161,17 +160,9 @@ class WorkOrderController extends Controller
             return response()->json(['message' => 'صرف العهدة يتطلب صلاحية إدارة العهدة.'], 403);
         }
 
-        $isBaseline = (bool) ($data['baseline'] ?? false)
-            || (
-                ($data['puts_in_maintenance'] ?? true) === false
-                && str_contains((string) ($data['notes'] ?? ''), 'تسجيل أساس')
-            );
-
-        if (! $isBaseline) {
-            $fundingError = $this->assertFundedLines($data['lines'] ?? []);
-            if ($fundingError !== null) {
-                return response()->json(['message' => $fundingError], 422);
-            }
+        $fundingError = $this->assertFundedLines($data['lines'] ?? []);
+        if ($fundingError !== null) {
+            return response()->json(['message' => $fundingError], 422);
         }
 
         try {
@@ -194,15 +185,14 @@ class WorkOrderController extends Controller
     }
 
     /**
-     * Regular work orders must fund from stock or petty cash with a non-zero amount.
-     * Baseline (first upcoming) is exempt and may use zero-price documentation lines.
+     * Work orders must fund from stock or petty cash with a non-zero amount.
      *
      * @param  list<array<string, mixed>>  $lines
      */
     private function assertFundedLines(array $lines): ?string
     {
         if ($lines === []) {
-            return 'أمر الصيانة العادي يتطلب بند تمويل من المخزون أو العهدة.';
+            return 'أمر الصيانة يتطلب بند تمويل من المخزون أو العهدة.';
         }
 
         foreach ($lines as $line) {
@@ -222,7 +212,7 @@ class WorkOrderController extends Controller
                 $pettyAmount = (int) ($line['petty_cash_amount'] ?? 0);
                 $total = $pettyAmount > 0 ? $pettyAmount : ($unit * $qty);
                 if (! $fromPetty) {
-                    return 'أمر الصيانة العادي يتطلب مصدر فلوس: مخزون أو عهدة.';
+                    return 'أمر الصيانة يتطلب مصدر فلوس: مخزون أو عهدة.';
                 }
                 if ($total < 1) {
                     return 'مبلغ الصيانة من العهدة لازم يكون أكبر من صفر.';
@@ -231,7 +221,7 @@ class WorkOrderController extends Controller
                 continue;
             }
 
-            return 'أمر الصيانة العادي يتطلب مصدر فلوس: مخزون أو عهدة.';
+            return 'أمر الصيانة يتطلب مصدر فلوس: مخزون أو عهدة.';
         }
 
         return null;
