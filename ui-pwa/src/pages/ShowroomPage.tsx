@@ -7,7 +7,7 @@ import { useQueryTab } from '@/shared/lib/useQueryTab'
 import { shareVehicleWhatsApp, shareVehicleWhatsAppError } from '@/shared/lib/shareVehicleWhatsApp'
 import {
   PageHeader, EmptyState, SkeletonBlock, ErrorState, StatusPill, Button,
-  DateField, useToast,
+  DateField, AuthMediaImage, useToast,
 } from '@/shared/ui'
 import './pages.css'
 import './ShowroomPage.css'
@@ -91,7 +91,6 @@ export function ShowroomPage() {
   }, [dateFrom, dateTo])
 
   const filtered = useMemo(() => {
-    // مع فلتر المدة الـAPI أصلاً رجّع المتاحين فقط للفترة.
     if (hasPeriod) return rows
     if (chip === 'available') return rows.filter((v) => v.available)
     if (chip === 'busy') return rows.filter((v) => !v.available)
@@ -108,11 +107,21 @@ export function ShowroomPage() {
     })()
   }
 
+  function bookVehicle(v: ShowroomVehicle) {
+    openNewContract({
+      vehicleId: v.id,
+      startsAt: dateFrom || undefined,
+      plannedEndsAt: dateTo || undefined,
+    })
+  }
+
+  const canBook = (v: ShowroomVehicle) => hasPeriod || v.available
+
   return (
     <div className="rpm-stack rpm-showroom">
       <PageHeader
         title={center || 'المعرض'}
-        subtitle="كتالوج تجاري · صور · أسعار · توفر حسب المدة · حجز فوري"
+        subtitle="كتالوج · أسعار · توفر حسب المدة · حجز فوري"
         action={<Button variant="secondary" onClick={() => void load()}>تحديث</Button>}
       />
 
@@ -130,17 +139,19 @@ export function ShowroomPage() {
           />
         </div>
         {hasPeriod ? (
-          <p className="rpm-showroom__filter-hint muted">
-            المدة دي بتعرض العربيات اللي معلههاش حجز أو تأجير يتقاطع مع الفترة — جاهزة للحجز الفوري.
-          </p>
-        ) : null}
-        {hasPeriod ? (
-          <div className="rpm-showroom__filter-actions">
-            <Button variant="ghost" onClick={() => patchFilters({ from: null, to: null })}>
+          <div className="rpm-showroom__filter-footer">
+            <p className="rpm-showroom__filter-hint muted">
+              عربيات بلا حجز في المدة — اضغط حجز فوري وهتتنقل المدة للعقد.
+            </p>
+            <Button variant="ghost" size="sm" onClick={() => patchFilters({ from: null, to: null })}>
               مسح المدة
             </Button>
           </div>
-        ) : null}
+        ) : (
+          <p className="rpm-showroom__filter-hint muted">
+            اختَر من/إلى عشان تشوف العربيات الفاضية في المدة دي.
+          </p>
+        )}
       </section>
 
       {!hasPeriod ? (
@@ -175,68 +186,71 @@ export function ShowroomPage() {
         <div className="rpm-showroom__grid">
           {filtered.map((v) => (
             <article key={v.id} className="rpm-showroom__card">
-              <div className="rpm-showroom__media">
+              <div className="rpm-showroom__hero">
                 {v.primary_photo_url ? (
-                  <img
+                  <AuthMediaImage
                     src={v.primary_photo_url}
                     alt={`${v.brand} ${v.model}`}
                     className="rpm-showroom__photo"
-                    loading="lazy"
                   />
                 ) : (
-                  <div className="rpm-showroom__photo is-empty" aria-hidden />
+                  <div className="rpm-showroom__photo is-empty" aria-hidden>
+                    <span>{v.brand.slice(0, 1)}</span>
+                  </div>
                 )}
+                <div className="rpm-showroom__hero-badge">
+                  <StatusPill
+                    status={canBook(v) ? 'available' : 'rented'}
+                    label={
+                      hasPeriod
+                        ? 'متاحة للمدة'
+                        : v.available
+                          ? 'متاحة الآن'
+                          : v.returning_on
+                            ? `تعود ${formatDate(v.returning_on)}`
+                            : 'غير متاحة'
+                    }
+                  />
+                </div>
               </div>
 
-              <div className="rpm-showroom__card-top">
+              <div className="rpm-showroom__body">
                 <div className="rpm-showroom__identity">
                   <span className="rpm-showroom__category">{v.category}</span>
                   <h3>{v.brand} {v.model}</h3>
                   <div className="rpm-showroom__meta">
-                    <span className="rpm-showroom__year">{v.year}</span>
+                    <span>{v.year}</span>
                     {v.plate ? <span className="rpm-showroom__plate">{v.plate}</span> : null}
                   </div>
                 </div>
-                <StatusPill
-                  status={v.available ? 'available' : 'rented'}
-                  label={
-                    hasPeriod
-                      ? 'متاحة للمدة'
-                      : v.available
-                        ? 'متاحة الآن'
-                        : v.returning_on
-                          ? `تعود ${formatDate(v.returning_on)}`
-                          : 'غير متاحة'
-                  }
-                />
-              </div>
 
-              <ul className="rpm-showroom__specs">
-                <li>{v.fuel_type}</li>
-                {v.transmission ? <li>{v.transmission}</li> : null}
-                {v.color ? <li>{v.color}</li> : null}
-                {v.seats ? <li>{v.seats} مقاعد</li> : null}
-              </ul>
+                <ul className="rpm-showroom__specs">
+                  <li>{v.fuel_type}</li>
+                  {v.transmission ? <li>{v.transmission}</li> : null}
+                  {v.color ? <li>{v.color}</li> : null}
+                  {v.seats ? <li>{v.seats} مقاعد</li> : null}
+                </ul>
 
-              <div className="rpm-showroom__rates" aria-label="الأسعار">
-                <div className="rpm-showroom__rate"><span>يومي</span><strong>{formatMoney(v.daily_rate)}</strong></div>
-                <div className="rpm-showroom__rate"><span>نص شهر</span><strong>{formatMoney(v.half_monthly_rate)}</strong></div>
-                <div className="rpm-showroom__rate"><span>شهري</span><strong>{formatMoney(v.monthly_rate)}</strong></div>
-              </div>
+                <div className="rpm-showroom__rates" aria-label="الأسعار">
+                  <div className="rpm-showroom__rate"><span>يومي</span><strong>{formatMoney(v.daily_rate)}</strong></div>
+                  <div className="rpm-showroom__rate"><span>نص شهر</span><strong>{formatMoney(v.half_monthly_rate)}</strong></div>
+                  <div className="rpm-showroom__rate"><span>شهري</span><strong>{formatMoney(v.monthly_rate)}</strong></div>
+                </div>
 
-              <p className="rpm-showroom__deposit">
-                <span>التأمين النقدي المطلوب</span>
-                <strong>{formatMoney(v.default_deposit)}</strong>
-              </p>
+                <p className="rpm-showroom__deposit">
+                  <span>التأمين النقدي</span>
+                  <strong>{formatMoney(v.default_deposit)}</strong>
+                </p>
 
-              <div className="rpm-showroom__actions">
-                <Button
-                  disabled={!v.available}
-                  onClick={() => openNewContract({ vehicleId: v.id })}
-                >
-                  حجز فوري
-                </Button>
-                <Button variant="secondary" onClick={() => shareWhatsApp(v)}>مشاركة واتساب</Button>
+                <div className="rpm-showroom__actions">
+                  <Button
+                    disabled={!canBook(v)}
+                    onClick={() => bookVehicle(v)}
+                  >
+                    حجز فوري
+                  </Button>
+                  <Button variant="secondary" onClick={() => shareWhatsApp(v)}>واتساب</Button>
+                </div>
               </div>
             </article>
           ))}
