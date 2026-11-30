@@ -100,6 +100,10 @@ class VehicleController extends Controller
             });
         }
 
+        if ($ownerId = $request->integer('owner_id')) {
+            $q->where('owner_id', $ownerId);
+        }
+
         $periodFrom = $this->parseFleetPeriodBound($request->input('from'), false);
         $periodTo = $this->parseFleetPeriodBound($request->input('to'), true);
         $hasPeriod = $periodFrom !== null || $periodTo !== null;
@@ -117,10 +121,9 @@ class VehicleController extends Controller
                         $this->constrainContractPeriodOverlap($c, ['pending', 'approved', 'active'], $periodFrom, $periodTo);
                     });
                 } else {
+                    // أي حجز معلّق/معتمد أو عقد نشط → مش متاحة (حتى لو البداية بكرة).
                     $q->whereDoesntHave('contracts', function ($c) {
-                        $c->whereIn('status', ['approved', 'active'])
-                            ->where('starts_at', '<=', now())
-                            ->where('planned_ends_at', '>=', now());
+                        $c->whereIn('status', ['pending', 'approved', 'active']);
                     });
                 }
             } elseif ($status === 'rented') {
@@ -134,10 +137,11 @@ class VehicleController extends Controller
             } elseif ($status === 'reserved') {
                 $q->whereHas('contracts', function ($c) use ($hasPeriod, $periodFrom, $periodTo) {
                     if ($hasPeriod) {
-                        // محجوز في الفترة: معتمد (أو معلّق) يتقاطع مع النافذة.
+                        // محجوز في الفترة: معلّق أو معتمد يتقاطع مع النافذة.
                         $this->constrainContractPeriodOverlap($c, ['pending', 'approved'], $periodFrom, $periodTo);
                     } else {
-                        $c->where('status', 'approved');
+                        // أي حجز لسه ما اتسلّمش → محجوزة.
+                        $c->whereIn('status', ['pending', 'approved']);
                     }
                 });
             } elseif ($status === 'expiring') {
@@ -668,10 +672,9 @@ class VehicleController extends Controller
     {
         return [
             'active' => Contract::query()->where('status', 'active')->pluck('vehicle_id')->flip(),
+            // أي حجز معلّق/معتمد → محجوز في الشارة والملخص حتى لو البداية لسه مجتش.
             'reserved' => Contract::query()
-                ->where('status', 'approved')
-                ->where('starts_at', '<=', now())
-                ->where('planned_ends_at', '>=', now())
+                ->whereIn('status', ['pending', 'approved'])
                 ->pluck('vehicle_id')
                 ->flip(),
             'blocking_wo' => WorkOrder::query()
@@ -738,9 +741,7 @@ class VehicleController extends Controller
                 'manual_status' => $v->manual_status,
                 'has_active_handover' => $v->contracts()->where('status', 'active')->exists(),
                 'has_approved_covering_date' => $v->contracts()
-                    ->where('status', 'approved')
-                    ->where('starts_at', '<=', now())
-                    ->where('planned_ends_at', '>=', now())
+                    ->whereIn('status', ['pending', 'approved'])
                     ->exists(),
                 'open_work_order_blocks' => $v->manual_status === 'maintenance'
                     || WorkOrder::query()

@@ -58,19 +58,11 @@ class DashboardController extends Controller
             'tracker_sim_number', 'tracker_sim_next_recharge_on', 'tracker_sim_last_recharged_on',
             'owner_agreement_starts_on', 'owner_agreement_ends_on',
         ]);
-        $now = now();
         $coverage = Contract::query()
-            ->where(function ($q) use ($now) {
-                $q->where('status', 'active')
-                    ->orWhere(function ($qq) use ($now) {
-                        $qq->where('status', 'approved')
-                            ->where('starts_at', '<=', $now)
-                            ->where('planned_ends_at', '>=', $now);
-                    });
-            })
+            ->whereIn('status', ['active', 'pending', 'approved'])
             ->get(['vehicle_id', 'status', 'planned_ends_at']);
         $activeIds = $coverage->where('status', 'active')->pluck('vehicle_id')->flip();
-        $reservedIds = $coverage->where('status', 'approved')->pluck('vehicle_id')->flip();
+        $reservedIds = $coverage->whereIn('status', ['pending', 'approved'])->pluck('vehicle_id')->flip();
         // تحتاج استلام: عقود نشطة انتهى موعدها المخطط اليوم أو قبله (يشمل متأخر أمس…).
         $endOfToday = now()->endOfDay();
         $returningToday = $canContracts

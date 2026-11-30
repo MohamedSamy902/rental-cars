@@ -65,9 +65,7 @@ class PerformancePhase1EquivalenceTest extends TestCase
 
         $active = Contract::query()->where('status', 'active')->pluck('vehicle_id')->flip();
         $reservedIds = Contract::query()
-            ->where('status', 'approved')
-            ->where('starts_at', '<=', now())
-            ->where('planned_ends_at', '>=', now())
+            ->whereIn('status', ['pending', 'approved'])
             ->pluck('vehicle_id')
             ->flip();
         $blockingWo = WorkOrder::query()
@@ -87,9 +85,7 @@ class PerformancePhase1EquivalenceTest extends TestCase
                 'manual_status' => $v->manual_status,
                 'has_active_handover' => $v->contracts()->where('status', 'active')->exists(),
                 'has_approved_covering_date' => $v->contracts()
-                    ->where('status', 'approved')
-                    ->where('starts_at', '<=', now())
-                    ->where('planned_ends_at', '>=', now())
+                    ->whereIn('status', ['pending', 'approved'])
                     ->exists(),
                 'open_work_order_blocks' => $v->manual_status === 'maintenance'
                     || WorkOrder::query()

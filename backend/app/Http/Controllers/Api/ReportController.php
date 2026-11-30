@@ -95,9 +95,7 @@ class ReportController extends Controller
         $vehicles = Vehicle::query()->where('is_active', true)->get(['id', 'manual_status']);
         $activeIds = Contract::query()->where('status', 'active')->pluck('vehicle_id')->flip();
         $reservedIds = Contract::query()
-            ->where('status', 'approved')
-            ->where('starts_at', '<=', now())
-            ->where('planned_ends_at', '>=', now())
+            ->whereIn('status', ['pending', 'approved'])
             ->pluck('vehicle_id')
             ->flip();
         $blockingWo = WorkOrder::query()

@@ -245,7 +245,7 @@ Query شائع: `?per_page=50&page=1&search=...`
 
 | Method | Path | وصف |
 |--------|------|-----|
-| GET | `/vehicles` | قائمة + summary — كل صف يتضمن `primary_photo_url` · `status=available\|reserved\|rented` مع `from`/`to` (تقاطع عقود النافذة · متاح يستبعد معلّق/معتمد/نشط · محجوز=معلّق/معتمد · مؤجر=نشط) · بلا فترة: متاح/محجوز/مؤجر كما السابق (الآن) · `sort=id_desc\|id_asc\|plate_asc\|plate_desc\|brand_asc\|daily_rate_asc\|daily_rate_desc` · `status=expiring&within_days=N` = نشطة `planned_ends_at` ≤ الآن+N يوماً **يشمل المتأخر** (الأقدم أولاً) · `sim_recharge` = كل العربيات بشريحة؛ `due_only=1&within_days=N` للمستحقة · `license_expiring` · `owner_agreement_expiring` · `tracker_sim_*` بما فيها `tracker_sim_last_recharge_amount` |
+| GET | `/vehicles` | قائمة + summary — كل صف يتضمن `primary_photo_url` · `owner_id=` فلتر بالمالك · `status=available\|reserved\|rented` مع `from`/`to` (تقاطع عقود النافذة) · بلا فترة: **محجوز = أي معلّق/معتمد حتى لو البداية بكرة** · متاح يستبعد أي معلّق/معتمد/نشط · مؤجر=نشط · `sort=id_desc\|id_asc\|plate_asc\|plate_desc\|brand_asc\|daily_rate_asc\|daily_rate_desc` · `status=expiring&within_days=N` · `sim_recharge` · `license_expiring` · `owner_agreement_expiring` |
 | POST | `/vehicles/{id}/sim-recharge` | `{ amount, recharged_on?, next_recharge_on, notes? }` — يسجّل شحن الشريحة + سجل |
 | GET | `/vehicles/{id}/sim-recharges` | سجل شحنات الشريحة |
 | GET | `/vehicles/catalogs` | ماركات + بيانات الإضافة + `next_code` |
@@ -783,6 +783,7 @@ KPIs: ذمم · مدفوعات · عقود · أسطول · إيجار حسب ا
 | POST | `/owners` | `owners.create` |
 | GET | `/owners/{id}` | `owners.view` — عربيات + استحقاقات + سحوبات + رصيد · كل عربية تتضمن `primary_photo_url` |
 | PUT | `/owners/{id}` | `owners.update` |
+| DELETE | `/owners/{id}` | `owners.delete` — حذف ناعم · يرفض لو فيه عربيات مربوطة أو مستحقات متأخرة (اقفل المستحقات واحذف العربيات أولاً) |
 | GET | `/owners/{id}/balance?month=YYYY-MM` | `owners.view` — قراءة فقط، بلا ترحيل |
 | POST | `/owners/{id}/accruals` | `owners.accrue` أو `owners.payout` — `{ "through": "YYYY-MM" }` اختياري. Idempotent. شهر مقفل = 422 بلا كتابة. المبلغ = أيام مدنية شاملة في الشهر ÷ أيام ذلك الشهر × الشهري؛ الشهر الكامل = الشهري تماماً. لا شهر جارٍ. لا إعادة كتابة لمستحق قائم |
 | POST | `/owners/{id}/payouts` | `owners.payout` (حسّاسة) |

@@ -8,11 +8,12 @@ import { addCivilDays, todayCivilIso } from '@/shared/lib/dates'
 import { formatDate, formatMoney, formatNumber } from '@/shared/lib/format'
 import { shareVehicleWhatsApp, shareVehicleWhatsAppError } from '@/shared/lib/shareVehicleWhatsApp'
 import { useQueryTab } from '@/shared/lib/useQueryTab'
+import { useAuth } from '@/shared/auth/AuthContext'
 import {
   PageHeader, MetricCardGrid, FilterBar, Button, StatusPill, Badge, Fab, DataTable,
   useToast, ErrorState, IconEye, IconCalendar, IconClipboard, IconCar, IconCheck, IconKey, IconWrench, IconEdit,
   Sheet, MoneyField, DateField, TextAreaField, SelectField, AuthMediaImage,
-  type DataColumn, type MenuItem,
+  type DataColumn, type MenuItem, type SelectOption,
 } from '@/shared/ui'
 import { VehicleFormSheet } from '@/shared/forms/VehicleFormSheet'
 import './pages.css'
@@ -137,6 +138,8 @@ export function VehiclesPage() {
   const navigate = useNavigate()
   const location = useLocation()
   const [searchParams, setSearchParams] = useSearchParams()
+  const { can, isIntegrator } = useAuth()
+  const canOwners = can('owners.view') || isIntegrator
   const openVehicle = (id: number) => {
     pinScrollForNavigation(routeScrollKey(location.pathname, location.search), readScrollY())
     navigate(`/vehicles/${id}`, { state: detailNavState(location.pathname, location.search) })
@@ -158,6 +161,8 @@ export function VehiclesPage() {
   const statusFilter = ALLOWED_STATUS_FILTER.has(statusFilterRaw) ? statusFilterRaw : ''
   const sortRaw = searchParams.get('sort') || ''
   const sort = ALLOWED_SORT.has(sortRaw) ? sortRaw : ''
+  const ownerFilter = searchParams.get('owner_id') || ''
+  const [ownerOptions, setOwnerOptions] = useState<SelectOption[]>([{ value: '', label: 'كل الملاك' }])
   const [withinDays, setWithinDays] = useState(2)
 
   function patchFilters(patch: Record<string, string | null>) {
@@ -172,7 +177,25 @@ export function VehiclesPage() {
     setPage(1)
   }
 
-  const hasAdvancedFilters = Boolean(dateFrom || dateTo || statusFilter || sort)
+  const hasAdvancedFilters = Boolean(dateFrom || dateTo || statusFilter || sort || ownerFilter)
+
+  useEffect(() => {
+    if (!canOwners) return
+    let cancelled = false
+    void (async () => {
+      try {
+        const res = await api<{ data: { id: number; full_name: string }[] }>('/owners?per_page=200&active_only=1')
+        if (cancelled) return
+        setOwnerOptions([
+          { value: '', label: 'كل الملاك' },
+          ...res.data.map((o) => ({ value: String(o.id), label: o.full_name })),
+        ])
+      } catch {
+        // فلتر الملاك اختياري — القائمة تفضل بدون خيارات لو فشل التحميل
+      }
+    })()
+    return () => { cancelled = true }
+  }, [canOwners])
   const [licenseWithinDays, setLicenseWithinDays] = useState(LICENSE_EXPIRING_DEFAULT_DAYS)
   const [simWithinDays, setSimWithinDays] = useState(SIM_RECHARGE_DEFAULT_DAYS)
   const [simDueOnly, setSimDueOnly] = useState(false)
@@ -278,6 +301,7 @@ export function VehiclesPage() {
       if (dateFrom) qs.set('from', dateFrom)
       if (dateTo) qs.set('to', dateTo)
       if (sort) qs.set('sort', sort)
+      if (ownerFilter) qs.set('owner_id', ownerFilter)
       const res = await api<{
         data: Vehicle[]
         summary: typeof summary
@@ -313,7 +337,7 @@ export function VehiclesPage() {
   useEffect(() => {
     const t = window.setTimeout(() => void load(), 250)
     return () => window.clearTimeout(t)
-  }, [search, chip, withinDays, licenseWithinDays, simWithinDays, simDueOnly, agreementWithinDays, page, dateFrom, dateTo, statusFilter, sort])
+  }, [search, chip, withinDays, licenseWithinDays, simWithinDays, simDueOnly, agreementWithinDays, page, dateFrom, dateTo, statusFilter, sort, ownerFilter])
 
   const columns: DataColumn<Vehicle>[] = useMemo(() => {
     if (chip === 'owner_agreement_expiring') {
@@ -717,6 +741,17 @@ export function VehiclesPage() {
             onChange={(e) => patchFilters({ sort: e.target.value })}
             placeholder="الترتيب الافتراضي"
           />
+          {canOwners ? (
+            <SelectField
+              label="المالك"
+              searchable
+              searchPlaceholder="بحث عن مالك…"
+              options={ownerOptions}
+              value={ownerFilter}
+              onChange={(e) => patchFilters({ owner_id: e.target.value })}
+              placeholder="كل الملاك"
+            />
+          ) : null}
         </div>
         {dateFrom || dateTo ? (
           <p className="vehicles-filters__hint muted">
@@ -727,7 +762,7 @@ export function VehiclesPage() {
           <div className="vehicles-filters__actions">
             <Button
               variant="ghost"
-              onClick={() => patchFilters({ from: null, to: null, status_filter: null, sort: null })}
+              onClick={() => patchFilters({ from: null, to: null, status_filter: null, sort: null, owner_id: null })}
             >
               مسح الفلاتر
             </Button>
