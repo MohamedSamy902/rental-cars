@@ -120,7 +120,7 @@ class HomeImportantTasksService
     }
 
     /**
-     * متبقي إيجار مستحق التحصيل — يظهر يومياً من قبل الموعد بيومين حتى السداد.
+     * ناس عليها فلوس للتحصيل: متأخر أو خلال يومين من balance_due_on.
      *
      * @return list<array<string, mixed>>
      */
@@ -132,30 +132,15 @@ class HomeImportantTasksService
             : ['vehicle:id,brand,model,plate'];
 
         $horizon = now()->copy()->startOfDay()->addDays(self::BALANCE_LEAD_DAYS)->toDateString();
-        $endHorizon = now()->copy()->addDays(self::BALANCE_LEAD_DAYS);
 
+        // فقط من لديهم موعد تحصيل داخل النافذة أو فات الموعد ولم يُسدَّد.
         $pool = Contract::query()
             ->with($with)
             ->whereIn('status', ['pending', 'approved', 'active', 'completed'])
-            ->where(function ($q) use ($horizon, $endHorizon) {
-                $q->where(function ($due) use ($horizon) {
-                    $due->whereNotNull('balance_due_on')
-                        ->whereDate('balance_due_on', '<=', $horizon);
-                })->orWhere(function ($near) use ($endHorizon) {
-                    $near->whereNull('balance_due_on')
-                        ->where(function ($inner) use ($endHorizon) {
-                            $inner->whereNotNull('final_total')
-                                ->orWhere('status', 'completed')
-                                ->orWhere(function ($activeNear) use ($endHorizon) {
-                                    $activeNear->where('status', 'active')
-                                        ->where('planned_ends_at', '<=', $endHorizon);
-                                });
-                        });
-                });
-            })
-            ->orderByRaw('CASE WHEN balance_due_on IS NULL THEN 1 ELSE 0 END')
+            ->whereNotNull('balance_due_on')
+            ->whereDate('balance_due_on', '<=', $horizon)
             ->orderBy('balance_due_on')
-            ->limit(40)
+            ->limit(50)
             ->get();
 
         if ($pool->isEmpty()) {
@@ -179,26 +164,37 @@ class HomeImportantTasksService
             }
 
             $dueOn = $c->balance_due_on?->toDateString();
-            $overdue = $dueOn !== null && Carbon::parse($dueOn)->startOfDay()->lt($today);
-            $severity = ($overdue || ($dueOn !== null && Carbon::parse($dueOn)->startOfDay()->lte($today)))
-                ? 'critical'
-                : 'warning';
+            if ($dueOn === null) {
+                continue;
+            }
+
+            $dueDay = Carbon::parse($dueOn)->startOfDay();
+            $daysUntil = (int) $today->diffInDays($dueDay, false);
+            $overdue = $daysUntil < 0;
+            $severity = $daysUntil <= 0 ? 'critical' : 'warning';
+
+            $timing = match (true) {
+                $overdue => 'متأخر '.abs($daysUntil).' يوم',
+                $daysUntil === 0 => 'التحصيل اليوم',
+                $daysUntil === 1 => 'باقي يوم للتحصيل',
+                default => 'باقي '.$daysUntil.' يوم للتحصيل',
+            };
 
             $who = $showCustomer ? ($c->customer?->full_name ?? 'عميل') : 'عميل';
             $money = number_format($balance, 0, '.', ',').' ج.م';
+            $plate = $c->vehicle?->plate ?? '';
             $items[] = $this->item(
                 'contract_balance:'.$c->id,
                 'contract_balance',
                 $severity,
-                ($overdue ? 'تحصيل متبقي متأخر · ' : 'تحصيل متبقي · ').$c->number,
-                $who.' · متبقي '.$money
-                    .($dueOn ? ' · استحقاق '.$dueOn : '')
-                    .' · '.trim(($c->vehicle?->brand ?? '').' '.($c->vehicle?->model ?? ''))
-                    .' · '.($c->vehicle?->plate ?? ''),
+                $who.' · '.$timing,
+                'متبقي '.$money.' · '.$c->number
+                    .($plate !== '' ? ' · '.$plate : '')
+                    .' · استحقاق '.$dueOn,
                 '/contracts/'.$c->id,
-                $dueOn ?? $c->planned_ends_at?->toDateString(),
+                $dueOn,
             );
-            if (count($items) >= 10) {
+            if (count($items) >= 15) {
                 break;
             }
         }

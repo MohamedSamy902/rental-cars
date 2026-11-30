@@ -186,4 +186,152 @@ class HomeImportantTasksTest extends TestCase
         $this->assertNotContains('license_expiring', $rules);
         $this->assertNotContains('sim_recharge', $rules);
     }
+
+    public function test_collection_dues_appear_first_with_timing_labels(): void
+    {
+        $adminRole = Role::query()->where('name', 'super_admin')->firstOrFail();
+        Sanctum::actingAs(User::factory()->create([
+            'role_id' => $adminRole->id,
+            'is_active' => true,
+        ]));
+
+        $customer = Customer::query()->create([
+            'full_name' => 'عميل التحصيل',
+            'phone' => '01055556666',
+            'birth_date' => '1991-03-03',
+            'license_number' => 'LIC-COL',
+            'license_expires_on' => now()->addYears(2)->toDateString(),
+            'status' => 'active',
+        ]);
+        $vehicle = Vehicle::query()->create([
+            'code' => 'COL-1',
+            'plate' => 'ت ح ص 1',
+            'brand' => 'هيونداي',
+            'model' => 'توسان',
+            'year' => 2023,
+            'category' => 'SUV',
+            'fuel_type' => 'بنزين',
+            'odometer' => 9000,
+            'daily_rate' => 1000,
+            'default_deposit' => 2000,
+            'is_active' => true,
+        ]);
+
+        $overdue = Contract::query()->create([
+            'number' => 'C-COL-LATE',
+            'customer_id' => $customer->id,
+            'vehicle_id' => $vehicle->id,
+            'status' => 'active',
+            'starts_at' => now()->subDays(10),
+            'planned_ends_at' => now()->addDays(10),
+            'approved_days' => 20,
+            'frozen_daily_rate' => 1000,
+            'frozen_agreed_deposit' => 0,
+            'balance_due_on' => now()->subDays(3)->toDateString(),
+        ]);
+        $this->postJson('/api/accounting/payments', [
+            'amount' => 500,
+            'method' => 'cash',
+            'direction' => 'in',
+            'link_type' => 'contract',
+            'link_id' => $overdue->id,
+        ])->assertCreated();
+        // الإبقاء على موعد التحصيل الماضي (API الدفع يرفض تاريخاً سابقاً في الحقل).
+        $overdue->forceFill(['balance_due_on' => now()->subDays(3)->toDateString()])->save();
+
+        $soonVehicle = Vehicle::query()->create([
+            'code' => 'COL-2',
+            'plate' => 'ت ح ص 2',
+            'brand' => 'كيا',
+            'model' => 'سبورتاج',
+            'year' => 2023,
+            'category' => 'SUV',
+            'fuel_type' => 'بنزين',
+            'odometer' => 8000,
+            'daily_rate' => 900,
+            'default_deposit' => 2000,
+            'is_active' => true,
+        ]);
+        $soon = Contract::query()->create([
+            'number' => 'C-COL-SOON',
+            'customer_id' => $customer->id,
+            'vehicle_id' => $soonVehicle->id,
+            'status' => 'active',
+            'starts_at' => now()->subDays(2),
+            'planned_ends_at' => now()->addDays(12),
+            'approved_days' => 14,
+            'frozen_daily_rate' => 900,
+            'frozen_agreed_deposit' => 0,
+            'balance_due_on' => now()->addDays(2)->toDateString(),
+        ]);
+        $this->postJson('/api/accounting/payments', [
+            'amount' => 400,
+            'method' => 'cash',
+            'direction' => 'in',
+            'link_type' => 'contract',
+            'link_id' => $soon->id,
+            'balance_due_on' => now()->addDays(2)->toDateString(),
+        ])->assertCreated();
+
+        // خارج النافذة: لا يظهر في التحصيل
+        $farVehicle = Vehicle::query()->create([
+            'code' => 'COL-3',
+            'plate' => 'ت ح ص 3',
+            'brand' => 'شيري',
+            'model' => 'تيجو',
+            'year' => 2022,
+            'category' => 'SUV',
+            'fuel_type' => 'بنزين',
+            'odometer' => 7000,
+            'daily_rate' => 800,
+            'default_deposit' => 1500,
+            'is_active' => true,
+        ]);
+        $far = Contract::query()->create([
+            'number' => 'C-COL-FAR',
+            'customer_id' => $customer->id,
+            'vehicle_id' => $farVehicle->id,
+            'status' => 'active',
+            'starts_at' => now()->subDay(),
+            'planned_ends_at' => now()->addDays(20),
+            'approved_days' => 21,
+            'frozen_daily_rate' => 800,
+            'frozen_agreed_deposit' => 0,
+            'balance_due_on' => now()->addDays(5)->toDateString(),
+        ]);
+        $this->postJson('/api/accounting/payments', [
+            'amount' => 300,
+            'method' => 'cash',
+            'direction' => 'in',
+            'link_type' => 'contract',
+            'link_id' => $far->id,
+            'balance_due_on' => now()->addDays(5)->toDateString(),
+        ])->assertCreated();
+
+        Contract::query()->create([
+            'number' => 'C-COL-PEND',
+            'customer_id' => $customer->id,
+            'vehicle_id' => $vehicle->id,
+            'status' => 'pending',
+            'starts_at' => now()->addDay(),
+            'planned_ends_at' => now()->addDays(4),
+            'frozen_daily_rate' => 700,
+            'frozen_deposit' => 2000,
+        ]);
+
+        $tasks = $this->getJson('/api/dashboard')->assertOk()->json('important_tasks');
+        $this->assertSame('contract_balance', $tasks[0]['rule']);
+        $this->assertStringContainsString('متأخر', $tasks[0]['title']);
+        $this->assertStringContainsString('عميل التحصيل', $tasks[0]['title']);
+
+        $balanceIds = collect($tasks)->where('rule', 'contract_balance')->pluck('id')->all();
+        $this->assertContains('contract_balance:'.$overdue->id, $balanceIds);
+        $this->assertContains('contract_balance:'.$soon->id, $balanceIds);
+        $this->assertNotContains('contract_balance:'.$far->id, $balanceIds);
+
+        $soonTask = collect($tasks)->firstWhere('id', 'contract_balance:'.$soon->id);
+        $this->assertNotNull($soonTask);
+        $this->assertStringContainsString('باقي', $soonTask['title']);
+        $this->assertStringContainsString('يوم', $soonTask['title']);
+    }
 }

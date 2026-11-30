@@ -149,7 +149,7 @@ Query شائع: `?per_page=50&page=1&search=...`
 
 | `rule` | صلاحية | متى يظهر |
 |--------|--------|----------|
-| `contract_balance` | `contracts.view` أو `payments.view` | متبقي إيجار مستحق — قبل `balance_due_on` بيومين ويستمر بعد فواته حتى السداد (أو قرب نهاية العقد بلا موعد) |
+| `contract_balance` | `contracts.view` أو `payments.view` | متبقي بإستحقاق `balance_due_on` — متأخر أو خلال يومين حتى السداد · يظهر أولاً في الهوم بسكشن «تحصيل مستحق» |
 | `contract_overdue` / `contract_pending` / `contract_pickup` / `contract_return` | `contracts.view` | استلام متأخر · حجز معلّق · تسليم/استلام اليوم |
 | `work_order_open` / `maintenance_due` | `maintenance.view` أو `vehicles.view` | أمر شغل مفتوح · صيانة مستحقة خلال ٧ أيام |
 | `license_expiring` | `vehicles.view` | رخصة تسيير ≤ ٣٠ يوماً |
