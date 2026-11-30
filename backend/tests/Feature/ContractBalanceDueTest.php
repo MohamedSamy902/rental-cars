@@ -200,12 +200,13 @@ class ContractBalanceDueTest extends TestCase
             Notification::query()->where('title', 'like', '%تحصيل متبقي متأخر%CNT-MID-25%')->exists()
         );
 
-        // يظهر أولاً في مهام الهوم
+        // يظهر أولاً في مهام الهوم بعد فوات الموعد
         Sanctum::actingAs($this->admin);
         $tasks = $this->getJson('/api/dashboard')->assertOk()->json('important_tasks');
         $this->assertNotEmpty($tasks);
         $this->assertSame('contract_balance', $tasks[0]['rule']);
         $this->assertSame('contract_balance:'.$contract->id, $tasks[0]['id']);
+        $this->assertStringContainsString('متأخر', $tasks[0]['title']);
     }
 
     public function test_contracts_index_with_balance_tab_and_ledger(): void

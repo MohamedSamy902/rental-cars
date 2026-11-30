@@ -5,6 +5,185 @@
   gap: 1.25rem;
 }
 
+/* ── Collections due — first priority on home ── */
+.db-collect {
+  display: grid;
+  gap: 0.85rem;
+  padding: 1.15rem 1.2rem 1.2rem;
+  border-radius: 1.1rem;
+  background: var(--surface);
+  border: 1px solid color-mix(in srgb, var(--danger, #c0392b) 22%, var(--border));
+  box-shadow: var(--shadow-xs);
+  min-width: 0;
+}
+
+.db-collect__head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-end;
+  justify-content: space-between;
+  gap: 0.75rem;
+}
+
+.db-collect__head h2 {
+  margin: 0;
+  font-size: 1.05rem;
+  font-weight: 800;
+  letter-spacing: -0.02em;
+  color: var(--text);
+}
+
+.db-collect__head p {
+  margin: 0.2rem 0 0;
+  font-size: 0.8rem;
+  color: var(--text-muted);
+}
+
+.db-collect__summary {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.45rem;
+}
+
+.db-collect__pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.35rem;
+  padding: 0.28rem 0.65rem;
+  border-radius: 999px;
+  border: 1px solid var(--border);
+  font-size: 0.75rem;
+  color: var(--text-muted);
+  background: color-mix(in srgb, var(--surface) 80%, transparent);
+}
+
+.db-collect__pill b {
+  color: var(--text);
+  font-weight: 800;
+}
+
+.db-collect__pill--late {
+  color: var(--danger-ink, #8b1e1e);
+  border-color: color-mix(in srgb, var(--danger, #c0392b) 35%, var(--border));
+}
+
+.db-collect__pill--soon {
+  color: var(--warning-ink, #8a5a00);
+  border-color: color-mix(in srgb, var(--warning, #d68910) 35%, var(--border));
+}
+
+.db-collect__link {
+  font-size: 0.8rem;
+  font-weight: 700;
+  color: var(--brand, var(--text));
+  text-decoration: none;
+}
+
+.db-collect__list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: grid;
+  gap: 0.55rem;
+  max-block-size: 22rem;
+  overflow: auto;
+  overscroll-behavior: contain;
+}
+
+.db-collect-row {
+  display: grid;
+  grid-template-columns: auto auto minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 0.7rem;
+  width: 100%;
+  text-align: start;
+  padding: 0.9rem 0.95rem;
+  border-radius: 1rem;
+  border: 1px solid var(--border);
+  background: color-mix(in srgb, var(--surface) 92%, transparent);
+  color: var(--text);
+  cursor: pointer;
+  transition: border-color 0.15s ease, transform 0.15s ease;
+}
+
+.db-collect-row:hover {
+  border-color: color-mix(in srgb, var(--danger, #c0392b) 40%, var(--border));
+  transform: translateY(-1px);
+}
+
+.db-collect-row__rail {
+  width: 0.28rem;
+  align-self: stretch;
+  border-radius: 999px;
+  background: var(--warning, #d68910);
+}
+
+.db-collect-row--critical .db-collect-row__rail {
+  background: var(--danger, #c0392b);
+}
+
+.db-collect-row__ico {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 2.1rem;
+  height: 2.1rem;
+  border-radius: 0.75rem;
+  color: var(--text-muted);
+  background: color-mix(in srgb, var(--surface) 70%, transparent);
+  border: 1px solid var(--border);
+}
+
+.db-collect-row__body {
+  display: grid;
+  gap: 0.15rem;
+  min-width: 0;
+}
+
+.db-collect-row__body strong {
+  font-size: 0.92rem;
+  font-weight: 800;
+  letter-spacing: -0.01em;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.db-collect-row__sub {
+  color: var(--text-muted);
+  font-size: 0.76rem;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.db-collect-row__meta {
+  display: grid;
+  justify-items: end;
+  gap: 0.25rem;
+  flex-shrink: 0;
+}
+
+.db-collect-row__due {
+  font-size: 0.7rem;
+  color: var(--text-muted);
+}
+
+@media (max-width: 900px) {
+  .db-collect-row {
+    grid-template-columns: auto minmax(0, 1fr) auto;
+    padding-block: 0.95rem;
+  }
+
+  .db-collect-row__ico { display: none; }
+
+  .db-collect-row__body strong,
+  .db-collect-row__sub {
+    white-space: normal;
+  }
+}
+
 /* ── Daily fleet prep — horizontal day timeline ── */
 .db-prep {
   display: grid;

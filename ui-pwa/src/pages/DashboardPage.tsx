@@ -470,7 +470,10 @@ export function DashboardPage() {
   }
 
   const displayName = (user?.display_name || user?.name || '').trim() || 'مستخدم'
-  const openTasks = (data.important_tasks ?? data.tasks ?? []).length
+  const allTasks = data.important_tasks ?? []
+  const collectionTasks = allTasks.filter((t) => t.rule === 'contract_balance')
+  const otherTasks = allTasks.filter((t) => t.rule !== 'contract_balance')
+  const openTasks = allTasks.length
   const ring = Math.PI * 2 * 54
 
   const revenueSpark = revenueSeries.map((d) => d.value)
@@ -536,12 +539,86 @@ export function DashboardPage() {
           <p className="db-hero__eyebrow">لوحة التشغيل · RPM</p>
           <h1>مرحباً، {displayName}</h1>
           <p className="db-hero__sub">
-            لديك <strong className="tabular-nums">{formatNumber(openTasks)}</strong> مهام تحتاج متابعة
-            و <strong className="tabular-nums">{formatNumber(data.kpis.returning_today || 0)}</strong>{' '}
+            {collectionTasks.length > 0 ? (
+              <>
+                <strong className="tabular-nums">{formatNumber(collectionTasks.length)}</strong> تحصيل مستحق
+                (متأخر أو خلال يومين)
+                {openTasks > collectionTasks.length ? (
+                  <> · <strong className="tabular-nums">{formatNumber(openTasks - collectionTasks.length)}</strong> مهام أخرى</>
+                ) : null}
+              </>
+            ) : (
+              <>
+                لديك <strong className="tabular-nums">{formatNumber(openTasks)}</strong> مهام تحتاج متابعة
+              </>
+            )}
+            {' '}· <strong className="tabular-nums">{formatNumber(data.kpis.returning_today || 0)}</strong>{' '}
             عربية تحتاج إلى استلام.
           </p>
         </div>
       </motion.header>
+
+      {collectionTasks.length > 0 ? (
+        <section className="db-collect" aria-label="تحصيل مستحق">
+          <header className="db-collect__head">
+            <div>
+              <h2>تحصيل مستحق</h2>
+              <p>متأخر أو باقي يوم / يومين — أولوية المتابعة اليوم</p>
+            </div>
+            <div className="db-collect__summary">
+              <span className="db-collect__pill db-collect__pill--late">
+                متأخر{' '}
+                <b className="tabular-nums">
+                  {formatNumber(collectionTasks.filter((t) => t.severity === 'critical' && t.title.includes('متأخر')).length)}
+                </b>
+              </span>
+              <span className="db-collect__pill db-collect__pill--soon">
+                خلال يومين{' '}
+                <b className="tabular-nums">
+                  {formatNumber(collectionTasks.length - collectionTasks.filter((t) => t.title.includes('متأخر')).length)}
+                </b>
+              </span>
+              <Link to="/contracts?tab=with_balance" className="db-collect__link">كل المتبقي</Link>
+            </div>
+          </header>
+          <ul className="db-collect__list">
+            {collectionTasks.map((task, i) => {
+              const pill = severityPill(task.severity, task.due_on)
+              return (
+                <motion.li
+                  key={task.id}
+                  initial={{ opacity: 0, y: 8 }}
+                  animate={{ opacity: 1, y: 0 }}
+                  transition={{ delay: 0.03 * i, type: 'spring', stiffness: 380, damping: 28 }}
+                >
+                  <button
+                    type="button"
+                    className={`db-collect-row db-collect-row--${task.severity}`}
+                    onClick={() => navigate(task.href)}
+                  >
+                    <span className="db-collect-row__rail" aria-hidden />
+                    <span className="db-collect-row__ico" aria-hidden>
+                      <IconWallet size={16} />
+                    </span>
+                    <span className="db-collect-row__body">
+                      <strong>{task.title}</strong>
+                      <span className="db-collect-row__sub">{task.subtitle}</span>
+                    </span>
+                    <span className="db-collect-row__meta">
+                      <Badge tone={pill.tone}>{pill.label}</Badge>
+                      {task.due_on ? (
+                        <time className="db-collect-row__due tabular-nums" dateTime={task.due_on}>
+                          {formatDayShort(task.due_on)}
+                        </time>
+                      ) : null}
+                    </span>
+                  </button>
+                </motion.li>
+              )
+            })}
+          </ul>
+        </section>
+      ) : null}
 
       <section className="db-kpis" aria-label="مؤشرات سريعة">
         {kpis.map((k, i) => (
@@ -970,26 +1047,26 @@ export function DashboardPage() {
           <Card className="db-tasks-card">
             <CardHeader
               title="مهام مهمة"
-              description="ما يجب تنفيذه حسب صلاحياتك"
+              description="تشغيل يومي — التحصيل المستحق أعلاه"
               action={
                 <>
                   <span className="db-tasks__count tabular-nums">
-                    {(data.important_tasks ?? []).length}
+                    {otherTasks.length}
                   </span>
                   <CardMenu label="خيارات المهام" items={menus.operations} />
                 </>
               }
             />
             <CardContent flush>
-              {(data.important_tasks ?? []).length === 0 ? (
+              {otherTasks.length === 0 ? (
                 <div className="db-tasks__empty" role="status">
                   <IconClipboard size={22} />
-                  <strong>لا مهام عاجلة حالياً</strong>
-                  <span>كل شيء ضمن الصلاحيات المتاحة تحت السيطرة</span>
+                  <strong>لا مهام تشغيلية أخرى</strong>
+                  <span>التحصيل المستحق يظهر في أعلى الصفحة إن وُجد</span>
                 </div>
               ) : (
                 <ul className="db-tasks">
-                  {(data.important_tasks ?? []).map((task, i) => {
+                  {otherTasks.map((task, i) => {
                     const pill = severityPill(task.severity, task.due_on)
                     return (
                       <motion.li
