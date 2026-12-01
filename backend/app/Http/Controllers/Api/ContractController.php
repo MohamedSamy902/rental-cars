@@ -621,6 +621,38 @@ class ContractController extends Controller
         return response()->json(['data' => $this->presentContract($contract), 'message' => 'تم الاستلام وإقفال الإجمالي.']);
     }
 
+    public function correctReturn(Request $request, Contract $contract): JsonResponse
+    {
+        $this->authorize('update', $contract);
+        $data = $request->validate([
+            'odometer_in' => ['nullable', 'integer', 'min:0'],
+            'excess_km_amount' => ['nullable', 'integer', 'min:0'],
+            'notes' => ['nullable', 'string', 'max:1000'],
+        ], [], [
+            'odometer_in' => 'عداد العودة',
+            'excess_km_amount' => 'رسوم كيلو الزيادة',
+        ]);
+
+        if (! array_key_exists('odometer_in', $data) && ! array_key_exists('excess_km_amount', $data)) {
+            return response()->json(['message' => 'أدخل عداد العودة أو مبلغ رسوم الزيادة للتصحيح.'], 422);
+        }
+
+        try {
+            $contract = $this->lifecycle->correctCompletedReturn(
+                $contract,
+                $data,
+                $request->user()?->id,
+            );
+        } catch (DomainException $e) {
+            return response()->json(['message' => $e->getMessage()], 422);
+        }
+
+        return response()->json([
+            'data' => $this->presentContract($contract),
+            'message' => 'تم تصحيح الاستلام ورسوم كم الزيادة.',
+        ]);
+    }
+
     public function printData(Request $request, Contract $contract): JsonResponse
     {
         $this->authorize('view', $contract);

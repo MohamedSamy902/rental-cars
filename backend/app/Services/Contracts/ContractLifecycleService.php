@@ -962,6 +962,113 @@ class ContractLifecycleService
         });
     }
 
+    /**
+     * تصحيح عداد العودة و/أو رسوم كم الزيادة بعد إقفال العقد (غلط إدخال شائع).
+     * يحدّث الصف التشغيلي ويقيد فرقاً محاسبياً على 4100 بلا إعادة كتابة قيد الإقفال.
+     *
+     * @param  array{odometer_in?: int, excess_km_amount?: int, notes?: string}  $data
+     */
+    public function correctCompletedReturn(Contract $contract, array $data, ?int $userId = null): Contract
+    {
+        return DB::transaction(function () use ($contract, $data, $userId) {
+            /** @var Contract $locked */
+            $locked = Contract::query()->whereKey($contract->id)->lockForUpdate()->firstOrFail();
+            if ($locked->status !== 'completed') {
+                throw new DomainException('تصحيح الاستلام متاح للعقود المكتملة فقط.');
+            }
+
+            $oldOdo = (int) ($locked->odometer_in ?? 0);
+            $oldExcessAmount = (int) ($locked->excess_km_amount ?? 0);
+            $oldExcessKm = (int) ($locked->excess_km ?? 0);
+            $oldFinal = (int) ($locked->final_total ?? 0);
+
+            $odometerIn = array_key_exists('odometer_in', $data)
+                ? (int) $data['odometer_in']
+                : $oldOdo;
+            if ($odometerIn < (int) $locked->odometer_out) {
+                throw new DomainException('عداد العودة أقل من عداد الخروج.');
+            }
+
+            $billableDays = max(1, (int) ($locked->approved_days ?? 1));
+            $allowed = $this->pricing->allowedKilometers((int) $locked->frozen_daily_km_allowance, $billableDays);
+            $driven = $this->accumulatedDrivenKm($locked, $odometerIn);
+            $excess = max(0, $driven - $allowed);
+            $prepaidKm = (int) ($locked->prepaid_excess_km ?? 0);
+            $rate = (int) $locked->frozen_excess_km_rate;
+            $billableExtraKm = $this->pricing->billableExcessKilometers($excess, $prepaidKm);
+            $calculatedExcessAmount = $billableExtraKm * $rate;
+
+            $excessAmount = array_key_exists('excess_km_amount', $data)
+                ? max(0, (int) $data['excess_km_amount'])
+                : $calculatedExcessAmount;
+
+            $final = $this->pricing->finalTotal([
+                'period_rent' => (int) ($locked->period_rent ?? 0),
+                'discount' => (int) $locked->discount,
+                'prepaid_excess_km_fee' => (int) ($locked->prepaid_excess_km_amount ?? 0),
+                'excess_km_fee' => $excessAmount,
+                'damage_fee' => (int) ($locked->damage_fee ?? 0),
+                'operating_insurance_fee' => (int) ($locked->frozen_operating_insurance_fee ?? 0),
+                'other_fees' => (int) $locked->other_fees,
+                'delivery_service_fee' => (int) ($locked->delivery_service_fee ?? 0),
+            ]);
+            $finalInt = (int) round($final);
+            if ($finalInt < 0) {
+                throw new DomainException('الخصم أكبر من إجمالي العقد.');
+            }
+
+            $locked->fill([
+                'odometer_in' => $odometerIn,
+                'allowed_km' => $allowed,
+                'excess_km' => $excess,
+                'excess_km_amount' => $excessAmount,
+                'final_total' => $finalInt,
+            ])->save();
+
+            Inspection::query()
+                ->where('contract_id', $locked->id)
+                ->where('type', 'return')
+                ->orderByDesc('id')
+                ->limit(1)
+                ->update(['odometer' => $odometerIn]);
+
+            $vehicle = Vehicle::query()->whereKey($locked->vehicle_id)->lockForUpdate()->first();
+            if ($vehicle && (int) $vehicle->odometer === $oldOdo) {
+                $vehicle->update(['odometer' => $odometerIn]);
+            }
+
+            $this->accounting->postContractCloseExcessAdjustment(
+                $locked->fresh(),
+                $oldExcessAmount,
+                $excessAmount,
+                $userId,
+            );
+
+            AuditLog::query()->create([
+                'user_id' => $userId,
+                'action' => 'return_corrected',
+                'record_type' => Contract::class,
+                'record_id' => $locked->id,
+                'before' => [
+                    'odometer_in' => $oldOdo,
+                    'excess_km' => $oldExcessKm,
+                    'excess_km_amount' => $oldExcessAmount,
+                    'final_total' => $oldFinal,
+                ],
+                'after' => [
+                    'odometer_in' => $odometerIn,
+                    'excess_km' => $excess,
+                    'excess_km_amount' => $excessAmount,
+                    'final_total' => $finalInt,
+                    'calculated_excess_km_amount' => $calculatedExcessAmount,
+                    'notes' => $data['notes'] ?? null,
+                ],
+            ]);
+
+            return $locked->fresh(['customer', 'vehicle', 'deposit', 'inspections.damages', 'vehicleSwaps']);
+        });
+    }
+
     public function cancel(Contract $contract, string $reason, ?int $userId = null): Contract
     {
         if ($contract->status === 'cancelled') {

@@ -636,6 +636,78 @@ class AccountingService
     }
 
     /**
+     * قيد تصحيحي لفرق رسوم كيلو الزيادة بعد الإقفال (ك٫١ — بلا إعادة كتابة قيد الإقفال).
+     * Δ موجبة = تخفيض الإيراد (مدين 4100 / دائن 1200). Δ سالبة = زيادة الإيراد.
+     */
+    public function postContractCloseExcessAdjustment(
+        Contract $contract,
+        int $previousExcessAmount,
+        int $newExcessAmount,
+        ?int $userId = null,
+    ): ?JournalEntry {
+        $delta = $previousExcessAmount - $newExcessAmount;
+        if ($delta === 0) {
+            return null;
+        }
+
+        $when = now();
+        $this->assertMonthOpen((int) $when->format('Y'), (int) $when->format('n'));
+
+        return DB::transaction(function () use ($contract, $delta, $userId, $when) {
+            $source = 'contract_close_excess_adj:'.$contract->id.':'.$when->format('YmdHis');
+            $abs = abs($delta);
+            $ar = $this->accountByCode('1200');
+            $excess = $this->accountByCode('4100');
+
+            $entry = JournalEntry::query()->create([
+                'entry_date' => $when->toDateString(),
+                'narration' => 'تصحيح رسوم كم زيادة للعقد '.$contract->number,
+                'source' => $source,
+                'posted_by' => $userId,
+            ]);
+
+            if ($delta > 0) {
+                // تخفيض: عكس جزء من إيراد 4100
+                JournalLine::query()->create([
+                    'journal_entry_id' => $entry->id,
+                    'account_id' => $excess->id,
+                    'debit' => $abs,
+                    'credit' => 0,
+                    'vehicle_id' => $contract->vehicle_id,
+                    'customer_id' => $contract->customer_id,
+                ]);
+                JournalLine::query()->create([
+                    'journal_entry_id' => $entry->id,
+                    'account_id' => $ar->id,
+                    'debit' => 0,
+                    'credit' => $abs,
+                    'vehicle_id' => $contract->vehicle_id,
+                    'customer_id' => $contract->customer_id,
+                ]);
+            } else {
+                JournalLine::query()->create([
+                    'journal_entry_id' => $entry->id,
+                    'account_id' => $ar->id,
+                    'debit' => $abs,
+                    'credit' => 0,
+                    'vehicle_id' => $contract->vehicle_id,
+                    'customer_id' => $contract->customer_id,
+                ]);
+                JournalLine::query()->create([
+                    'journal_entry_id' => $entry->id,
+                    'account_id' => $excess->id,
+                    'debit' => 0,
+                    'credit' => $abs,
+                    'vehicle_id' => $contract->vehicle_id,
+                    'customer_id' => $contract->customer_id,
+                ]);
+            }
+
+            return $entry->load('lines.account');
+        });
+    }
+
+    /**
      * Inventory purchase stays off the books; post only on actual usage/issuance.
      * Dr مصروف صيانة وقطع / Cr مخزون قطع وزيوت
      */

@@ -6,7 +6,7 @@ import { useAuth } from '@/shared/auth/AuthContext'
 import {
   Button, BackNavButton, StatusPill, MetricCardGrid, DetailList, SkeletonBlock, ErrorState, EmptyState,
   RentalProgressBar, IconCash, IconWallet, IconClipboard, IconKey, IconAlert, IconTrash, PhoneActions,
-  Sheet, SwitchField, TextAreaField, VehicleThumb, useToast,
+  Sheet, SwitchField, TextAreaField, NumberField, MoneyField, VehicleThumb, useToast,
 } from '@/shared/ui'
 import {
   DepositBadge, inspectionTypeLabel, statusLabel, timelineLabel, type Contract,
@@ -40,6 +40,11 @@ export function ContractDetailPage() {
   const [vehicleValueText, setVehicleValueText] = useState('')
   const [vehicleValueError, setVehicleValueError] = useState('')
   const [savingVehicleValue, setSavingVehicleValue] = useState(false)
+  const [correctOpen, setCorrectOpen] = useState(false)
+  const [correctOdo, setCorrectOdo] = useState('')
+  const [correctExcess, setCorrectExcess] = useState('')
+  const [correctNotes, setCorrectNotes] = useState('')
+  const [correctSaving, setCorrectSaving] = useState(false)
 
   const load = useCallback(async () => {
     if (!Number.isFinite(contractId) || contractId <= 0) {
@@ -117,6 +122,30 @@ export function ContractDetailPage() {
   const timeline = row.timeline ?? []
   const canEditVehicleValue = can('contracts.update')
     && (row.status === 'pending' || row.status === 'approved')
+  const canCorrectReturn = can('contracts.update') && row.status === 'completed'
+
+  async function saveCorrectReturn() {
+    if (!row) return
+    setCorrectSaving(true)
+    try {
+      const payload: { odometer_in?: number; excess_km_amount?: number; notes?: string } = {}
+      if (correctOdo !== '') payload.odometer_in = Math.max(0, Math.round(Number(correctOdo) || 0))
+      if (correctExcess !== '') payload.excess_km_amount = Math.max(0, Math.round(Number(correctExcess) || 0))
+      if (correctNotes.trim()) payload.notes = correctNotes.trim()
+      if (payload.odometer_in === undefined && payload.excess_km_amount === undefined) {
+        toast.error('أدخل عداد العودة أو مبلغ رسوم الزيادة.')
+        return
+      }
+      await api(`/contracts/${row.id}/correct-return`, { method: 'POST', json: payload })
+      toast.success('تم تصحيح الاستلام ورسوم كم الزيادة.')
+      setCorrectOpen(false)
+      await load()
+    } catch (e) {
+      toast.error((e as ApiError).message || 'تعذّر التصحيح.')
+    } finally {
+      setCorrectSaving(false)
+    }
+  }
 
   async function saveVehicleValue() {
     if (!row) return
@@ -356,8 +385,22 @@ export function ContractDetailPage() {
             { label: 'ملاحظات', value: row.notes || '—', wide: true },
           ]}
         />
-        {canEditVehicleValue ? (
-          <div className="rpm-actions-row" style={{ marginBlockStart: '0.75rem' }}>
+        <div className="rpm-actions-row" style={{ marginBlockStart: '0.75rem' }}>
+          {canCorrectReturn ? (
+            <Button
+              variant="secondary"
+              onClick={() => {
+                setCorrectOdo(row.odometer_in != null ? String(row.odometer_in) : '')
+                // فارغ = إعادة الحساب من العداد بعد التصحيح
+                setCorrectExcess('')
+                setCorrectNotes('')
+                setCorrectOpen(true)
+              }}
+            >
+              تصحيح عداد / كم الزيادة
+            </Button>
+          ) : null}
+          {canEditVehicleValue ? (
             <Button
               variant="secondary"
               onClick={() => {
@@ -369,9 +412,46 @@ export function ContractDetailPage() {
             >
               تعديل التزام ثمن العربية
             </Button>
-          </div>
-        ) : null}
+          ) : null}
+        </div>
       </section>
+
+      <Sheet
+        open={correctOpen}
+        onClose={() => !correctSaving && setCorrectOpen(false)}
+        title="تصحيح الاستلام"
+        footer={(
+          <div className="rpm-actions-row">
+            <Button variant="secondary" disabled={correctSaving} onClick={() => setCorrectOpen(false)}>إلغاء</Button>
+            <Button disabled={correctSaving} onClick={() => void saveCorrectReturn()}>
+              {correctSaving ? 'جارٍ الحفظ…' : 'حفظ التصحيح'}
+            </Button>
+          </div>
+        )}
+      >
+        <div className="rpm-form-grid">
+          <p className="muted" style={{ gridColumn: '1 / -1', margin: 0 }}>
+            لغلط إدخال عداد العودة أو مبلغ كم الزيادة بعد الإقفال. يُعاد حساب الإجمالي ويُصحَّح إيراد كم الزيادة في الحسابات بقيد تعويضي.
+          </p>
+          <NumberField
+            label="عداد العودة الصحيح"
+            value={correctOdo}
+            onChange={(e) => setCorrectOdo(e.target.value)}
+            hint={row.odometer_out != null ? `عداد الخروج ${formatNumber(row.odometer_out)}` : undefined}
+          />
+          <MoneyField
+            label="رسوم كيلو الزيادة المعتمدة"
+            value={correctExcess}
+            onChange={(e) => setCorrectExcess(e.target.value)}
+            hint="اتركه فارغاً ليحسب من العداد والسعر المثبّت؛ أو ضع 0 لإلغاء الرسوم الخاطئة."
+          />
+          <TextAreaField
+            label="سبب التصحيح"
+            value={correctNotes}
+            onChange={(e) => setCorrectNotes(e.target.value)}
+          />
+        </div>
+      </Sheet>
 
       <Sheet
         open={vehicleValueOpen}

@@ -192,7 +192,8 @@ class ContractSoftDeleteService
                 $q->orWhere('source', 'like', 'rent_recog:'.$id.':%')
                     ->orWhere('source', 'like', 'rent_recog_adj:'.$id.':%')
                     ->orWhere('source', 'contract_close:'.$id)
-                    ->orWhere('source', 'contract_close_rent_rev:'.$id);
+                    ->orWhere('source', 'contract_close_rent_rev:'.$id)
+                    ->orWhere('source', 'like', 'contract_close_excess_adj:'.$id.':%');
             }
         });
         $ids = array_merge($ids, $contractQuery->pluck('id')->all());

@@ -213,6 +213,63 @@ class ContractLifecycleTest extends TestCase
         $this->assertSame(4000, $credit);
     }
 
+    public function test_correct_return_fixes_wrong_odometer_and_excess_fee(): void
+    {
+        $create = $this->postJson('/api/contracts', [
+            'payment_amount' => 1000,
+            'payment_method' => 'cash',
+            'customer_id' => $this->customer->id,
+            'vehicle_id' => $this->vehicle->id,
+            'starts_at' => now()->startOfDay()->toIso8601String(),
+            'planned_ends_at' => now()->startOfDay()->addDays(2)->toIso8601String(),
+            'daily_rate' => 1000,
+            'daily_km_allowance' => 200,
+            'excess_km_rate' => 5,
+            'prepaid_excess_km' => 0,
+            'balance_due_on' => now()->addDays(5)->toDateString(),
+        ])->assertCreated();
+        $id = (int) $create->json('data.id');
+        $this->postJson("/api/contracts/{$id}/approve")->assertOk();
+        $this->postJson("/api/contracts/{$id}/deposit", [
+            'method' => 'cash',
+            'receipt_number' => 'R-FIX',
+        ])->assertCreated();
+        $signature = 'sig-'.str_repeat('fixodo-', 5);
+        $this->postJson("/api/contracts/{$id}/handover", [
+            'odometer_out' => 10000,
+            'signature_data' => $signature,
+        ])->assertOk();
+
+        // Wrong odometer at return: 30000 instead of 10600 → huge excess.
+        $this->postJson("/api/contracts/{$id}/return", [
+            'odometer_in' => 30000,
+            'returned_at' => now()->startOfDay()->addDays(2)->toIso8601String(),
+            'signature_data' => $signature,
+        ])->assertOk()
+            ->assertJsonPath('data.excess_km_amount', 97000); // (20000-600)*5
+
+        $fixed = $this->postJson("/api/contracts/{$id}/correct-return", [
+            'odometer_in' => 10600,
+            'notes' => 'تصحيح غلط إدخال العداد',
+        ])->assertOk();
+
+        $this->assertSame(10600, (int) $fixed->json('data.odometer_in'));
+        $this->assertSame(0, (int) $fixed->json('data.excess_km'));
+        $this->assertSame(0, (int) $fixed->json('data.excess_km_amount'));
+        $this->assertSame(3000, (int) $fixed->json('data.final_total'));
+
+        $income4100 = Account::query()->where('code', '4100')->firstOrFail();
+        $net4100 = (int) JournalLine::query()->where('account_id', $income4100->id)
+            ->selectRaw('COALESCE(SUM(credit - debit), 0) as n')
+            ->value('n');
+        $this->assertSame(0, $net4100);
+        $this->assertTrue(
+            \App\Models\JournalEntry::query()
+                ->where('source', 'like', 'contract_close_excess_adj:'.$id.':%')
+                ->exists()
+        );
+    }
+
     public function test_unused_prepaid_excess_km_is_not_refunded(): void
     {
         $vehicle = Vehicle::query()->create([
