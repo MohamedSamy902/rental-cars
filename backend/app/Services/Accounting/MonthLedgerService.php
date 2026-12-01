@@ -7,6 +7,7 @@ use App\Models\Contract;
 use App\Models\Expense;
 use App\Models\JournalLine;
 use App\Models\MonthLock;
+use App\Models\OwnerPayout;
 use App\Models\Payment;
 use App\Models\PayrollPayout;
 use App\Models\User;
@@ -100,6 +101,24 @@ class MonthLedgerService
                 'amount' => (int) $p->amount,
             ])->values();
 
+        $ownerPayouts = OwnerPayout::query()
+            ->with(['owner:id,full_name', 'vehicle:id,brand,model,plate'])
+            ->whereDate('paid_on', '>=', $dateRange[0])
+            ->whereDate('paid_on', '<=', $dateRange[1])
+            ->orderBy('paid_on')
+            ->get()
+            ->map(fn (OwnerPayout $p) => [
+                'id' => $p->id,
+                'date' => $p->paid_on?->toDateString(),
+                'customer' => $p->owner?->full_name,
+                'vehicle' => $p->vehicle
+                    ? trim("{$p->vehicle->brand} {$p->vehicle->model} · {$p->vehicle->plate}")
+                    : null,
+                'method' => $p->payment_method,
+                'notes' => $p->notes,
+                'amount' => (int) $p->amount,
+            ])->values();
+
         $violations = Violation::query()
             ->with('vehicle:id,plate', 'customer:id,full_name')
             ->whereBetween('occurred_at', $range)
@@ -118,6 +137,7 @@ class MonthLedgerService
         $feesTotal = (int) $fees->sum('amount');
         $expensesTotal = (int) $expenses->sum('amount');
         $payrollTotal = (int) $payroll->sum('amount');
+        $ownersTotal = (int) $ownerPayouts->sum('amount');
 
         $lock = MonthLock::query()->where(compact('year', 'month'))->first();
 
@@ -136,7 +156,8 @@ class MonthLedgerService
                 'fees_revenue' => $feesTotal,
                 'expenses' => $expensesTotal,
                 'payroll_paid' => $payrollTotal,
-                'net_operating' => $rentTotal + $feesTotal - $expensesTotal - $payrollTotal,
+                'owners_paid' => $ownersTotal,
+                'net_operating' => $rentTotal + $feesTotal - $expensesTotal - $payrollTotal - $ownersTotal,
                 'payments_in' => (int) $paymentsIn->sum('amount'),
                 'client_payouts' => (int) $clientPayouts->sum('amount'),
                 'violations_tracked' => (int) $violations->sum('amount'),
@@ -151,6 +172,7 @@ class MonthLedgerService
             'payments_in' => $paymentsIn,
             'client_payouts' => $clientPayouts,
             'payroll' => $payroll,
+            'owner_payouts' => $ownerPayouts,
             'violations' => $violations,
             'audit' => $this->auditTrail($lock),
         ];

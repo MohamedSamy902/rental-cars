@@ -11,6 +11,7 @@ use App\Models\Expense;
 use App\Models\JournalEntry;
 use App\Models\JournalLine;
 use App\Models\MonthLock;
+use App\Models\OwnerPayout;
 use App\Models\Payment;
 use App\Models\PayrollPayout;
 use App\Models\SalaryAdvance;
@@ -1239,6 +1240,16 @@ class AccountingService
             $payrollByYm[$ym] = ($payrollByYm[$ym] ?? 0) + (int) $payout->amount;
         }
 
+        $ownersByYm = [];
+        foreach (
+            OwnerPayout::query()
+                ->whereBetween('paid_on', [$rangeStart, $rangeEnd])
+                ->get(['paid_on', 'amount']) as $ownerPay
+        ) {
+            $ym = CarbonImmutable::parse((string) $ownerPay->paid_on, $tz)->format('Y-m');
+            $ownersByYm[$ym] = ($ownersByYm[$ym] ?? 0) + (int) $ownerPay->amount;
+        }
+
         $completedByYm = [];
         foreach (
             Contract::query()
@@ -1283,6 +1294,7 @@ class AccountingService
             $feesCredit = (int) ($feesByYm[$ym] ?? 0);
             $expensesTotal = (int) ($expensesByYm[$ym] ?? 0);
             $payrollPaid = (int) ($payrollByYm[$ym] ?? 0);
+            $ownersPaid = (int) ($ownersByYm[$ym] ?? 0);
             $completed = (int) ($completedByYm[$ym] ?? 0);
 
             $isCurrent = $ym === $currentYm;
@@ -1292,6 +1304,7 @@ class AccountingService
                 || $feesCredit !== 0
                 || $expensesTotal !== 0
                 || $payrollPaid !== 0
+                || $ownersPaid !== 0
                 || $completed > 0;
             // Always show current month; past/future only when they carry activity.
             if (! $isCurrent && ! $hasActivity) {
@@ -1310,8 +1323,9 @@ class AccountingService
                 'fees_revenue' => $feesCredit,
                 'expenses' => $expensesTotal,
                 'payroll_paid' => $payrollPaid,
-                // صافي الربح التشغيلي = إيجار مثبت + رسوم − مصروفات − رواتب مصروفة
-                'net_operating' => $rentCredit + $feesCredit - $expensesTotal - $payrollPaid,
+                'owners_paid' => $ownersPaid,
+                // صافي = إيراد إيجار + رسوم − مصروفات − رواتب − صرف ملاك
+                'net_operating' => $rentCredit + $feesCredit - $expensesTotal - $payrollPaid - $ownersPaid,
                 'completed_contracts' => $completed,
             ];
         }

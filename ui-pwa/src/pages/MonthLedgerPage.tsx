@@ -41,6 +41,7 @@ type Ledger = {
     fees_revenue: number
     expenses: number
     payroll_paid: number
+    owners_paid?: number
     net_operating: number
     payments_in: number
     client_payouts: number
@@ -53,6 +54,7 @@ type Ledger = {
   payments_in: Row[]
   client_payouts: Row[]
   payroll: Row[]
+  owner_payouts?: Row[]
   violations: Row[]
   audit: { id: number; action: string; at?: string | null; user?: string | null; reason?: string | null }[]
 }
@@ -177,6 +179,7 @@ export function MonthLedgerPage() {
     data.fees.forEach((r) => push(r.kind || 'رسوم', r))
     data.expenses.forEach((r) => push(`مصروف/${r.category || ''}`, r, r.title || ''))
     data.payroll.forEach((r) => push('راتب', r))
+    ;(data.owner_payouts || []).forEach((r) => push('صرف مالك', r, r.customer || ''))
     data.violations.forEach((r) => push('مخالفة (متابعة)', r))
     downloadCsv(`rpm-${data.year}-${String(data.month).padStart(2, '0')}.csv`, ['النوع', 'التاريخ', 'العقد', 'الطرف', 'المبلغ', 'مرجع'], rows)
   }
@@ -219,6 +222,7 @@ export function MonthLedgerPage() {
           { id: 'rent', label: 'إيرادات الإيجار', value: s.rent_revenue, format: 'money', tone: 'success', icon: <IconCash size={16} /> },
           { id: 'fees', label: 'رسوم وأضرار', value: s.fees_revenue, format: 'money', icon: <IconTrend size={16} /> },
           { id: 'exp', label: 'المصروفات', value: s.expenses, format: 'money', tone: 'warning', icon: <IconReceipt size={16} /> },
+          { id: 'owners', label: 'صرف ملاك', value: s.owners_paid ?? 0, format: 'money', tone: 'warning', icon: <IconReceipt size={16} /> },
           { id: 'pay', label: 'رواتب مصروفة', value: s.payroll_paid, format: 'money', icon: <IconBriefcase size={16} /> },
           { id: 'net', label: 'صافي الربح', value: s.net_operating, format: 'money', tone: s.net_operating >= 0 ? 'success' : 'danger', icon: <IconWallet size={16} /> },
           { id: 'viol', label: 'مخالفات متابعة', value: s.violations_tracked ?? 0, format: 'money', tone: 'warning', icon: <IconAlert size={16} /> },
@@ -256,6 +260,14 @@ export function MonthLedgerPage() {
         <MoneyRows rows={data.payroll} empty="لا صرف رواتب" render={(r) => ({
           title: r.employee || 'موظف',
           sub: `${when(r.date)} · ${r.method || ''}`,
+        })} />
+      </section>
+
+      <section className="rpm-panel">
+        <div className="rpm-panel__head"><h3>صرف ملاك العربيات</h3></div>
+        <MoneyRows rows={data.owner_payouts || []} empty="لا صرف لملاك هذا الشهر" render={(r) => ({
+          title: r.customer || 'مالك',
+          sub: `${when(r.date)} · ${r.vehicle || r.method || ''}`,
         })} />
       </section>
 
