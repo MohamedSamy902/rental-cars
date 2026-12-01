@@ -312,15 +312,15 @@ export function AccountsPage() {
                     <dd className="tabular-nums">{formatMoney(fees)}</dd>
                   </div>
                   <div className="ac-month__metric--total">
-                    <dt>إجمالي الإيراد (مستحق)</dt>
+                    <dt>مستحق (إيرادات)</dt>
                     <dd className="tabular-nums">{formatMoney(incomeTotal)}</dd>
                   </div>
                   <div>
-                    <dt>محصّل نقداً</dt>
+                    <dt>استلمته فعلاً</dt>
                     <dd className="tabular-nums">{formatMoney(collected)}</dd>
                   </div>
                   <div className="ac-month__metric--warn">
-                    <dt>متأخر (غير محصّل)</dt>
+                    <dt>متأخر</dt>
                     <dd className="tabular-nums">{formatMoney(uncollected)}</dd>
                   </div>
                   <div>
@@ -340,7 +340,7 @@ export function AccountsPage() {
                     <dd className="tabular-nums">{formatMoney(outflowTotal)}</dd>
                   </div>
                   <div className="ac-month__metric--net">
-                    <dt>صافي الربح (نقدي)</dt>
+                    <dt>صافي الربح الحقيقي</dt>
                     <dd className={`tabular-nums ${net >= 0 ? 'ac-month__net--pos' : 'ac-month__net--neg'}`}>
                       {formatMoney(net)}
                     </dd>
@@ -351,7 +351,7 @@ export function AccountsPage() {
                   </div>
                 </dl>
                 <p className="ac-month__formula muted">
-                  صافي نقدي = محصّل نقداً − إجمالي المصروف · المتأخر = إجمالي الإيراد − المحصّل (إن زاد)
+                  صافي الربح الحقيقي = استلمته فعلاً − إجمالي المصروف · المتأخر = المستحق − اللي استلمته
                 </p>
                 <div className="ac-month__actions">
                   <Button size="sm" variant="primary" onClick={() => navigate(`/accounts/months/${monthKey(m)}`)}>

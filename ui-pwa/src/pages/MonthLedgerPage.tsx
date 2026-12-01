@@ -222,12 +222,13 @@ export function MonthLedgerPage() {
         items={[
           { id: 'rent', label: 'إيرادات الإيجار', value: s.rent_revenue, format: 'money', tone: 'success', icon: <IconCash size={16} /> },
           { id: 'fees', label: 'رسوم أخرى', value: s.fees_revenue, format: 'money', icon: <IconTrend size={16} /> },
-          { id: 'collected', label: 'محصّل نقداً', value: s.payments_in, format: 'money', tone: 'success', icon: <IconCash size={16} /> },
-          { id: 'uncollected', label: 'متأخر (غير محصّل)', value: s.uncollected ?? Math.max(0, s.rent_revenue + s.fees_revenue - s.payments_in), format: 'money', tone: 'warning', icon: <IconAlert size={16} /> },
+          { id: 'due', label: 'مستحق (إيرادات)', value: s.rent_revenue + s.fees_revenue, format: 'money', tone: 'success', icon: <IconTrend size={16} /> },
+          { id: 'collected', label: 'استلمته فعلاً', value: s.payments_in, format: 'money', tone: 'success', icon: <IconCash size={16} /> },
+          { id: 'uncollected', label: 'متأخر', value: s.uncollected ?? Math.max(0, s.rent_revenue + s.fees_revenue - s.payments_in), format: 'money', tone: 'warning', icon: <IconAlert size={16} /> },
           { id: 'exp', label: 'المصروفات', value: s.expenses, format: 'money', tone: 'warning', icon: <IconReceipt size={16} /> },
           { id: 'owners', label: 'صرف ملاك', value: s.owners_paid ?? 0, format: 'money', tone: 'warning', icon: <IconReceipt size={16} /> },
           { id: 'pay', label: 'رواتب مصروفة', value: s.payroll_paid, format: 'money', icon: <IconBriefcase size={16} /> },
-          { id: 'net', label: 'صافي نقدي', value: s.net_operating, format: 'money', tone: s.net_operating >= 0 ? 'success' : 'danger', icon: <IconWallet size={16} /> },
+          { id: 'net', label: 'صافي الربح الحقيقي', value: s.net_operating, format: 'money', tone: s.net_operating >= 0 ? 'success' : 'danger', icon: <IconWallet size={16} /> },
           { id: 'viol', label: 'مخالفات متابعة', value: s.violations_tracked ?? 0, format: 'money', tone: 'warning', icon: <IconAlert size={16} /> },
         ]}
       />
