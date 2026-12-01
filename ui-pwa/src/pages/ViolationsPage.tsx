@@ -1,12 +1,14 @@
 import { useEffect, useMemo, useState } from 'react'
+import { Link, useSearchParams } from 'react-router-dom'
 import { api, type ApiError } from '@/shared/api/client'
 import { useAuth } from '@/shared/auth/AuthContext'
 import { civilDateOnly, todayCivilIso } from '@/shared/lib/dates'
-import { formatDate, formatMoney, toApiDateTime } from '@/shared/lib/format'
+import { formatDate, formatDateTime, formatMoney, toApiDateTime } from '@/shared/lib/format'
 import { useQueryTab } from '@/shared/lib/useQueryTab'
 import { openWhatsAppText } from '@/shared/lib/whatsappShare'
 import {
-  PageHeader, FilterBar, Button, Sheet, Fab, SelectField, MoneyField, DateField, StatusPill, useToast, DataTable, EmptyState, IconCheck, IconEdit,
+  PageHeader, FilterBar, Button, Sheet, Fab, SelectField, MoneyField, DateField, StatusPill, useToast, DataTable, EmptyState,
+  IconCheck, IconEdit, IconEye, DetailList, AuthMediaImage, MediaLightbox, useMediaLightbox,
   MultiImageUpload, type MultiImageItem, type DataColumn,
 } from '@/shared/ui'
 import './pages.css'
@@ -16,6 +18,9 @@ type Violation = {
   amount: number
   occurred_at: string
   status: string
+  location?: string | null
+  notes?: string | null
+  collection_note?: string | null
   photo_path?: string | null
   photo_paths?: string[] | null
   vehicle_id?: number
@@ -23,6 +28,11 @@ type Violation = {
   customer_id?: number | null
   created_by?: number | null
   created_by_name?: string | null
+  created_at?: string | null
+  confirmed_at?: string | null
+  confirmed_by?: number | null
+  confirmed_by_name?: string | null
+  confirmed_by_user?: { id: number; name: string } | null
   creator?: { id: number; name: string } | null
   vehicle?: { id?: number; brand: string; model: string; plate: string }
   customer?: { id?: number; full_name: string; phone?: string | null }
@@ -69,6 +79,17 @@ const statusLabel: Record<string, string> = {
   new: 'جديدة', assigned: 'مسندة', confirmed: 'تم السداد', paid: 'مدفوعة للجهة',
 }
 
+function isClosedStatus(status: string): boolean {
+  return status === 'confirmed' || status === 'paid'
+}
+
+function contractLabel(r: Violation): string {
+  const raw = (r.contract?.number || r.contract?.code || '').trim()
+  if (raw) return raw
+  if (r.contract_id) return `CNT-${String(r.contract_id).padStart(5, '0')}`
+  return '—'
+}
+
 function mediaIdFromPath(path: string): number {
   const m = path.match(/\/media\/(\d+)(?:\/file)?/)
   if (m) return Number(m[1])
@@ -98,6 +119,8 @@ const ViolationsPageTabs = ['all', 'open', 'done'] as const
 
 export function ViolationsPage() {
   const toast = useToast()
+  const lightbox = useMediaLightbox()
+  const [searchParams, setSearchParams] = useSearchParams()
   const { can } = useAuth()
   const canView = can('violations.view')
   const canCreate = can('violations.create')
@@ -105,6 +128,7 @@ export function ViolationsPage() {
   const [contracts, setContracts] = useState<ContractOption[]>([])
   const [loading, setLoading] = useState(true)
   const [open, setOpen] = useState(false)
+  const [viewing, setViewing] = useState<Violation | null>(null)
   const [editing, setEditing] = useState<Violation | null>(null)
   const [search, setSearch] = useState('')
   const [chip, setChip] = useQueryTab({ allowed: ViolationsPageTabs, defaultValue: 'all' })
@@ -113,7 +137,7 @@ export function ViolationsPage() {
   const [saving, setSaving] = useState(false)
 
   const openCount = useMemo(
-    () => rows.filter((r) => !['paid', 'confirmed'].includes(r.status)).length,
+    () => rows.filter((r) => !isClosedStatus(r.status)).length,
     [rows],
   )
   const chips = useMemo(
@@ -132,8 +156,8 @@ export function ViolationsPage() {
   const filtered = useMemo(() => {
     const q = search.trim()
     return rows.filter((r) => {
-      if (chip === 'open' && ['paid', 'confirmed'].includes(r.status)) return false
-      if (chip === 'done' && !['paid', 'confirmed'].includes(r.status)) return false
+      if (chip === 'open' && isClosedStatus(r.status)) return false
+      if (chip === 'done' && !isClosedStatus(r.status)) return false
       if (!q) return true
       const hay = `${r.vehicle?.plate ?? ''} ${r.vehicle?.brand ?? ''} ${r.customer?.full_name ?? ''} ${r.contract?.number ?? ''} ${r.contract?.code ?? ''} ${r.created_by_name ?? ''} ${r.creator?.name ?? ''}`
       return hay.includes(q)
@@ -156,7 +180,7 @@ export function ViolationsPage() {
     {
       id: 'contract',
       header: 'الحجز',
-      cell: (r) => r.contract?.number || r.contract?.code || '—',
+      cell: (r) => contractLabel(r),
       sortValue: (r) => r.contract?.number || r.contract?.code,
     },
     { id: 'customer', header: 'العميل', cell: (r) => r.customer?.full_name || 'بلا ربط بعد', sortValue: (r) => r.customer?.full_name, mobile: 'subtitle' },
@@ -171,7 +195,7 @@ export function ViolationsPage() {
     {
       id: 'status',
       header: 'الحالة',
-      cell: (r) => <StatusPill status={r.status === 'confirmed' ? 'completed' : 'pending'} label={statusLabel[r.status] || r.status} />,
+      cell: (r) => <StatusPill status={isClosedStatus(r.status) ? 'completed' : 'pending'} label={statusLabel[r.status] || r.status} />,
       sortValue: (r) => r.status,
       mobile: 'badge',
     },
@@ -195,6 +219,19 @@ export function ViolationsPage() {
     }
     void load()
   }, [canView])
+
+  useEffect(() => {
+    const raw = searchParams.get('open')
+    if (!raw || loading) return
+    const id = Number(raw)
+    if (!Number.isFinite(id) || id <= 0) return
+    const row = rows.find((r) => r.id === id)
+    if (!row) return
+    setViewing(row)
+    const next = new URLSearchParams(searchParams)
+    next.delete('open')
+    setSearchParams(next, { replace: true })
+  }, [loading, rows, searchParams, setSearchParams])
 
   async function ensureLookups() {
     const statuses = ['active', 'approved', 'completed']
@@ -222,8 +259,13 @@ export function ViolationsPage() {
     return itemsFromPaths(list).slice(0, 12)
   }
 
+  function openDetail(row: Violation) {
+    setViewing(row)
+  }
+
   async function openCreate() {
     setEditing(null)
+    setViewing(null)
     setForm(emptyForm())
     setFieldErrors({})
     setOpen(true)
@@ -231,6 +273,12 @@ export function ViolationsPage() {
   }
 
   async function openEdit(row: Violation) {
+    if (isClosedStatus(row.status)) {
+      toast.error('المخالفة مؤكَّدة ولا تُعدَّل — افتح التفاصيل للمعاينة.')
+      openDetail(row)
+      return
+    }
+    setViewing(null)
     setEditing(row)
     setForm({
       contract_id: row.contract_id || row.contract?.id ? String(row.contract_id || row.contract?.id) : '',
@@ -285,9 +333,13 @@ export function ViolationsPage() {
 
   async function confirm(id: number) {
     try {
-      await api(`/violations/${id}/confirm`, { method: 'POST', json: { collection_note: 'تم التأكيد' } })
+      const res = await api<{ data: Violation }>(`/violations/${id}/confirm`, {
+        method: 'POST',
+        json: { collection_note: 'تم التأكيد' },
+      })
       toast.success('تم تأكيد السداد دون قيد.')
       await load()
+      if (viewing?.id === id) setViewing(res.data)
     } catch (e) {
       toast.error((e as ApiError).message)
     }
@@ -333,6 +385,8 @@ export function ViolationsPage() {
   }
 
   const selectedContract = contracts.find((c) => String(c.id) === form.contract_id)
+  const viewingPhotos = viewing ? photosFromRow(viewing) : []
+  const viewingContractId = viewing?.contract_id || viewing?.contract?.id || null
 
   const createSheet = (
     <Sheet
@@ -461,11 +515,15 @@ export function ViolationsPage() {
         rowLabel={(r) => `مخالفة · ${r.vehicle?.plate ?? ''}`}
         loading={loading}
         defaultSort={{ id: 'date', dir: 'desc' }}
+        onRowClick={(r) => openDetail(r)}
         rowActions={(r) => {
           const siblings = rows.filter((x) => customerKey(x) === customerKey(r))
           const hasPhone = Boolean(siblings.find((x) => x.customer?.phone)?.customer?.phone || r.customer?.phone)
           return [
-            { id: 'edit', label: 'تعديل', icon: <IconEdit size={16} />, onSelect: () => void openEdit(r) },
+            { id: 'view', label: 'عرض التفاصيل', icon: <IconEye size={16} />, onSelect: () => openDetail(r) },
+            ...(!isClosedStatus(r.status)
+              ? [{ id: 'edit', label: 'تعديل', icon: <IconEdit size={16} />, onSelect: () => void openEdit(r) }]
+              : []),
             ...(hasPhone
               ? [
                   {
@@ -484,7 +542,7 @@ export function ViolationsPage() {
                     : []),
                 ]
               : []),
-            ...(r.status !== 'confirmed'
+            ...(!isClosedStatus(r.status)
               ? [{ id: 'confirm', label: 'تأكيد السداد', icon: <IconCheck size={16} />, onSelect: () => void confirm(r.id) }]
               : []),
           ]
@@ -492,7 +550,116 @@ export function ViolationsPage() {
         emptyTitle="لا توجد مخالفات"
         emptyDescription="المخالفات المسجّلة على الحجوزات تظهر هنا."
       />
+
+      <Sheet
+        open={Boolean(viewing)}
+        title="تفاصيل المخالفة"
+        onClose={() => setViewing(null)}
+        closeLabel="إغلاق"
+        footer={
+          viewing ? (
+            <>
+              {!isClosedStatus(viewing.status) ? (
+                <>
+                  <Button onClick={() => void openEdit(viewing)}>تعديل</Button>
+                  <Button variant="secondary" onClick={() => void confirm(viewing.id)}>تأكيد السداد</Button>
+                </>
+              ) : null}
+              <Button variant="secondary" onClick={() => setViewing(null)}>إغلاق</Button>
+            </>
+          ) : null
+        }
+      >
+        {viewing ? (
+          <div className="rpm-stack vio-detail">
+            <DetailList
+              rows={[
+                {
+                  label: 'الحالة',
+                  value: (
+                    <StatusPill
+                      status={isClosedStatus(viewing.status) ? 'completed' : 'pending'}
+                      label={statusLabel[viewing.status] || viewing.status}
+                    />
+                  ),
+                },
+                {
+                  label: 'رقم العقد / الحجز',
+                  value: viewingContractId ? (
+                    <Link className="rpm-link" to={`/contracts/${viewingContractId}`}>{contractLabel(viewing)}</Link>
+                  ) : contractLabel(viewing),
+                },
+                {
+                  label: 'العربية',
+                  value: viewing.vehicle
+                    ? `${viewing.vehicle.brand} ${viewing.vehicle.model} · ${viewing.vehicle.plate}`
+                    : '—',
+                  wide: true,
+                },
+                { label: 'العميل', value: viewing.customer?.full_name || 'بلا ربط بعد' },
+                { label: 'هاتف العميل', value: viewing.customer?.phone || '—' },
+                { label: 'تاريخ المخالفة', value: formatDate(viewing.occurred_at) },
+                { label: 'المبلغ', value: formatMoney(viewing.amount) },
+                { label: 'المكان', value: viewing.location || '—' },
+                {
+                  label: 'من رفعها',
+                  value: viewing.created_by_name || viewing.creator?.name || '—',
+                },
+                {
+                  label: 'وقت الرفع',
+                  value: viewing.created_at ? formatDateTime(viewing.created_at) : '—',
+                },
+                {
+                  label: 'تم السداد؟',
+                  value: isClosedStatus(viewing.status) ? 'نعم' : 'لا بعد',
+                },
+                {
+                  label: 'وقت تأكيد السداد',
+                  value: viewing.confirmed_at ? formatDateTime(viewing.confirmed_at) : '—',
+                },
+                {
+                  label: 'من أكّد السداد',
+                  value: viewing.confirmed_by_name || viewing.confirmed_by_user?.name || '—',
+                },
+                { label: 'ملاحظة التحصيل', value: viewing.collection_note || '—', wide: true },
+                { label: 'ملاحظات', value: viewing.notes || '—', wide: true },
+              ]}
+            />
+
+            <section className="vio-detail__photos" aria-label="صور المخالفة">
+              <h3 className="vio-detail__photos-title">صور / فيديو المخالفة</h3>
+              {viewingPhotos.length === 0 ? (
+                <p className="muted" style={{ margin: 0 }}>لا صور مرفوعة.</p>
+              ) : (
+                <ul className="rpm-multi-img__grid">
+                  {viewingPhotos.map((photo, index) => (
+                    <li key={`${photo.id}-${photo.path}`}>
+                      <button
+                        type="button"
+                        className="rpm-multi-img__card vio-detail__thumb"
+                        onClick={() => lightbox.open(photo.path, `صورة مخالفة ${index + 1}`)}
+                        aria-label={`فتح صورة المخالفة ${index + 1}`}
+                      >
+                        <AuthMediaImage src={photo.path} alt={`صورة مخالفة ${index + 1}`} className="rpm-multi-img__thumb" />
+                      </button>
+                    </li>
+                  ))}
+                </ul>
+              )}
+              <p className="muted vio-detail__photos-hint">{viewingPhotos.length} / 12</p>
+            </section>
+          </div>
+        ) : null}
+      </Sheet>
+
       {createSheet}
+
+      <MediaLightbox
+        open={lightbox.isOpen}
+        src={lightbox.src}
+        alt={lightbox.alt}
+        onClose={lightbox.close}
+      />
     </div>
   )
 }

@@ -645,9 +645,9 @@ KPIs: ذمم · مدفوعات · عقود · أسطول · إيجار حسب ا
 
 | Method | Path |
 |--------|------|
-| GET | `/violations` |
+| GET | `/violations` | قائمة مع علاقات + `created_by_name` · `confirmed_by_name` · `confirmed_at` · `photo_paths` (لتفاصيل الشيت) |
 | POST | `/violations` | تسجيل مع إسناد حيازة تلقائي إن أمكن |
-| PUT | `/violations/{id}` | تعديل (تاريخ · عقد · مبلغ · مكان · حالة · مرفق) |
+| PUT | `/violations/{id}` | تعديل (تاريخ · عقد · مبلغ · مكان · حالة · مرفق) — مرفوض إن `confirmed`/`paid` |
 | POST | `/violations/{id}/confirm` | تأكيد سداد دون قيد |
 | POST | `/violations/share` | تجهيز نص واتساب + رابط بيان موقّع (`share_url` · `message_text`) — صلاحية `violations.view` |
 | GET | `/public/violations/share` | صفحة HTML عامة (توقيع مؤقت · بلا لوجين) |

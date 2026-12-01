@@ -1140,7 +1140,19 @@ export function VehicleDetailPage() {
       {dossier.violations.length === 0 ? <Empty>لا مخالفات</Empty> : (
         <div className="rpm-card-list">
           {dossier.violations.map((x) => (
-            <article key={x.id} className="rpm-card">
+            <article
+              key={x.id}
+              className="rpm-card is-clickable"
+              role="button"
+              tabIndex={0}
+              onClick={() => navigate(`/violations?open=${x.id}`)}
+              onKeyDown={(e) => {
+                if (e.key === 'Enter' || e.key === ' ') {
+                  e.preventDefault()
+                  navigate(`/violations?open=${x.id}`)
+                }
+              }}
+            >
               <div className="rpm-card__row">
                 <div>
                   <strong>{x.location || 'مخالفة'}</strong>
@@ -1150,8 +1162,28 @@ export function VehicleDetailPage() {
               </div>
               <div className="rpm-card__actions">
                 <StatusPill status={x.status || 'open'} label={statusLabel[x.status || ''] || x.status || '—'} />
+                <Button
+                  size="sm"
+                  className="vd-no-print"
+                  variant="secondary"
+                  onClick={(e) => {
+                    e.stopPropagation()
+                    navigate(`/violations?open=${x.id}`)
+                  }}
+                >
+                  التفاصيل
+                </Button>
                 {x.status && !['paid', 'confirmed'].includes(x.status) ? (
-                  <Button size="sm" className="vd-no-print" onClick={() => void confirmViolation(x.id)}>تأكيد السداد</Button>
+                  <Button
+                    size="sm"
+                    className="vd-no-print"
+                    onClick={(e) => {
+                      e.stopPropagation()
+                      void confirmViolation(x.id)
+                    }}
+                  >
+                    تأكيد السداد
+                  </Button>
                 ) : null}
               </div>
             </article>
