@@ -12,10 +12,10 @@ import { shareVehicleWhatsApp, shareVehicleWhatsAppError } from '@/shared/lib/sh
 import { useQueryTab } from '@/shared/lib/useQueryTab'
 import {
   Button, BackNavButton, StatusPill, Sheet, AttentionDot,
-  TextField, NumberField, SelectField, TextAreaField, SwitchField, MediaUpload, AuthMediaImage,
+  TextField, NumberField, SelectField, TextAreaField, SwitchField, MediaUpload, MultiImageUpload, AuthMediaImage,
   DateField, MediaLightbox, useMediaLightbox,
   useToast, SkeletonBlock, ErrorState, QrCode, PhoneActions,
-  type AttentionTone,
+  type AttentionTone, type MultiImageItem,
 } from '@/shared/ui'
 import { useNewContract } from '@/shared/contracts/newContractContext'
 import { ContractActionsBar } from '@/shared/contracts/ContractActionsBar'
@@ -278,6 +278,18 @@ function splitVehiclePhotos(media: VehicleMedia[]): { primary: VehicleMedia | nu
   return { primary, gallery }
 }
 
+function toPhotoItems(media: VehicleMedia[]): MultiImageItem[] {
+  const { primary, gallery } = splitVehiclePhotos(media)
+  const all = primary ? [primary, ...gallery] : []
+  return all.map((m) => ({
+    id: m.id,
+    path: `/media/${m.id}/file`,
+    original_name: m.original_name,
+    purpose: m.purpose,
+    url: m.url,
+  }))
+}
+
 type TabId = 'overview' | 'accessories' | 'bookings' | 'maintenance' | 'expenses' | 'docs' | 'owner'
 
 const VEHICLE_DETAIL_TABS = ['overview', 'accessories', 'bookings', 'maintenance', 'expenses', 'docs', 'owner'] as const satisfies readonly TabId[]
@@ -344,6 +356,7 @@ export function VehicleDetailPage() {
   const [tab, setTab] = useQueryTab<TabId>({ allowed: VEHICLE_DETAIL_TABS, defaultValue: 'overview' })
   const [editOpen, setEditOpen] = useState(false)
   const [saving, setSaving] = useState(false)
+  const [photoItems, setPhotoItems] = useState<MultiImageItem[]>([])
   const [custodyAgreements, setCustodyAgreements] = useState<CustodyAgreement[]>([])
   const [custodyLoading, setCustodyLoading] = useState(false)
   const [custodyIssuing, setCustodyIssuing] = useState(false)
@@ -535,6 +548,15 @@ export function VehicleDetailPage() {
   }
 
   useEffect(() => { void load() }, [vehicleId])
+
+  useEffect(() => {
+    if (!dossier) {
+      setPhotoItems([])
+      return
+    }
+    setPhotoItems(toPhotoItems(dossier.media))
+  }, [dossier])
+
   const life = useContractLifecycle(() => { void load() })
   const { openPrint, printSheet } = useContractPrint()
 
@@ -779,7 +801,6 @@ export function VehicleDetailPage() {
   const { primary: primaryPhoto, gallery: galleryPhotos } = splitVehiclePhotos(dossier.media)
   const vehiclePhotos = primaryPhoto ? [primaryPhoto, ...galleryPhotos] : []
   const docMedia = dossier.media.filter((m) => !isVehicleGalleryPhoto(m))
-  const nextPhotoPurpose = primaryPhoto ? 'photo' : 'primary'
 
   const openMaintenance = dossier.work_orders.filter((w) => ['open', 'in_progress'].includes(String(w.status))).length
   const activeBookings = dossier.contracts.filter((c) => ['pending', 'approved', 'active'].includes(String(c.status))).length
@@ -1413,16 +1434,19 @@ export function VehicleDetailPage() {
       )}
       {canUpdateVehicle ? (
         <div className="vd-form-block vd-no-print">
-          <MediaUpload
-            label={primaryPhoto ? 'إضافة صورة للعربية' : 'رفع الصورة الأساسية'}
-            value={null}
+          <MultiImageUpload
+            label={primaryPhoto ? 'إضافة صور للعربية' : 'رفع صور العربية'}
+            value={photoItems}
             collection="vehicle_photos"
-            purpose={nextPhotoPurpose}
             accept="image"
+            max={12}
             attachableType="vehicle"
             attachableId={v.id}
-            hint={primaryPhoto ? 'تُضاف لمعرض الصور تحت اللوحة · معرض أو كاميرا' : 'تظهر جنب رقم اللوحة · معرض أو كاميرا'}
-            onChange={() => { void load() }}
+            hint="اختَر أكثر من صورة دفعة واحدة من المعرض · الأولى أساسية جنب اللوحة"
+            onChange={(items) => {
+              setPhotoItems(items)
+              void load()
+            }}
           />
         </div>
       ) : null}

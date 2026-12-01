@@ -24,9 +24,11 @@ class MediaUploadService
         }
 
         $mime = strtolower((string) ($file->getMimeType() ?: $file->getClientMimeType() ?: ''));
-        // بعض كاميرات أندرويد ترسل octet-stream — نحاول من الامتداد
+        $mime = $this->normalizeMime($mime);
+        // أندرويد/آيفون أحياناً يرسلان octet-stream أو MIME فارغ — نحاول من الامتداد
         if ($mime === '' || $mime === 'application/octet-stream') {
             $mime = $this->mimeFromExtension(strtolower((string) $file->getClientOriginalExtension())) ?? $mime;
+            $mime = $this->normalizeMime($mime);
         }
 
         $kind = $this->detectKind($mime, (bool) ($meta['allow_document'] ?? false));
@@ -84,7 +86,7 @@ class MediaUploadService
     }
 
     /**
-     * @return array{image_max_mb: int, video_max_mb: int, document_max_mb: int, hint: string, accept_image: string, accept_video: string, accept_both: string, accept_document: string}
+     * @return array{image_max_mb: int, video_max_mb: int, document_max_mb: int, hint: string, accept_image: string, accept_video: string, accept_both: string, accept_document: string, php_upload_max_mb: ?int, php_post_max_mb: ?int}
      */
     public function clientHints(): array
     {
@@ -101,14 +103,62 @@ class MediaUploadService
             'accept_both' => implode(',', array_merge(
                 config('uploads.image.mimes'),
                 config('uploads.video.mimes'),
-                ['.heic', '.heif'],
+                ['.heic', '.heif', 'image/*', 'video/*'],
             )),
             'accept_document' => implode(',', array_merge(
                 config('uploads.image.mimes'),
                 config('uploads.document.mimes'),
-                ['.heic', '.heif'],
+                ['.heic', '.heif', 'image/*'],
             )),
+            // حدود PHP الفعلية على السيرفر — للتشخيص إن اختلفت عن 400 ميجا
+            'php_upload_max_mb' => $this->phpIniMegabytes('upload_max_filesize'),
+            'php_post_max_mb' => $this->phpIniMegabytes('post_max_size'),
         ];
+    }
+
+    /** @return int|null */
+    private function phpIniMegabytes(string $key): ?int
+    {
+        $raw = ini_get($key);
+        if ($raw === false || $raw === '') {
+            return null;
+        }
+        $bytes = $this->iniToBytes((string) $raw);
+        if ($bytes <= 0) {
+            return null;
+        }
+
+        return (int) max(1, round($bytes / 1024 / 1024));
+    }
+
+    private function iniToBytes(string $value): int
+    {
+        $value = trim($value);
+        if ($value === '') {
+            return 0;
+        }
+        if (! preg_match('/^(\d+)([KMG]?)$/i', $value, $m)) {
+            return (int) $value;
+        }
+        $n = (int) $m[1];
+
+        return match (strtoupper($m[2] ?? '')) {
+            'G' => $n * 1024 * 1024 * 1024,
+            'M' => $n * 1024 * 1024,
+            'K' => $n * 1024,
+            default => $n,
+        };
+    }
+
+    private function normalizeMime(string $mime): string
+    {
+        return match ($mime) {
+            'image/jpg', 'image/pjpeg' => 'image/jpeg',
+            'image/x-png' => 'image/png',
+            'image/x-webp' => 'image/webp',
+            'video/x-quicktime' => 'video/quicktime',
+            default => $mime,
+        };
     }
 
     private function detectKind(string $mime, bool $allowDocument): string

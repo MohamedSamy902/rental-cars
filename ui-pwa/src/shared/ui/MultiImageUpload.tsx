@@ -1,4 +1,4 @@
-import { useId, useRef, useState } from 'react'
+import { useEffect, useId, useRef, useState } from 'react'
 import { api, apiUpload, type ApiError } from '@/shared/api/client'
 import { heicToJpeg, isHeicFile } from '@/shared/lib/heicConvert'
 import {
@@ -6,6 +6,8 @@ import {
   DEFAULT_MEDIA_LIMITS,
   getMediaLimits,
   maxMbForFile,
+  phpLimitHint,
+  type MediaLimits,
 } from '@/shared/lib/mediaLimits'
 import { AuthMediaImage } from './AuthMediaImage'
 import { FieldShell } from './Field'
@@ -19,15 +21,22 @@ export type MultiImageItem = {
   url?: string
 }
 
+type AcceptKind = 'image' | 'both'
+
 type Props = {
   label: string
   value: MultiImageItem[]
   onChange: (items: MultiImageItem[]) => void
   collection?: string
+  /** غرض ثابت لكل الملفات (مثل ticket للمخالفات). إن غاب: الأولى primary والباقي photo. */
+  purpose?: string
   /** إن وُجدت عربية: تُربط الصور فوراً */
   attachableType?: string
   attachableId?: number
+  accept?: AcceptKind
   max?: number
+  /** إخفاء شارة «أساسية» (مناسب للمخالفات) */
+  showPrimaryBadge?: boolean
   required?: boolean
   error?: string
   hint?: string
@@ -43,15 +52,18 @@ async function prepareUploadFile(file: File): Promise<File> {
   }
 }
 
-/** رفع عدة صور مع معاينة شبكة وإزالة فردية. */
+/** رفع عدة صور/ملفات مع اختيار متعدد من المعرض ومعاينة شبكة وإزالة فردية. */
 export function MultiImageUpload({
   label,
   value,
   onChange,
   collection = 'vehicle_photos',
+  purpose,
   attachableType,
   attachableId,
+  accept = 'image',
   max = 12,
+  showPrimaryBadge = true,
   required,
   error,
   hint,
@@ -62,34 +74,46 @@ export function MultiImageUpload({
   const cameraRef = useRef<HTMLInputElement>(null)
   const [uploading, setUploading] = useState(false)
   const [localError, setLocalError] = useState<string | null>(null)
+  const [limits, setLimits] = useState<MediaLimits>(DEFAULT_MEDIA_LIMITS)
+
+  useEffect(() => {
+    let cancelled = false
+    void getMediaLimits().then((l) => {
+      if (!cancelled) setLimits(l)
+    })
+    return () => {
+      cancelled = true
+    }
+  }, [])
 
   async function onPick(files: FileList | null) {
     if (!files?.length || disabled) return
     setLocalError(null)
     const room = Math.max(0, max - value.length)
     if (room <= 0) {
-      setLocalError(`الحد الأقصى ${max} صور`)
+      setLocalError(`الحد الأقصى ${max} ملفات`)
       return
     }
 
-    const limits = await getMediaLimits()
+    const liveLimits = await getMediaLimits()
+    setLimits(liveLimits)
     const picked = Array.from(files).slice(0, room)
     setUploading(true)
     const next = [...value]
     try {
       for (let i = 0; i < picked.length; i += 1) {
         const file = picked[i]
-        const maxMb = maxMbForFile(limits, file, 'image')
+        const maxMb = maxMbForFile(liveLimits, file, accept)
         if (file.size > maxMb * 1024 * 1024) {
-          setLocalError(`«${file.name}» أكبر من ${maxMb} ميجا`)
+          setLocalError(`«${file.name || 'ملف'}» أكبر من ${maxMb} ميجا`)
           break
         }
         const uploadFile = await prepareUploadFile(file)
         const fd = new FormData()
         fd.append('file', uploadFile)
         fd.append('collection', collection)
-        const purpose = next.length === 0 ? 'primary' : 'photo'
-        fd.append('purpose', purpose)
+        const itemPurpose = purpose || (next.length === 0 ? 'primary' : 'photo')
+        fd.append('purpose', itemPurpose)
         if (attachableType) fd.append('attachable_type', attachableType)
         if (attachableId) fd.append('attachable_id', String(attachableId))
 
@@ -106,13 +130,13 @@ export function MultiImageUpload({
           id: media.id,
           path: `/media/${media.id}/file`,
           original_name: media.original_name,
-          purpose: media.purpose || purpose,
+          purpose: media.purpose || itemPurpose,
           url: media.url,
         })
       }
       onChange(next)
     } catch (e) {
-      setLocalError((e as ApiError).message || 'فشل رفع الصور')
+      setLocalError((e as ApiError).message || 'فشل رفع الملفات')
       if (next.length !== value.length) onChange(next)
     } finally {
       setUploading(false)
@@ -132,20 +156,32 @@ export function MultiImageUpload({
     }
     const next = value.filter((_, i) => i !== index).map((p, i) => ({
       ...p,
-      purpose: i === 0 ? 'primary' : (p.purpose === 'primary' ? 'photo' : p.purpose),
+      purpose: purpose
+        ? (p.purpose || purpose)
+        : (i === 0 ? 'primary' : (p.purpose === 'primary' ? 'photo' : p.purpose)),
     }))
     onChange(next)
   }
 
   const showError = error || localError || undefined
-  const acceptAttr = acceptForKind(DEFAULT_MEDIA_LIMITS, 'image')
+  const acceptAttr = acceptForKind(limits, accept)
   const atCap = value.length >= max
+  const baseHint = hint
+    ?? (accept === 'both'
+      ? `يمكن رفع حتى ${max} صور أو فيديو · اختَر أكثر من ملف دفعة واحدة من المعرض · أو الكاميرا`
+      : `يمكن رفع حتى ${max} صور · اختَر أكثر من صورة دفعة واحدة من المعرض · أو الكاميرا · الأولى أساسية`)
   const resolvedHint = disabled
     ? undefined
-    : (hint ?? `يمكن رفع حتى ${max} صور · من المعرض أو الكاميرا · الأولى تُعرض جنب اللوحة`)
+    : [baseHint, phpLimitHint(limits)].filter(Boolean).join(' · ')
 
   return (
-    <FieldShell label={label} required={required} error={showError} hint={resolvedHint} htmlFor={disabled ? undefined : inputId}>
+    <FieldShell
+      label={label}
+      required={required}
+      error={showError}
+      hint={resolvedHint}
+      htmlFor={disabled ? undefined : inputId}
+    >
       <div className={`rpm-multi-img ${disabled ? 'is-disabled' : ''} ${uploading ? 'is-uploading' : ''}`}>
         {value.length > 0 ? (
           <ul className="rpm-multi-img__grid" aria-label={label}>
@@ -153,15 +189,15 @@ export function MultiImageUpload({
               <li key={item.id} className="rpm-multi-img__card">
                 <AuthMediaImage
                   src={item.url || item.path}
-                  alt={item.original_name || `صورة ${index + 1}`}
+                  alt={item.original_name || `ملف ${index + 1}`}
                   className="rpm-multi-img__thumb"
                 />
-                {index === 0 ? <span className="rpm-multi-img__badge">أساسية</span> : null}
+                {showPrimaryBadge && index === 0 ? <span className="rpm-multi-img__badge">أساسية</span> : null}
                 {!disabled ? (
                   <button
                     type="button"
                     className="rpm-multi-img__remove"
-                    aria-label={`إزالة ${item.original_name || `صورة ${index + 1}`}`}
+                    aria-label={`إزالة ${item.original_name || `ملف ${index + 1}`}`}
                     onClick={() => void removeAt(index)}
                   >
                     إزالة
@@ -172,7 +208,7 @@ export function MultiImageUpload({
           </ul>
         ) : (
           <div className="rpm-multi-img__empty" aria-hidden>
-            لا صور بعد — ارفع صورة أو أكثر
+            لا ملفات بعد — ارفع صورة أو أكثر من المعرض
           </div>
         )}
         {!disabled ? (

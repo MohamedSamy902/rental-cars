@@ -9,6 +9,9 @@ export type MediaLimits = {
   accept_video: string
   accept_both: string
   accept_document: string
+  /** حدود PHP الفعلية على السيرفر (إن وُجدت) */
+  php_upload_max_mb?: number | null
+  php_post_max_mb?: number | null
 }
 
 export const DEFAULT_MEDIA_LIMITS: MediaLimits = {
@@ -19,8 +22,8 @@ export const DEFAULT_MEDIA_LIMITS: MediaLimits = {
   accept_image: 'image/jpeg,image/png,image/webp,image/gif,image/heic,image/heif,.heic,.heif,image/*',
   accept_video: 'video/mp4,video/webm,video/quicktime,video/3gpp,video/x-m4v',
   accept_both:
-    'image/jpeg,image/png,image/webp,image/gif,image/heic,image/heif,.heic,.heif,image/*,video/mp4,video/webm,video/quicktime,video/3gpp,video/x-m4v',
-  accept_document: 'image/jpeg,image/png,image/webp,image/gif,image/heic,image/heif,.heic,.heif,application/pdf',
+    'image/jpeg,image/png,image/webp,image/gif,image/heic,image/heif,.heic,.heif,image/*,video/mp4,video/webm,video/quicktime,video/3gpp,video/x-m4v,video/*',
+  accept_document: 'image/jpeg,image/png,image/webp,image/gif,image/heic,image/heif,.heic,.heif,image/*,application/pdf',
 }
 
 let cache: MediaLimits | null = null
@@ -56,4 +59,12 @@ export function maxMbForFile(limits: MediaLimits, file: File, kind: 'image' | 'v
   const isVideo = file.type.startsWith('video/') || /\.(mp4|webm|mov|3gp|m4v)$/i.test(file.name)
   if (kind === 'video' || isVideo) return limits.video_max_mb
   return limits.image_max_mb
+}
+
+/** تنبيه إن حد PHP على السيرفر أقل من حد التطبيق (شائع مع صور الآيفون). */
+export function phpLimitHint(limits: MediaLimits): string | undefined {
+  const phpMb = limits.php_upload_max_mb
+  const appMb = limits.image_max_mb || 400
+  if (typeof phpMb !== 'number' || phpMb <= 0 || phpMb >= appMb) return undefined
+  return `تنبيه: حد السيرفر الحالي ${phpMb} ميجا — أقل من حد التطبيق. قد تفشل صور الآيفون الكبيرة.`
 }

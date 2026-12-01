@@ -6,6 +6,7 @@ import {
   DEFAULT_MEDIA_LIMITS,
   getMediaLimits,
   maxMbForFile,
+  phpLimitHint,
   type MediaLimits,
 } from '@/shared/lib/mediaLimits'
 import { FieldShell } from './Field'
@@ -196,9 +197,10 @@ export function MediaUpload({
   }
 
   const showError = error || localError || undefined
+  const baseHint = hint ?? `${limits.hint ?? DEFAULT_MEDIA_LIMITS.hint} · من المعرض أو الكاميرا · صورة واحدة`
   const resolvedHint = disabled
     ? undefined
-    : (hint ?? `${limits.hint ?? DEFAULT_MEDIA_LIMITS.hint} · من المعرض أو الكاميرا`)
+    : [baseHint, phpLimitHint(limits)].filter(Boolean).join(' · ')
   const acceptAttr = acceptForKind(limits, accept)
 
   return (
