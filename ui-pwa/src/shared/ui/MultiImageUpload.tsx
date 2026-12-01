@@ -2,10 +2,10 @@ import { useEffect, useId, useRef, useState } from 'react'
 import { api, apiUpload, type ApiError } from '@/shared/api/client'
 import { heicToJpeg, isHeicFile } from '@/shared/lib/heicConvert'
 import {
-  acceptForKind,
   DEFAULT_MEDIA_LIMITS,
   getMediaLimits,
   maxMbForFile,
+  multiPickAccept,
   phpLimitHint,
   type MediaLimits,
 } from '@/shared/lib/mediaLimits'
@@ -70,6 +70,7 @@ export function MultiImageUpload({
   disabled,
 }: Props) {
   const inputId = useId()
+  const cameraId = useId()
   const galleryRef = useRef<HTMLInputElement>(null)
   const cameraRef = useRef<HTMLInputElement>(null)
   const [uploading, setUploading] = useState(false)
@@ -98,6 +99,9 @@ export function MultiImageUpload({
     const liveLimits = await getMediaLimits()
     setLimits(liveLimits)
     const picked = Array.from(files).slice(0, room)
+    if (files.length > room) {
+      setLocalError(`تم اختيار ${files.length} · سيُرفع أول ${room} فقط (الحد ${max})`)
+    }
     setUploading(true)
     const next = [...value]
     try {
@@ -164,15 +168,22 @@ export function MultiImageUpload({
   }
 
   const showError = error || localError || undefined
-  const acceptAttr = acceptForKind(limits, accept)
+  // Accept قصير للـ gallery حتى يعمل multiple على الآيفون (لا تستخدم قوائم MIME الطويلة هنا).
+  const galleryAccept = multiPickAccept(accept)
+  const cameraAccept = multiPickAccept(accept)
   const atCap = value.length >= max
   const baseHint = hint
     ?? (accept === 'both'
-      ? `يمكن رفع حتى ${max} صور أو فيديو · اختَر أكثر من ملف دفعة واحدة من المعرض · أو الكاميرا`
-      : `يمكن رفع حتى ${max} صور · اختَر أكثر من صورة دفعة واحدة من المعرض · أو الكاميرا · الأولى أساسية`)
+      ? `اضغط «اختيار عدة من المعرض» وحدّد أكثر من صورة/فيديو دفعة واحدة (حتى ${max}) · أو الكاميرا لقطة بلقطة`
+      : `اضغط «اختيار عدة من المعرض» وحدّد أكثر من صورة دفعة واحدة (حتى ${max}) · الأولى أساسية · أو الكاميرا`)
   const resolvedHint = disabled
     ? undefined
     : [baseHint, phpLimitHint(limits)].filter(Boolean).join(' · ')
+  const galleryLabel = uploading
+    ? 'جارٍ الرفع…'
+    : value.length
+      ? 'إضافة صور أخرى من المعرض'
+      : 'اختيار عدة من المعرض'
 
   return (
     <FieldShell
@@ -180,7 +191,7 @@ export function MultiImageUpload({
       required={required}
       error={showError}
       hint={resolvedHint}
-      htmlFor={disabled ? undefined : inputId}
+      htmlFor={disabled || atCap || uploading ? undefined : inputId}
     >
       <div className={`rpm-multi-img ${disabled ? 'is-disabled' : ''} ${uploading ? 'is-uploading' : ''}`}>
         {value.length > 0 ? (
@@ -208,16 +219,20 @@ export function MultiImageUpload({
           </ul>
         ) : (
           <div className="rpm-multi-img__empty" aria-hidden>
-            لا ملفات بعد — ارفع صورة أو أكثر من المعرض
+            لا ملفات بعد — اختَر عدة صور دفعة واحدة من المعرض
           </div>
         )}
         {!disabled ? (
           <div className="rpm-multi-img__actions">
+            {/*
+              label+htmlFor أفضل من button.click() على iOS للاختيار المتعدد.
+              multiple دائماً · بدون capture على مدخل المعرض.
+            */}
             <input
               ref={galleryRef}
               id={inputId}
               type="file"
-              accept={acceptAttr}
+              accept={galleryAccept}
               multiple
               disabled={uploading || atCap}
               className="rpm-multi-img__input"
@@ -225,29 +240,49 @@ export function MultiImageUpload({
             />
             <input
               ref={cameraRef}
+              id={cameraId}
               type="file"
-              accept={acceptAttr}
+              accept={cameraAccept}
               capture="environment"
               disabled={uploading || atCap}
               className="rpm-multi-img__input"
               onChange={(e) => void onPick(e.target.files)}
             />
-            <button
-              type="button"
-              className="rpm-multi-img__btn"
-              disabled={uploading || atCap}
-              onClick={() => galleryRef.current?.click()}
+            <label
+              htmlFor={inputId}
+              className={`rpm-multi-img__btn ${uploading || atCap ? 'is-disabled' : ''}`}
+              aria-disabled={uploading || atCap}
+              onClick={(e) => {
+                if (uploading || atCap) {
+                  e.preventDefault()
+                  return
+                }
+                // ضمان فتح المعرض متعدد حتى لو htmlFor تعطّل في WebView
+                if (galleryRef.current) {
+                  e.preventDefault()
+                  galleryRef.current.click()
+                }
+              }}
             >
-              {uploading ? 'جارٍ الرفع…' : value.length ? 'إضافة من المعرض' : 'من المعرض'}
-            </button>
-            <button
-              type="button"
-              className="rpm-multi-img__btn"
-              disabled={uploading || atCap}
-              onClick={() => cameraRef.current?.click()}
+              {galleryLabel}
+            </label>
+            <label
+              htmlFor={cameraId}
+              className={`rpm-multi-img__btn ${uploading || atCap ? 'is-disabled' : ''}`}
+              aria-disabled={uploading || atCap}
+              onClick={(e) => {
+                if (uploading || atCap) {
+                  e.preventDefault()
+                  return
+                }
+                if (cameraRef.current) {
+                  e.preventDefault()
+                  cameraRef.current.click()
+                }
+              }}
             >
               كاميرا
-            </button>
+            </label>
             {value.length > 0 ? (
               <span className="rpm-multi-img__count">{value.length} / {max}</span>
             ) : null}

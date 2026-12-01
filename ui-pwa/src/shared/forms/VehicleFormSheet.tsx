@@ -795,7 +795,7 @@ export function VehicleFormSheet({ open, mode, vehicleId, initial, onClose, onSa
             attachableType={vehicleId ? 'vehicle' : undefined}
             attachableId={vehicleId}
             max={12}
-            hint="يمكن اختيار أكثر من صورة دفعة واحدة · الأولى أساسية جنب اللوحة والباقي في معرض التفاصيل"
+            hint="اضغط «اختيار عدة من المعرض» وحدّد أكثر من صورة دفعة واحدة — مش استبدال · الأولى أساسية جنب اللوحة"
           />
         </div>
 

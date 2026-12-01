@@ -1442,7 +1442,7 @@ export function VehicleDetailPage() {
             max={12}
             attachableType="vehicle"
             attachableId={v.id}
-            hint="اختَر أكثر من صورة دفعة واحدة من المعرض · الأولى أساسية جنب اللوحة"
+            hint="اضغط «اختيار عدة من المعرض» وحدّد أكثر من صورة دفعة واحدة — مش استبدال · الأولى أساسية جنب اللوحة"
             onChange={(items) => {
               setPhotoItems(items)
               void load()

@@ -1,4 +1,5 @@
 .rpm-multi-img {
+  position: relative;
   display: grid;
   gap: 0.65rem;
   width: 100%;
@@ -87,14 +88,23 @@
 }
 
 .rpm-multi-img__input {
+  /* visually-hidden — لا display:none حتى لا يكسر iOS اختيار الملفات */
   position: absolute;
   width: 1px;
   height: 1px;
+  padding: 0;
+  margin: -1px;
+  overflow: hidden;
+  clip: rect(0, 0, 0, 0);
+  white-space: nowrap;
+  border: 0;
   opacity: 0;
-  pointer-events: none;
 }
 
 .rpm-multi-img__btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
   min-height: 40px;
   padding: 0.4rem 0.9rem;
   border-radius: var(--radius-sm);
@@ -104,15 +114,17 @@
   font: inherit;
   font-weight: 600;
   cursor: pointer;
+  user-select: none;
 }
 
-.rpm-multi-img__btn:hover:not(:disabled) {
+.rpm-multi-img__btn:hover:not(.is-disabled) {
   border-color: var(--brand);
 }
 
-.rpm-multi-img__btn:disabled {
+.rpm-multi-img__btn.is-disabled {
   opacity: 0.6;
   cursor: not-allowed;
+  pointer-events: none;
 }
 
 .rpm-multi-img__count {

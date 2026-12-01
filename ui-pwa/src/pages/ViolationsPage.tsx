@@ -392,7 +392,7 @@ export function ViolationsPage() {
           error={fieldErrors.photo_path || fieldErrors.photo_paths || fieldErrors['photo_paths.0']}
           value={form.photos}
           onChange={(photos) => setForm((prev) => ({ ...prev, photos }))}
-          hint="اختَر أكثر من صورة دفعة واحدة من المعرض (حتى 12) · أو الكاميرا · HEIC من الآيفون مدعوم"
+          hint="اضغط «اختيار عدة من المعرض» وحدّد أكثر من صورة دفعة واحدة (حتى 12) — مش استبدال صورة بصورة · HEIC مدعوم"
         />
         {editing ? (
           <SelectField
