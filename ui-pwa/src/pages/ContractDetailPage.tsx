@@ -122,7 +122,7 @@ export function ContractDetailPage() {
   const timeline = row.timeline ?? []
   const canEditVehicleValue = can('contracts.update')
     && (row.status === 'pending' || row.status === 'approved')
-  const canCorrectReturn = can('contracts.update') && row.status === 'completed'
+  const canCorrectReturn = isIntegrator && row.status === 'completed'
 
   async function saveCorrectReturn() {
     if (!row) return
