@@ -351,7 +351,8 @@ export function AccountsPage() {
                   </div>
                 </dl>
                 <p className="ac-month__formula muted">
-                  صافي الربح الحقيقي = استلمته فعلاً − إجمالي المصروف · المتأخر = المستحق − اللي استلمته
+                  صافي نقدي = استلمته فعلاً − (تشغيل + ملاك + رواتب) · المتأخر = المستحق − اللي استلمته ·
+                  المتأخر لا يُخصم من الصافي · التأمين خارج المعادلة · صرف الملاك يخفض الصافي مباشرة
                 </p>
                 <div className="ac-month__actions">
                   <Button size="sm" variant="primary" onClick={() => navigate(`/accounts/months/${monthKey(m)}`)}>

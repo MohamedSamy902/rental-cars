@@ -169,6 +169,20 @@
   font-size: 0.72rem;
 }
 
+.cd-deferred.is-missing-due {
+  border-color: color-mix(in srgb, var(--danger, #ef4444) 35%, var(--border));
+  background: color-mix(in srgb, var(--danger, #ef4444) 10%, var(--surface-2));
+}
+
+.cd-deferred__due--warn {
+  color: var(--danger-ink, var(--danger, #b91c1c));
+  font-weight: 700;
+}
+
+.cd-identity__progress.has-deferred .cd-deferred__amount {
+  font-size: 1.05rem;
+}
+
 @media (max-width: 420px) {
   .cd-identity__progress.has-deferred {
     grid-template-columns: minmax(0, 1fr) minmax(0, 0.95fr);

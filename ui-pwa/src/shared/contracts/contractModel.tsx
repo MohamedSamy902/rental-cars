@@ -218,14 +218,21 @@ export function DepositBadge({
     ? (depositLabel[deposit.status] ?? { label: deposit.status, tone: 'muted' as const })
     : { label: 'غير مقبوض', tone: 'danger' as const }
 
-  if (amount == null) {
-    return <StatusPill status={deposit?.status || 'none'} tone={meta.tone} label={meta.label} />
+  // Zero / missing agreed deposit must never look like «contract balance = 0».
+  if (amount == null || Number(amount) <= 0) {
+    return (
+      <StatusPill
+        status={deposit?.status || 'none'}
+        tone="muted"
+        label={deposit ? `تأمين · ${meta.label}` : 'بلا تأمين متفق'}
+      />
+    )
   }
 
   return (
-    <span className="rpm-deposit-amount">
+    <span className="rpm-deposit-amount" title="التأمين النقدي — ليس متبقي الإيجار على العميل">
       <strong className="rpm-table__primary tabular-nums">{formatDepositAmount(amount, currency)}</strong>
-      <span className="rpm-table__sub">{meta.label}</span>
+      <span className="rpm-table__sub">تأمين · {meta.label}</span>
     </span>
   )
 }

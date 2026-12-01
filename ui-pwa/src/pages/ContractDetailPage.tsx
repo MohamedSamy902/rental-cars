@@ -220,13 +220,13 @@ export function ContractDetailPage() {
           <div className={`cd-identity__progress${balanceDue > 0 ? ' has-deferred' : ''}`}>
             <RentalProgressBar progress={row.progress} />
             {balanceDue > 0 ? (
-              <div className="cd-deferred">
-                <span className="cd-deferred__label">متأجل</span>
+              <div className={`cd-deferred${!row.balance_due_on ? ' is-missing-due' : ''}`}>
+                <span className="cd-deferred__label">المتبقي على العميل</span>
                 <strong className="cd-deferred__amount tabular-nums">{formatMoney(balanceDue)}</strong>
                 {row.balance_due_on ? (
-                  <span className="cd-deferred__due muted">{formatDate(row.balance_due_on)}</span>
+                  <span className="cd-deferred__due muted">تحصيل بتاريخ {formatDate(row.balance_due_on)}</span>
                 ) : (
-                  <span className="cd-deferred__due muted">بدون تاريخ</span>
+                  <span className="cd-deferred__due cd-deferred__due--warn">بدون تاريخ تحصيل — حدّد موعداً</span>
                 )}
               </div>
             ) : null}
