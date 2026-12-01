@@ -284,7 +284,15 @@ export function AccountsPage() {
           </div>
         ) : (
           <div className="ac-months">
-            {months.map((m) => (
+            {months.map((m) => {
+              const fees = m.fees_revenue ?? 0
+              const expenses = m.expenses ?? 0
+              const payroll = m.payroll_paid ?? 0
+              const owners = m.owners_paid ?? 0
+              const incomeTotal = m.rent_revenue + fees
+              const outflowTotal = expenses + payroll + owners
+              const net = m.net_operating ?? (incomeTotal - outflowTotal)
+              return (
               <article key={monthKey(m)} className="ac-month">
                 <header className="ac-month__head">
                   <h4>{m.label}</h4>
@@ -297,33 +305,32 @@ export function AccountsPage() {
                   </div>
                   <div>
                     <dt>رسوم أخرى (كم زيادة · أضرار · تشغيل · تسليم)</dt>
-                    <dd className="tabular-nums">{formatMoney(m.fees_revenue ?? 0)}</dd>
+                    <dd className="tabular-nums">{formatMoney(fees)}</dd>
+                  </div>
+                  <div className="ac-month__metric--total">
+                    <dt>إجمالي الإيراد</dt>
+                    <dd className="tabular-nums">{formatMoney(incomeTotal)}</dd>
                   </div>
                   <div>
-                    <dt>مصروفات</dt>
-                    <dd className="tabular-nums">{formatMoney(m.expenses ?? 0)}</dd>
+                    <dt>مصروفات تشغيل</dt>
+                    <dd className="tabular-nums">{formatMoney(expenses)}</dd>
                   </div>
                   <div>
                     <dt>صرف ملاك العربيات</dt>
-                    <dd className="tabular-nums">{formatMoney(m.owners_paid ?? 0)}</dd>
+                    <dd className="tabular-nums">{formatMoney(owners)}</dd>
                   </div>
                   <div>
                     <dt>رواتب مصروفة</dt>
-                    <dd className="tabular-nums">{formatMoney(m.payroll_paid ?? 0)}</dd>
+                    <dd className="tabular-nums">{formatMoney(payroll)}</dd>
                   </div>
-                  <div>
+                  <div className="ac-month__metric--total">
+                    <dt>إجمالي المصروف</dt>
+                    <dd className="tabular-nums">{formatMoney(outflowTotal)}</dd>
+                  </div>
+                  <div className="ac-month__metric--net">
                     <dt>صافي الربح</dt>
-                    <dd className={`tabular-nums ${(m.net_operating ?? 0) >= 0 ? 'ac-month__net--pos' : 'ac-month__net--neg'}`}>
-                      {formatMoney(
-                        m.net_operating
-                          ?? (
-                            m.rent_revenue
-                            + (m.fees_revenue ?? 0)
-                            - (m.expenses ?? 0)
-                            - (m.payroll_paid ?? 0)
-                            - (m.owners_paid ?? 0)
-                          ),
-                      )}
+                    <dd className={`tabular-nums ${net >= 0 ? 'ac-month__net--pos' : 'ac-month__net--neg'}`}>
+                      {formatMoney(net)}
                     </dd>
                   </div>
                   <div>
@@ -331,6 +338,9 @@ export function AccountsPage() {
                     <dd className="tabular-nums">{m.completed_contracts}</dd>
                   </div>
                 </dl>
+                <p className="ac-month__formula muted">
+                  صافي الربح = إجمالي الإيراد − إجمالي المصروف
+                </p>
                 <div className="ac-month__actions">
                   <Button size="sm" variant="primary" onClick={() => navigate(`/accounts/months/${monthKey(m)}`)}>
                     دفتر الشهر
@@ -343,7 +353,8 @@ export function AccountsPage() {
                   ) : null}
                 </div>
               </article>
-            ))}
+              )
+            })}
           </div>
         )}
       </section>

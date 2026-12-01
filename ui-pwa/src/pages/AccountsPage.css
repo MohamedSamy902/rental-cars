@@ -143,6 +143,21 @@
   overflow-wrap: anywhere;
 }
 
+.ac-month__metric--total {
+  grid-column: 1 / -1;
+  background: color-mix(in srgb, var(--brand) 8%, var(--surface)) !important;
+  border-color: color-mix(in srgb, var(--brand) 28%, var(--border)) !important;
+}
+
+.ac-month__metric--net {
+  grid-column: 1 / -1;
+}
+
+.ac-month__formula {
+  margin: 0;
+  font-size: 0.8rem;
+}
+
 .ac-month__actions {
   display: flex;
   flex-wrap: wrap;
