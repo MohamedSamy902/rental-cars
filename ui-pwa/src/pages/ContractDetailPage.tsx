@@ -16,6 +16,7 @@ import { ContractActionSheet } from '@/shared/contracts/ContractActionSheet'
 import { useContractLifecycle } from '@/shared/contracts/useContractLifecycle'
 import { useContractPrint } from '@/shared/contracts/ContractPrintSheet'
 import { shareContractInvoiceWhatsApp } from '@/shared/contracts/shareContractInvoice'
+import { estimateReturnExcess, excessPreviewHint } from '@/shared/contracts/returnExcessPreview'
 import './pages.css'
 import './ContractDetailPage.css'
 
@@ -130,7 +131,10 @@ export function ContractDetailPage() {
     try {
       const payload: { odometer_in?: number; excess_km_amount?: number; notes?: string } = {}
       if (correctOdo !== '') payload.odometer_in = Math.max(0, Math.round(Number(correctOdo) || 0))
-      if (correctExcess !== '') payload.excess_km_amount = Math.max(0, Math.round(Number(correctExcess) || 0))
+      // الحقل ظاهر دائماً؛ إرسال المبلغ المعروض (بما فيه 0). فارغ فقط = إعادة حساب من العداد في الـAPI.
+      if (correctExcess.trim() !== '') {
+        payload.excess_km_amount = Math.max(0, Math.round(Number(correctExcess) || 0))
+      }
       if (correctNotes.trim()) payload.notes = correctNotes.trim()
       if (payload.odometer_in === undefined && payload.excess_km_amount === undefined) {
         toast.error('أدخل عداد العودة أو مبلغ رسوم الزيادة.')
@@ -390,9 +394,14 @@ export function ContractDetailPage() {
             <Button
               variant="secondary"
               onClick={() => {
-                setCorrectOdo(row.odometer_in != null ? String(row.odometer_in) : '')
-                // فارغ = إعادة الحساب من العداد بعد التصحيح
-                setCorrectExcess('')
+                const odo = row.odometer_in != null ? String(row.odometer_in) : ''
+                setCorrectOdo(odo)
+                // أظهر التكلفة المعتمدة الحالية وخلّها قابلة للتعديل فوراً
+                setCorrectExcess(
+                  row.excess_km_amount != null && row.excess_km_amount !== undefined
+                    ? String(Math.max(0, Math.round(Number(row.excess_km_amount) || 0)))
+                    : '0',
+                )
                 setCorrectNotes('')
                 setCorrectOpen(true)
               }}
@@ -431,19 +440,104 @@ export function ContractDetailPage() {
       >
         <div className="rpm-form-grid">
           <p className="muted" style={{ gridColumn: '1 / -1', margin: 0 }}>
-            لغلط إدخال عداد العودة أو مبلغ كم الزيادة بعد الإقفال. يُعاد حساب الإجمالي ويُصحَّح إيراد كم الزيادة في الحسابات بقيد تعويضي.
+            لغلط إدخال عداد العودة أو مبلغ كم الزيادة بعد الإقفال. التكلفة الحالية ظاهرة ويمكن تعديلها يدوياً؛ يُعاد حساب الإجمالي ويُصحَّح إيراد كم الزيادة بقيد تعويضي.
           </p>
           <NumberField
             label="عداد العودة الصحيح"
             value={correctOdo}
-            onChange={(e) => setCorrectOdo(e.target.value)}
-            hint={row.odometer_out != null ? `عداد الخروج ${formatNumber(row.odometer_out)}` : undefined}
+            onChange={(e) => {
+              const odo = e.target.value
+              setCorrectOdo(odo)
+              const n = Number(odo)
+              const preview = Number.isFinite(n) && odo !== ''
+                ? estimateReturnExcess({
+                    odometerIn: n,
+                    startsAt: row.starts_at,
+                    odometerOut: row.odometer_out,
+                    dailyKmAllowance: row.frozen_daily_km_allowance,
+                    excessKmRate: row.frozen_excess_km_rate,
+                    prepaidExcessKm: row.prepaid_excess_km,
+                    minDays: row.frozen_min_days ?? row.min_days,
+                    kmBasis: row.return_km_basis,
+                    returnedAt: row.actual_ends_at || undefined,
+                  })
+                : null
+              if (preview?.ok) setCorrectExcess(String(preview.fee))
+            }}
+            hint={
+              row.odometer_out != null
+                ? `عداد الخروج ${formatNumber(row.odometer_out)} · السعر المثبّت ${formatMoney(row.frozen_excess_km_rate || 0)}/كم`
+                : `السعر المثبّت ${formatMoney(row.frozen_excess_km_rate || 0)}/كم`
+            }
           />
+          {(() => {
+            const n = Number(correctOdo)
+            const preview = Number.isFinite(n) && correctOdo !== ''
+              ? estimateReturnExcess({
+                  odometerIn: n,
+                  startsAt: row.starts_at,
+                  odometerOut: row.odometer_out,
+                  dailyKmAllowance: row.frozen_daily_km_allowance,
+                  excessKmRate: row.frozen_excess_km_rate,
+                  prepaidExcessKm: row.prepaid_excess_km,
+                  minDays: row.frozen_min_days ?? row.min_days,
+                  kmBasis: row.return_km_basis,
+                  returnedAt: row.actual_ends_at || undefined,
+                })
+              : null
+            const currentFee = Math.max(0, Math.round(Number(row.excess_km_amount) || 0))
+            return (
+              <div
+                className="rpm-due-banner"
+                role="status"
+                style={{
+                  gridColumn: '1 / -1',
+                  padding: '0.85rem 1rem',
+                  borderRadius: 'var(--radius-sm, 12px)',
+                  background: 'var(--warning-soft, color-mix(in srgb, var(--warning, #f59e0b) 12%, var(--surface)))',
+                  color: 'var(--warning-ink, var(--text))',
+                  border: '1px solid color-mix(in srgb, var(--warning, #f59e0b) 35%, var(--border))',
+                  display: 'grid',
+                  gap: '0.35rem',
+                }}
+              >
+                <strong>التكلفة الحالية المعتمدة: {formatMoney(currentFee)}</strong>
+                {preview ? (
+                  <>
+                    <span className="muted" style={{ color: 'inherit', opacity: 0.9 }}>
+                      {excessPreviewHint(preview)}
+                    </span>
+                    {preview.ok ? (
+                      <span className="muted" style={{ color: 'inherit', opacity: 0.85, fontSize: '0.85rem' }}>
+                        المقطوع {formatNumber(preview.drivenKm)} كم · المسموح {formatNumber(preview.allowedKm)} كم
+                        {preview.excessKm > 0 ? ` · الزيادة ${formatNumber(preview.excessKm)} كم` : ''}
+                        {preview.prepaidKm > 0 ? ` · مسبق ${formatNumber(preview.prepaidKm)} كم` : ''}
+                        {` · تقدير من العداد ${formatMoney(preview.fee)}`}
+                      </span>
+                    ) : null}
+                    {preview.ok && String(preview.fee) !== correctExcess ? (
+                      <Button
+                        size="sm"
+                        variant="secondary"
+                        onClick={() => setCorrectExcess(String(preview.fee))}
+                      >
+                        استخدام التقدير من العداد ({formatMoney(preview.fee)})
+                      </Button>
+                    ) : null}
+                  </>
+                ) : (
+                  <span className="muted" style={{ color: 'inherit', opacity: 0.9 }}>
+                    عدّل العداد لعرض تقدير الرسوم، أو عدّل المبلغ يدوياً بالأسفل.
+                  </span>
+                )}
+              </div>
+            )
+          })()}
           <MoneyField
             label="رسوم كيلو الزيادة المعتمدة"
             value={correctExcess}
             onChange={(e) => setCorrectExcess(e.target.value)}
-            hint="اتركه فارغاً ليحسب من العداد والسعر المثبّت؛ أو ضع 0 لإلغاء الرسوم الخاطئة."
+            hint="ظاهرة وقابلة للتعديل — هذا المبلغ هو المعتمد بعد الحفظ. ضع 0 لإلغاء الرسوم."
           />
           <TextAreaField
             label="سبب التصحيح"
