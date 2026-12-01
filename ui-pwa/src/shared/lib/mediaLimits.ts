@@ -60,3 +60,11 @@ export function maxMbForFile(limits: MediaLimits, file: File, kind: 'image' | 'v
   if (kind === 'video' || isVideo) return limits.video_max_mb
   return limits.image_max_mb
 }
+
+/** تنبيه إن حد PHP على السيرفر أقل من حد التطبيق (شائع مع صور الآيفون). */
+export function phpLimitHint(limits: MediaLimits): string | undefined {
+  const phpMb = limits.php_upload_max_mb
+  const appMb = limits.image_max_mb || 400
+  if (typeof phpMb !== 'number' || phpMb <= 0 || phpMb >= appMb) return undefined
+  return `تنبيه: حد السيرفر الحالي ${phpMb} ميجا — أقل من حد التطبيق. قد تفشل صور الآيفون الكبيرة.`
+}

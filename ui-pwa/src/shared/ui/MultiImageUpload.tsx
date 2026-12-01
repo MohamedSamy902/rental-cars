@@ -6,6 +6,7 @@ import {
   DEFAULT_MEDIA_LIMITS,
   getMediaLimits,
   maxMbForFile,
+  phpLimitHint,
   type MediaLimits,
 } from '@/shared/lib/mediaLimits'
 import { AuthMediaImage } from './AuthMediaImage'
@@ -165,25 +166,20 @@ export function MultiImageUpload({
   const showError = error || localError || undefined
   const acceptAttr = acceptForKind(limits, accept)
   const atCap = value.length >= max
-  const phpWarn = typeof limits.php_upload_max_mb === 'number'
-    && limits.php_upload_max_mb > 0
-    && limits.php_upload_max_mb < (limits.image_max_mb || 400)
+  const baseHint = hint
+    ?? (accept === 'both'
+      ? `يمكن رفع حتى ${max} صور أو فيديو · اختَر أكثر من ملف دفعة واحدة من المعرض · أو الكاميرا`
+      : `يمكن رفع حتى ${max} صور · اختَر أكثر من صورة دفعة واحدة من المعرض · أو الكاميرا · الأولى أساسية`)
   const resolvedHint = disabled
     ? undefined
-    : (hint
-      ?? (accept === 'both'
-        ? `يمكن رفع حتى ${max} صور أو فيديو دفعة واحدة من المعرض · أو الكاميرا`
-        : `يمكن رفع حتى ${max} صور · من المعرض أو الكاميرا · الأولى تُعرض جنب اللوحة`))
-  const phpHint = phpWarn
-    ? `تنبيه: حد السيرفر الحالي ${limits.php_upload_max_mb} ميجا — أقل من حد التطبيق. قد تفشل صور الآيفون الكبيرة.`
-    : undefined
+    : [baseHint, phpLimitHint(limits)].filter(Boolean).join(' · ')
 
   return (
     <FieldShell
       label={label}
       required={required}
       error={showError}
-      hint={[resolvedHint, phpHint].filter(Boolean).join(' · ') || undefined}
+      hint={resolvedHint}
       htmlFor={disabled ? undefined : inputId}
     >
       <div className={`rpm-multi-img ${disabled ? 'is-disabled' : ''} ${uploading ? 'is-uploading' : ''}`}>
