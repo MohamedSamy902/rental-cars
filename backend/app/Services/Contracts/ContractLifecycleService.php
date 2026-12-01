@@ -820,8 +820,9 @@ class ContractLifecycleService
         ?int $userId = null,
         int $damageFee = 0,
         array $inspection = [],
+        ?int $excessKmAmountOverride = null,
     ): Contract {
-        return DB::transaction(function () use ($contract, $odometerIn, $returnedAt, $userId, $damageFee, $inspection) {
+        return DB::transaction(function () use ($contract, $odometerIn, $returnedAt, $userId, $damageFee, $inspection, $excessKmAmountOverride) {
             /** @var Contract $locked */
             $locked = Contract::query()->whereKey($contract->id)->lockForUpdate()->firstOrFail();
             if ($locked->status !== 'active') {
@@ -873,7 +874,11 @@ class ContractLifecycleService
             $rate = (int) $locked->frozen_excess_km_rate;
             // Additional billable km beyond the prepaid package; unused prepaid is not refunded.
             $billableExtraKm = $this->pricing->billableExcessKilometers($excess, $prepaidKm);
-            $excessAmount = $billableExtraKm * $rate;
+            $calculatedExcessAmount = $billableExtraKm * $rate;
+            // المبلغ المرسل من الاستلام هو المعتمد (خصم يدوي مسموح)؛ الكم تبقى من الحساب.
+            $excessAmount = $excessKmAmountOverride !== null
+                ? max(0, $excessKmAmountOverride)
+                : $calculatedExcessAmount;
 
             $final = $this->pricing->finalTotal([
                 'period_rent' => $periodRent,

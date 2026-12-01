@@ -1,4 +1,4 @@
-import { useMemo } from 'react'
+import { useEffect, useMemo } from 'react'
 import {
   Button, Sheet, TextField, SelectField, NumberField, MoneyField, TextAreaField, MediaUpload, DateField,
 } from '@/shared/ui'
@@ -19,6 +19,7 @@ type Form = {
   odometer_out: string
   odometer_in: string
   damage_fee: string
+  excess_km_amount: string
   reason: string
   planned_ends_at: string
   extension_days: string
@@ -108,6 +109,14 @@ export function ContractActionSheet({ action, selected, vehicles, saving, form, 
     })
   }, [action, selected, form.odometer_in])
 
+  // أول تقدير يملأ الحقل إن كان فارغاً؛ تعديل العداد لاحقاً يحدّثه عبر onChange العداد.
+  useEffect(() => {
+    if (action !== 'return' || !excessPreview?.ok) return
+    if (form.excess_km_amount !== '') return
+    patch({ excess_km_amount: String(excessPreview.fee) })
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- تعبئة أولية فقط عند فراغ الحقل
+  }, [action, excessPreview, form.excess_km_amount])
+
   function patchExtensionDays(raw: string) {
     const days = Math.max(0, Number(raw || 0))
     const newEnd = selected && days > 0 ? addDaysIso(selected.planned_ends_at, days) : ''
@@ -184,7 +193,30 @@ export function ContractActionSheet({ action, selected, vehicles, saving, form, 
             label={action === 'swap' ? 'عداد العربية القديمة (عودة)' : 'عداد العودة'}
             required
             value={form.odometer_in}
-            onChange={(e) => patch({ odometer_in: e.target.value })}
+            onChange={(e) => {
+              const odo = e.target.value
+              if (action === 'return' && selected) {
+                const n = Number(odo)
+                const preview = Number.isFinite(n) && odo !== ''
+                  ? estimateReturnExcess({
+                      odometerIn: n,
+                      startsAt: selected.starts_at,
+                      odometerOut: selected.odometer_out,
+                      dailyKmAllowance: selected.frozen_daily_km_allowance,
+                      excessKmRate: selected.frozen_excess_km_rate,
+                      prepaidExcessKm: selected.prepaid_excess_km,
+                      minDays: selected.frozen_min_days ?? selected.min_days,
+                      kmBasis: selected.return_km_basis,
+                    })
+                  : null
+                patch({
+                  odometer_in: odo,
+                  excess_km_amount: preview?.ok ? String(preview.fee) : '',
+                })
+                return
+              }
+              patch({ odometer_in: odo })
+            }}
             hint={
               selected?.frozen_daily_km_allowance != null
                 ? `المسموح ${formatNumber(selected.frozen_daily_km_allowance)} كم/يوم · الزيادة ${formatMoney(selected.frozen_excess_km_rate || 0)}/كم`
@@ -215,12 +247,9 @@ export function ContractActionSheet({ action, selected, vehicles, saving, form, 
           >
             <strong>
               {excessPreview.fee > 0
-                ? 'رسوم الزيادة فقط (فوق المسموح)'
-                : 'لا رسوم كيلو زيادة'}
+                ? 'تقدير رسوم كيلو الزيادة (فوق المسموح والباقة)'
+                : 'لا رسوم كيلو زيادة حسب الحساب'}
             </strong>
-            {excessPreview.fee > 0 ? (
-              <span style={{ fontSize: '1.2rem', fontWeight: 800 }}>{formatMoney(excessPreview.fee)}</span>
-            ) : null}
             <span className="muted" style={{ color: 'inherit', opacity: 0.9 }}>
               {excessPreviewHint(excessPreview)}
             </span>
@@ -232,11 +261,19 @@ export function ContractActionSheet({ action, selected, vehicles, saving, form, 
                   : ''}
                 {excessPreview.prepaidKm > 0 ? ` · مسبق ${formatNumber(excessPreview.prepaidKm)} كم` : ''}
                 {excessPreview.fee > 0
-                  ? ` · المطلوب للتحصيل ${formatNumber(excessPreview.billableExtraKm)} كم فقط`
+                  ? ` · المقترح ${formatMoney(excessPreview.fee)} (${formatNumber(excessPreview.billableExtraKm)} كم)`
                   : ''}
               </span>
             ) : null}
           </div>
+        ) : null}
+        {action === 'return' ? (
+          <MoneyField
+            label="رسوم كيلو الزيادة"
+            value={form.excess_km_amount}
+            onChange={(e) => patch({ excess_km_amount: e.target.value })}
+            hint="يُملأ من الحساب ويمكن تعديله (خصم للعميل). الرقم هنا هو المعتمد في الإجمالي والحسابات."
+          />
         ) : null}
         {action === 'return' && (selected?.open_violations_total ?? 0) > 0 ? (
           <div
