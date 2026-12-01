@@ -239,6 +239,12 @@ class MonthLedgerService
 
             return $id > 0 ? $id : null;
         }
+        if (str_starts_with($source, 'contract_close_excess_adj:')) {
+            $parts = explode(':', $source);
+            $id = (int) ($parts[1] ?? 0);
+
+            return $id > 0 ? $id : null;
+        }
         if (str_starts_with($source, 'contract_close:')) {
             $id = (int) substr($source, strlen('contract_close:'));
 
