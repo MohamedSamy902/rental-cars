@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react'
-import { Link, useParams } from 'react-router-dom'
+import { Link, useNavigate, useParams } from 'react-router-dom'
 import { api, type ApiError } from '@/shared/api/client'
 import { formatDate, formatMoney, formatMonthYear, toDateOnly } from '@/shared/lib/format'
 import { DEFAULT_NATIONALITY } from '@/shared/lib/nationalities'
@@ -111,6 +111,7 @@ const emptyForm = {
 
 export function CustomerDetailPage() {
   const { id } = useParams()
+  const navigate = useNavigate()
   const toast = useToast()
   const { openNewContract } = useNewContract()
   const [customer, setCustomer] = useState<Customer | null>(null)
@@ -380,7 +381,19 @@ export function CustomerDetailPage() {
         {(customer.violations || []).length === 0 ? <p className="muted">لا مخالفات.</p> : (
           <div className="rpm-card-list">
             {(customer.violations || []).map((v) => (
-              <article key={v.id} className="rpm-card">
+              <article
+                key={v.id}
+                className="rpm-card is-clickable"
+                role="button"
+                tabIndex={0}
+                onClick={() => navigate(`/violations?open=${v.id}`)}
+                onKeyDown={(e) => {
+                  if (e.key === 'Enter' || e.key === ' ') {
+                    e.preventDefault()
+                    navigate(`/violations?open=${v.id}`)
+                  }
+                }}
+              >
                 <div className="rpm-card__row">
                   <strong>{formatMoney(v.amount)}</strong>
                   <span>{formatDate(v.occurred_at)}</span>
@@ -390,20 +403,31 @@ export function CustomerDetailPage() {
                   {v.contract?.code ? ` · ${v.contract.code}` : ''}
                   {v.location ? ` · ${v.location}` : ''}
                 </p>
-                {!['paid', 'confirmed'].includes(v.status) ? (
-                  <div className="rpm-card__actions">
+                <div className="rpm-card__actions">
+                  <Button
+                    size="sm"
+                    variant="secondary"
+                    onClick={(e) => {
+                      e.stopPropagation()
+                      navigate(`/violations?open=${v.id}`)
+                    }}
+                  >
+                    التفاصيل
+                  </Button>
+                  {!['paid', 'confirmed'].includes(v.status) ? (
                     <Button
                       size="sm"
-                      onClick={() => {
+                      onClick={(e) => {
+                        e.stopPropagation()
                         void api(`/violations/${v.id}/confirm`, { method: 'POST' })
                           .then(() => { toast.success('تم تأكيد السداد.'); return load() })
-                          .catch((e) => toast.error((e as ApiError).message))
+                          .catch((err) => toast.error((err as ApiError).message))
                       }}
                     >
                       تأكيد السداد
                     </Button>
-                  </div>
-                ) : null}
+                  ) : null}
+                </div>
               </article>
             ))}
           </div>

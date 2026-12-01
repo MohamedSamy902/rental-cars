@@ -662,3 +662,39 @@
     grid-template-columns: 1fr 180px;
   }
 }
+
+/* Violation detail sheet */
+.vio-detail__photos {
+  display: grid;
+  gap: 0.55rem;
+}
+
+.vio-detail__photos-title {
+  margin: 0;
+  font-size: 0.95rem;
+  font-weight: 700;
+}
+
+.vio-detail__photos-hint {
+  margin: 0;
+  font-size: 0.82rem;
+}
+
+.vio-detail__thumb {
+  display: block;
+  width: 100%;
+  padding: 0;
+  border: 0;
+  cursor: zoom-in;
+  background: transparent;
+}
+
+.rpm-link {
+  color: var(--brand);
+  font-weight: 700;
+  text-decoration: none;
+}
+
+.rpm-link:hover {
+  text-decoration: underline;
+}

@@ -19,14 +19,7 @@ class ViolationController extends Controller
         $perPage = PaginationInput::perPage($request, 50, PaginationInput::MAX_PER_PAGE);
         $page = PaginationInput::page($request);
         $rows = Violation::query()
-            ->with([
-                'vehicle',
-                'customer',
-                'contract',
-                'creator:id,name,phone,email,role_id,employee_id',
-                'creator.role:id,name,label',
-                'creator.employee:id,name',
-            ])
+            ->with($this->detailRelations())
             ->latest('id')
             ->paginate($perPage, ['*'], 'page', $page);
 
@@ -65,12 +58,7 @@ class ViolationController extends Controller
         ]);
 
         return response()->json([
-            'data' => $this->serialize($violation->fresh()->load([
-                'vehicle', 'customer', 'contract',
-                'creator:id,name,phone,email,role_id,employee_id',
-                'creator.role:id,name,label',
-                'creator.employee:id,name',
-            ])),
+            'data' => $this->serialize($violation->fresh()->load($this->detailRelations())),
             'message' => 'تم تسجيل المخالفة للمتابعة.',
         ], 201);
     }
@@ -130,12 +118,7 @@ class ViolationController extends Controller
         $violation->update($payload);
 
         return response()->json([
-            'data' => $this->serialize($violation->fresh()->load([
-                'vehicle', 'customer', 'contract',
-                'creator:id,name,phone,email,role_id,employee_id',
-                'creator.role:id,name,label',
-                'creator.employee:id,name',
-            ])),
+            'data' => $this->serialize($violation->fresh()->load($this->detailRelations())),
             'message' => 'تم تحديث المخالفة.',
         ]);
     }
@@ -157,14 +140,27 @@ class ViolationController extends Controller
         ]);
 
         return response()->json([
-            'data' => $this->serialize($violation->fresh()->load([
-                'vehicle', 'customer', 'contract',
-                'creator:id,name,phone,email,role_id,employee_id',
-                'creator.role:id,name,label',
-                'creator.employee:id,name',
-            ])),
+            'data' => $this->serialize($violation->fresh()->load($this->detailRelations())),
             'message' => 'تم تأكيد السداد دون قيد محاسبي.',
         ]);
+    }
+
+    /**
+     * @return list<string|array<string, mixed>>
+     */
+    private function detailRelations(): array
+    {
+        return [
+            'vehicle',
+            'customer',
+            'contract',
+            'creator:id,name,phone,email,role_id,employee_id',
+            'creator.role:id,name,label',
+            'creator.employee:id,name',
+            'confirmedByUser:id,name,phone,email,role_id,employee_id',
+            'confirmedByUser.role:id,name,label',
+            'confirmedByUser.employee:id,name',
+        ];
     }
 
     /**
@@ -252,6 +248,10 @@ class ViolationController extends Controller
         $arr['created_by_name'] = $v->creator?->displayName();
         $arr['creator'] = $v->creator
             ? ['id' => $v->creator->id, 'name' => $v->creator->displayName()]
+            : null;
+        $arr['confirmed_by_name'] = $v->confirmedByUser?->displayName();
+        $arr['confirmed_by_user'] = $v->confirmedByUser
+            ? ['id' => $v->confirmedByUser->id, 'name' => $v->confirmedByUser->displayName()]
             : null;
 
         return $arr;

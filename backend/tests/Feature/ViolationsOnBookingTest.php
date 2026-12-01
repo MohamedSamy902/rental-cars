@@ -176,4 +176,36 @@ class ViolationsOnBookingTest extends TestCase
             ->assertJsonPath('data.0.created_by_name', 'أدمن المخالفات')
             ->assertJsonPath('data.0.creator.name', 'أدمن المخالفات');
     }
+
+    public function test_index_exposes_payment_confirm_and_upload_audit_fields(): void
+    {
+        $created = $this->postJson('/api/violations', [
+            'contract_id' => $this->contract->id,
+            'occurred_at' => now()->toDateString(),
+            'amount' => 220,
+            'photo_paths' => ['/media/9/file'],
+            'notes' => 'ملاحظة تشغيل',
+        ])->assertCreated();
+
+        $id = (int) $created->json('data.id');
+
+        $this->postJson("/api/violations/{$id}/confirm", [
+            'collection_note' => 'سدد نقداً',
+        ])->assertOk()
+            ->assertJsonPath('data.status', 'confirmed')
+            ->assertJsonPath('data.confirmed_by_name', 'أدمن المخالفات')
+            ->assertJsonPath('data.collection_note', 'سدد نقداً');
+
+        $this->getJson('/api/violations')
+            ->assertOk()
+            ->assertJsonPath('data.0.id', $id)
+            ->assertJsonPath('data.0.created_by_name', 'أدمن المخالفات')
+            ->assertJsonPath('data.0.confirmed_by_name', 'أدمن المخالفات')
+            ->assertJsonPath('data.0.photo_paths.0', '/media/9/file')
+            ->assertJsonPath('data.0.notes', 'ملاحظة تشغيل')
+            ->assertJsonPath('data.0.contract.number', 'CNT-VIO-1');
+
+        $this->assertNotEmpty($this->getJson('/api/violations')->json('data.0.created_at'));
+        $this->assertNotEmpty($this->getJson('/api/violations')->json('data.0.confirmed_at'));
+    }
 }
