@@ -1,11 +1,12 @@
 import { useEffect, useMemo, useState } from 'react'
 import { api, type ApiError } from '@/shared/api/client'
+import { useAuth } from '@/shared/auth/AuthContext'
 import { civilDateOnly, todayCivilIso } from '@/shared/lib/dates'
 import { formatDate, formatMoney, toApiDateTime } from '@/shared/lib/format'
 import { useQueryTab } from '@/shared/lib/useQueryTab'
 import { openWhatsAppText } from '@/shared/lib/whatsappShare'
 import {
-  PageHeader, FilterBar, Button, Sheet, Fab, SelectField, MoneyField, DateField, StatusPill, useToast, DataTable, IconCheck, IconEdit,
+  PageHeader, FilterBar, Button, Sheet, Fab, SelectField, MoneyField, DateField, StatusPill, useToast, DataTable, EmptyState, IconCheck, IconEdit,
   MultiImageUpload, type MultiImageItem, type DataColumn,
 } from '@/shared/ui'
 import './pages.css'
@@ -97,6 +98,9 @@ const ViolationsPageTabs = ['all', 'open', 'done'] as const
 
 export function ViolationsPage() {
   const toast = useToast()
+  const { can } = useAuth()
+  const canView = can('violations.view')
+  const canCreate = can('violations.create')
   const [rows, setRows] = useState<Violation[]>([])
   const [contracts, setContracts] = useState<ContractOption[]>([])
   const [loading, setLoading] = useState(true)
@@ -183,7 +187,14 @@ export function ViolationsPage() {
     }
   }
 
-  useEffect(() => { void load() }, [])
+  useEffect(() => {
+    if (!canView) {
+      setLoading(false)
+      setRows([])
+      return
+    }
+    void load()
+  }, [canView])
 
   async function ensureLookups() {
     const statuses = ['active', 'approved', 'completed']
@@ -258,7 +269,7 @@ export function ViolationsPage() {
       }
       setOpen(false)
       setEditing(null)
-      await load()
+      if (canView) await load()
     } catch (e) {
       const apiErr = e as ApiError
       const next: Record<string, string> = {}
@@ -323,15 +334,117 @@ export function ViolationsPage() {
 
   const selectedContract = contracts.find((c) => String(c.id) === form.contract_id)
 
+  const createSheet = (
+    <Sheet
+      open={open}
+      title={editing ? 'تعديل المخالفة' : 'مخالفة جديدة'}
+      onClose={() => { setOpen(false); setEditing(null) }}
+      footer={
+        <>
+          <Button loading={saving} onClick={() => void onSave()}>{editing ? 'حفظ التعديلات' : 'حفظ'}</Button>
+          <Button variant="secondary" onClick={() => { setOpen(false); setEditing(null) }}>إلغاء</Button>
+        </>
+      }
+    >
+      <div className="rpm-form-grid">
+        <SelectField
+          label="الحجز"
+          required
+          error={fieldErrors.contract_id}
+          hint="تُربط المخالفة بالحجز والعميل والعربية تلقائياً"
+          options={[
+            { value: '', label: 'اختر الحجز…' },
+            ...contracts.map((c) => contractOption(c)),
+          ]}
+          value={form.contract_id}
+          onChange={(e) => setForm({ ...form, contract_id: e.target.value })}
+        />
+        {selectedContract ? (
+          <p className="muted" style={{ margin: 0 }}>
+            {selectedContract.customer?.full_name || 'عميل'}
+            {selectedContract.vehicle
+              ? ` · ${selectedContract.vehicle.brand} ${selectedContract.vehicle.model} · ${selectedContract.vehicle.plate}`
+              : ''}
+          </p>
+        ) : null}
+        <DateField
+          label="تاريخ المخالفة"
+          required
+          error={fieldErrors.occurred_at}
+          value={form.occurred_at}
+          onChange={(e) => setForm({ ...form, occurred_at: e.target.value })}
+        />
+        <MoneyField
+          label="المبلغ"
+          required
+          error={fieldErrors.amount}
+          value={form.amount}
+          onChange={(e) => setForm({ ...form, amount: e.target.value })}
+          hint="للمتابعة فقط — يظهر كمبلغ مطلوب عند استلام العربية"
+        />
+        <MultiImageUpload
+          label="صور المخالفة"
+          accept="both"
+          collection="violations"
+          purpose="ticket"
+          max={12}
+          showPrimaryBadge={false}
+          error={fieldErrors.photo_path || fieldErrors.photo_paths || fieldErrors['photo_paths.0']}
+          value={form.photos}
+          onChange={(photos) => setForm((prev) => ({ ...prev, photos }))}
+          hint="اختَر أكثر من صورة دفعة واحدة من المعرض (حتى 12) · أو الكاميرا · HEIC من الآيفون مدعوم"
+        />
+        {editing ? (
+          <SelectField
+            label="الحالة"
+            value={form.status}
+            error={fieldErrors.status}
+            options={[
+              { value: 'new', label: statusLabel.new },
+              { value: 'assigned', label: statusLabel.assigned },
+              { value: 'confirmed', label: statusLabel.confirmed },
+              { value: 'paid', label: statusLabel.paid },
+            ]}
+            onChange={(e) => setForm({ ...form, status: e.target.value })}
+            hint="تم السداد = العميل سدّد للشركة · مدفوعة للجهة = سُدّدت للمخالفات/المرور"
+          />
+        ) : null}
+        {editing?.created_by_name || editing?.creator?.name ? (
+          <p className="muted" style={{ margin: 0 }}>رفعها: {editing.created_by_name || editing.creator?.name}</p>
+        ) : null}
+      </div>
+    </Sheet>
+  )
+
+  if (!canView && canCreate) {
+    return (
+      <div className="rpm-stack">
+        <PageHeader
+          title="المخالفات"
+          subtitle="صلاحية تسجيل مخالفة بدون عرض القائمة"
+          action={<Button onClick={() => void openCreate()}>تسجيل مخالفة</Button>}
+          mobileFab
+        />
+        <Fab label="تسجيل مخالفة" onClick={() => void openCreate()} />
+        <EmptyState
+          title="تسجيل مخالفة فقط"
+          description="يمكنك تسجيل مخالفة جديدة من هنا دون صلاحية عرض قائمة المخالفات. لربط الحجز يلزم صلاحية عرض العقود."
+          action={<Button onClick={() => void openCreate()}>تسجيل مخالفة</Button>}
+        />
+        {createSheet}
+      </div>
+    )
+  }
+
   return (
     <div className="rpm-stack">
       <PageHeader
         title="المخالفات"
         subtitle="متابعة تشغيلية على الحجز والعقود"
-        action={<Button onClick={() => void openCreate()}>تسجيل مخالفة</Button>}
-        mobileFab
+        action={canCreate ? <Button onClick={() => void openCreate()}>تسجيل مخالفة</Button> : null}
+        mobileFab={canCreate}
       />
-      <Fab label="تسجيل مخالفة" onClick={() => void openCreate()} />
+      {canCreate ? <Fab label="تسجيل مخالفة" onClick={() => void openCreate()} /> : null}
       <FilterBar
         search={search}
         onSearchChange={setSearch}
@@ -379,87 +492,7 @@ export function ViolationsPage() {
         emptyTitle="لا توجد مخالفات"
         emptyDescription="المخالفات المسجّلة على الحجوزات تظهر هنا."
       />
-      <Sheet
-        open={open}
-        title={editing ? 'تعديل المخالفة' : 'مخالفة جديدة'}
-        onClose={() => { setOpen(false); setEditing(null) }}
-        footer={
-          <>
-            <Button loading={saving} onClick={() => void onSave()}>{editing ? 'حفظ التعديلات' : 'حفظ'}</Button>
-            <Button variant="secondary" onClick={() => { setOpen(false); setEditing(null) }}>إلغاء</Button>
-          </>
-        }
-      >
-        <div className="rpm-form-grid">
-          <SelectField
-            label="الحجز"
-            required
-            error={fieldErrors.contract_id}
-            hint="تُربط المخالفة بالحجز والعميل والعربية تلقائياً"
-            options={[
-              { value: '', label: 'اختر الحجز…' },
-              ...contracts.map((c) => contractOption(c)),
-            ]}
-            value={form.contract_id}
-            onChange={(e) => setForm({ ...form, contract_id: e.target.value })}
-          />
-          {selectedContract ? (
-            <p className="muted" style={{ margin: 0 }}>
-              {selectedContract.customer?.full_name || 'عميل'}
-              {selectedContract.vehicle
-                ? ` · ${selectedContract.vehicle.brand} ${selectedContract.vehicle.model} · ${selectedContract.vehicle.plate}`
-                : ''}
-            </p>
-          ) : null}
-          <DateField
-            label="تاريخ المخالفة"
-            required
-            error={fieldErrors.occurred_at}
-            value={form.occurred_at}
-            onChange={(e) => setForm({ ...form, occurred_at: e.target.value })}
-          />
-          <MoneyField
-            label="المبلغ"
-            required
-            error={fieldErrors.amount}
-            value={form.amount}
-            onChange={(e) => setForm({ ...form, amount: e.target.value })}
-            hint="للمتابعة فقط — يظهر كمبلغ مطلوب عند استلام العربية"
-          />
-          <MultiImageUpload
-            label="صور المخالفة"
-            accept="both"
-            collection="violations"
-            purpose="ticket"
-            max={12}
-            showPrimaryBadge={false}
-            error={fieldErrors.photo_path || fieldErrors.photo_paths || fieldErrors['photo_paths.0']}
-            value={form.photos}
-            onChange={(photos) => setForm((prev) => ({ ...prev, photos }))}
-            hint="اختَر أكثر من صورة دفعة واحدة من المعرض (حتى 12) · أو الكاميرا · HEIC من الآيفون مدعوم"
-          />
-          {editing ? (
-            <>
-              <SelectField
-                label="الحالة"
-                value={form.status}
-                error={fieldErrors.status}
-                options={[
-                  { value: 'new', label: statusLabel.new },
-                  { value: 'assigned', label: statusLabel.assigned },
-                  { value: 'confirmed', label: statusLabel.confirmed },
-                  { value: 'paid', label: statusLabel.paid },
-                ]}
-                onChange={(e) => setForm({ ...form, status: e.target.value })}
-                hint="تم السداد = العميل سدّد للشركة · مدفوعة للجهة = سُدّدت للمخالفات/المرور"
-              />
-            </>
-          ) : null}
-          {editing?.created_by_name || editing?.creator?.name ? (
-            <p className="muted" style={{ margin: 0 }}>رفعها: {editing.created_by_name || editing.creator?.name}</p>
-          ) : null}
-        </div>
-      </Sheet>
+      {createSheet}
     </div>
   )
 }
