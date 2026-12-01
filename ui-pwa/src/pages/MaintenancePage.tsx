@@ -5,7 +5,7 @@ import { formatDate, formatNumber } from '@/shared/lib/format'
 import { useQueryTab } from '@/shared/lib/useQueryTab'
 import { useAuth } from '@/shared/auth/AuthContext'
 import {
-  PageHeader, MetricCardGrid, FilterBar, Button, Fab, DataTable, StatusPill, useToast,
+  PageHeader, MetricCardGrid, FilterBar, Button, Fab, DataTable, StatusPill, useToast, EmptyState,
   IconCheck, IconWrench, IconAlert, IconCar, type DataColumn,
 } from '@/shared/ui'
 import { WorkOrderSheet } from '@/shared/forms/WorkOrderSheet'
@@ -63,6 +63,7 @@ export function MaintenancePage() {
   const navigate = useNavigate()
   const location = useLocation()
   const { can } = useAuth()
+  const canView = can('maintenance.view')
   const canCreate = can('maintenance.create')
   const canClose = can('maintenance.close')
 
@@ -123,9 +124,16 @@ export function MaintenancePage() {
   }
 
   useEffect(() => {
+    if (!canView) {
+      setLoading(false)
+      setOilRows([])
+      setOrderRows([])
+      setError('')
+      return
+    }
     const t = window.setTimeout(() => void load(page), 220)
     return () => window.clearTimeout(t)
-  }, [search, chip, page])
+  }, [canView, search, chip, page])
 
   const chips = useMemo(
     () => [
@@ -314,6 +322,34 @@ export function MaintenancePage() {
       mobile: 'badge',
     },
   ]
+
+  if (!canView && canCreate) {
+    return (
+      <div className="rpm-stack rpm-maint-page">
+        <PageHeader
+          title="الصيانة"
+          subtitle="صلاحية إضافة صيانة بدون عرض القائمة"
+          action={<Button onClick={() => openNewForVehicle()}>صيانة جديدة</Button>}
+          mobileFab
+        />
+        <Fab label="صيانة جديدة" onClick={() => openNewForVehicle()} />
+        <EmptyState
+          title="إضافة صيانة فقط"
+          description="يمكنك فتح أمر صيانة جديد من هنا دون صلاحية عرض قائمة الصيانة."
+          action={<Button onClick={() => openNewForVehicle()}>صيانة جديدة</Button>}
+        />
+        <WorkOrderSheet
+          open={sheetOpen}
+          onClose={() => { setSheetOpen(false); setLockedVehicle(undefined) }}
+          onSaved={() => {
+            setSheetOpen(false)
+            setLockedVehicle(undefined)
+          }}
+          vehicle={lockedVehicle}
+        />
+      </div>
+    )
+  }
 
   return (
     <div className="rpm-stack rpm-maint-page">

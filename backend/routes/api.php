@@ -66,15 +66,16 @@ Route::middleware(['auth:sanctum', 'active'])->group(function () {
     Route::get('/dashboard', DashboardController::class)->middleware('permission:reports.view|contracts.view|vehicles.view');
     Route::get('/attention', AttentionController::class);
 
-    Route::get('/media/limits', [MediaController::class, 'limits'])->middleware('permission:media.view|media.upload|customers.view|vehicles.view|contracts.view');
-    Route::post('/media', [MediaController::class, 'store'])->middleware('permission:media.upload|customers.create|customers.update|vehicles.create|vehicles.update|contracts.update|violations.create|maintenance.create');
-    Route::get('/media/{medium}', [MediaController::class, 'show'])->middleware('permission:media.view|customers.view|vehicles.view|contracts.view');
-    Route::get('/media/{medium}/file', [MediaController::class, 'file'])->middleware('permission:media.view|customers.view|vehicles.view|contracts.view');
+    Route::get('/media/limits', [MediaController::class, 'limits'])->middleware('permission:media.view|media.upload|customers.view|customers.create|vehicles.view|vehicles.create|contracts.view|contracts.create|violations.create|maintenance.create|owners.create|expenses.create|inventory.create');
+    Route::post('/media', [MediaController::class, 'store'])->middleware('permission:media.upload|customers.create|customers.update|vehicles.create|vehicles.update|contracts.create|contracts.update|violations.create|maintenance.create|owners.create|expenses.create|inventory.create');
+    Route::get('/media/{medium}', [MediaController::class, 'show'])->middleware('permission:media.view|customers.view|customers.create|vehicles.view|vehicles.create|contracts.view|contracts.create');
+    Route::get('/media/{medium}/file', [MediaController::class, 'file'])->middleware('permission:media.view|customers.view|customers.create|vehicles.view|vehicles.create|contracts.view|contracts.create');
     Route::delete('/media/{medium}', [MediaController::class, 'destroy'])->middleware('permission:media.delete|customers.update|vehicles.update|settings.update');
 
+    // Operational defaults needed while creating contracts/vehicles without settings.view.
     Route::get('/settings/tenant', function () {
         return response()->json(['data' => TenantSetting::query()->first()]);
-    })->middleware('permission:settings.view');
+    })->middleware('permission:settings.view|contracts.create|vehicles.create|customers.create');
 
     Route::put('/settings/operational', [OperationsController::class, 'updateOperational'])
         ->middleware('permission:settings.update');
@@ -139,10 +140,11 @@ Route::middleware(['auth:sanctum', 'active'])->group(function () {
         Route::delete('/salary-advances/{salaryAdvance}', [SalaryAdvanceController::class, 'destroy']);
     });
 
-    Route::get('/vehicles', [VehicleController::class, 'index'])->middleware('permission:vehicles.view');
+    // List/picker: view OR create flows that need a vehicle without granting full fleet view elsewhere.
+    Route::get('/vehicles', [VehicleController::class, 'index'])->middleware('permission:vehicles.view|maintenance.create|contracts.create');
     Route::get('/vehicles/catalogs', [VehicleController::class, 'catalogs'])->middleware('permission:vehicles.view,vehicles.create,vehicles.update');
     Route::post('/vehicles/brands', [VehicleController::class, 'storeBrand'])->middleware('permission:vehicles.create,vehicles.update');
-    Route::get('/vehicles/recommend', [VehicleController::class, 'recommend'])->middleware('permission:vehicles.view,contracts.create');
+    Route::get('/vehicles/recommend', [VehicleController::class, 'recommend'])->middleware('permission:vehicles.view,contracts.create,maintenance.create');
     Route::get('/fleet/daily-prep', [FleetPrepController::class, 'daily'])
         ->middleware('permission:vehicles.view|contracts.view|maintenance.view');
     Route::post('/vehicles', [VehicleController::class, 'store'])->middleware('permission:vehicles.create');
@@ -239,6 +241,8 @@ Route::middleware(['auth:sanctum', 'active'])->group(function () {
 
     Route::middleware(['feature:inventory', 'permission:inventory.view'])->group(function () {
         Route::get('/inventory', [InventoryController::class, 'index']);
+    });
+    Route::middleware(['feature:inventory', 'permission:inventory.view|inventory.create'])->group(function () {
         Route::get('/inventory/catalogs', [InventoryController::class, 'catalogs']);
     });
     Route::middleware(['feature:inventory', 'permission:inventory.create'])->group(function () {

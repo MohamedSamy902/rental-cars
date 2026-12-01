@@ -10,7 +10,7 @@ import { useSharedAttentionSignals } from '@/shared/lib/useAttentionSignals'
 import { useAuth } from '@/shared/auth/AuthContext'
 import {
   PageHeader, MetricCardGrid, FilterBar, CollapsibleFilters, Button, StatusPill, Fab, DataTable, RentalProgressBar,
-  ErrorState, IconClipboard, IconAlert, IconCheck, IconKey, PhoneActions, VehicleThumb, useToast,
+  EmptyState, ErrorState, IconClipboard, IconAlert, IconCheck, IconKey, PhoneActions, VehicleThumb, useToast,
   DateField, SelectField,
   type DataColumn,
 } from '@/shared/ui'
@@ -77,6 +77,8 @@ export function BookingsPage() {
   const navigate = useNavigate()
   const location = useLocation()
   const { can, isIntegrator } = useAuth()
+  const canView = can('contracts.view')
+  const canCreate = can('contracts.create')
   const [searchParams, setSearchParams] = useSearchParams()
   const openContract = (id: number) => {
     pinScrollForNavigation(routeScrollKey(location.pathname, location.search), readScrollY())
@@ -243,18 +245,24 @@ export function BookingsPage() {
   }
 
   useEffect(() => {
+    if (!canView) {
+      setLoading(false)
+      setRows([])
+      setError('')
+      return
+    }
     const t = window.setTimeout(() => void load(page), 250)
     return () => window.clearTimeout(t)
-  }, [search, chip, createdVersion, page, dateFrom, dateTo, statusFilter, sort])
+  }, [canView, search, chip, createdVersion, page, dateFrom, dateTo, statusFilter, sort])
 
   const wantNew = searchParams.get('new') === '1'
   useEffect(() => {
-    if (!wantNew) return
+    if (!wantNew || !canCreate) return
     openNewContract()
     const next = new URLSearchParams(searchParams)
     next.delete('new')
     setSearchParams(next, { replace: true })
-  }, [wantNew, openNewContract, searchParams, setSearchParams])
+  }, [wantNew, canCreate, openNewContract, searchParams, setSearchParams])
 
   const columns: DataColumn<Contract>[] = [
     {
@@ -372,6 +380,25 @@ export function BookingsPage() {
     },
   ]
 
+  if (!canView && canCreate) {
+    return (
+      <div className="rpm-stack">
+        <PageHeader
+          title="العقود والحجوزات"
+          subtitle="صلاحية إضافة عقد بدون عرض القائمة"
+          action={<Button onClick={() => openNewContract()}>عقد جديد</Button>}
+          mobileFab
+        />
+        <Fab label="عقد جديد" onClick={() => openNewContract()} />
+        <EmptyState
+          title="إضافة عقد فقط"
+          description="يمكنك إنشاء عقد جديد من هنا دون صلاحية عرض بيانات العقود."
+          action={<Button onClick={() => openNewContract()}>عقد جديد</Button>}
+        />
+      </div>
+    )
+  }
+
   return (
     <div className="rpm-stack">
       <PageHeader
@@ -382,12 +409,12 @@ export function BookingsPage() {
             {isIntegrator ? (
               <Button variant="danger" onClick={() => void life.softPurgeAll()}>مسح كل العقود ناعماً</Button>
             ) : null}
-            <Button onClick={() => openNewContract()}>عقد جديد</Button>
+            {canCreate ? <Button onClick={() => openNewContract()}>عقد جديد</Button> : null}
           </div>
         )}
-        mobileFab
+        mobileFab={canCreate}
       />
-      <Fab label="عقد جديد" onClick={() => openNewContract()} />
+      {canCreate ? <Fab label="عقد جديد" onClick={() => openNewContract()} /> : null}
 
       <MetricCardGrid
         label="ملخص العقود"

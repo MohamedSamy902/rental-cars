@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useMemo, useState, type ReactNode } from 'react'
 import { api, type ApiError } from '@/shared/api/client'
+import { useAuth } from '@/shared/auth/AuthContext'
 import {
   Button, Sheet, TextField, SelectField, MoneyField, TextAreaField, DateTimeField, DateField, MediaUpload, NumberField, SwitchField, useToast,
 } from '@/shared/ui'
@@ -122,6 +123,9 @@ const emptyCustomer = {
 
 export function NewContractProvider({ children }: { children: ReactNode }) {
   const toast = useToast()
+  const { can } = useAuth()
+  const canViewCustomers = can('customers.view')
+  const canCreateCustomers = can('customers.create')
   const [open, setOpen] = useState(false)
   const [createdVersion, setCreatedVersion] = useState(0)
   const [customers, setCustomers] = useState<Customer[]>([])
@@ -161,26 +165,37 @@ export function NewContractProvider({ children }: { children: ReactNode }) {
       return rows
     } catch {
       // نفس قواعد التوفر؛ ممنوع /vehicles بلا status
-      const fb = new URLSearchParams({ per_page: '50', status: 'available' })
-      if (starts) fb.set('from', toApiDateTime(starts))
-      if (ends) fb.set('to', toApiDateTime(ends))
-      const fallback = await api<{ data: Vehicle[] }>(`/vehicles?${fb}`)
-      setVehicles(fallback.data)
-      return fallback.data
+      try {
+        const fb = new URLSearchParams({ per_page: '50', status: 'available' })
+        if (starts) fb.set('from', toApiDateTime(starts))
+        if (ends) fb.set('to', toApiDateTime(ends))
+        const fallback = await api<{ data: Vehicle[] }>(`/vehicles?${fb}`)
+        setVehicles(fallback.data)
+        return fallback.data
+      } catch {
+        setVehicles([])
+        return [] as Vehicle[]
+      }
     }
   }, [])
 
   const searchCustomers = useCallback(async (q: string) => {
+    if (!canViewCustomers) {
+      setCustomers([])
+      return
+    }
     setCustomerSearching(true)
     try {
       const params = new URLSearchParams({ per_page: '30' })
       if (q) params.set('search', q)
       const c = await api<{ data: Customer[] }>(`/customers?${params}`)
       setCustomers(c.data)
+    } catch {
+      setCustomers([])
     } finally {
       setCustomerSearching(false)
     }
-  }, [])
+  }, [canViewCustomers])
 
   const searchVehicles = useCallback(async (q: string) => {
     setVehicleSearching(true)
@@ -236,7 +251,8 @@ export function NewContractProvider({ children }: { children: ReactNode }) {
 
   const openNewContract = useCallback((opts?: NewContractOptions) => {
     setOpen(true)
-    setInlineCustomer(false)
+    // بدون عرض عملاء: افتح تسجيل عميل جديد مباشرة إن وُجدت صلاحية الإضافة.
+    setInlineCustomer(!canViewCustomers && canCreateCustomers)
     setErrors({})
     setNewCustomer(emptyCustomer)
     setAccessoryIds([])
@@ -256,8 +272,11 @@ export function NewContractProvider({ children }: { children: ReactNode }) {
       starts_at: startsPrefill,
       planned_ends_at: endsPrefill,
     })
+    const customersPromise = canViewCustomers
+      ? api<{ data: Customer[] }>('/customers?per_page=30').catch(() => ({ data: [] as Customer[] }))
+      : Promise.resolve({ data: [] as Customer[] })
     void Promise.all([
-      api<{ data: Customer[] }>('/customers?per_page=30'),
+      customersPromise,
       loadVehicles(
         startsPrefill || undefined,
         endsPrefill || undefined,
@@ -292,7 +311,7 @@ export function NewContractProvider({ children }: { children: ReactNode }) {
         })
       })
       .catch((e) => toast.error((e as ApiError).message))
-  }, [applyVehicleDefaults, loadVehicles, toast])
+  }, [applyVehicleDefaults, canCreateCustomers, canViewCustomers, loadVehicles, toast])
 
   // بعد اختيار الفترة: امسح القائمة القديمة فوراً ثم حمّل المتاح — حتى لا تُختار عربية من قائمة ما قبل الفلترة.
   useEffect(() => {
@@ -621,20 +640,31 @@ export function NewContractProvider({ children }: { children: ReactNode }) {
       >
         <div className="rpm-form-grid">
           <div className="rpm-inline-create">
-            <SelectField
-              label="العميل"
-              required
-              options={customers.map((c) => ({ value: String(c.id), label: `${c.full_name} · ${c.phone}` }))}
-              value={form.customer_id}
-              error={errors.customer_id}
-              onChange={(e) => setForm({ ...form, customer_id: e.target.value })}
-              onRemoteSearch={searchCustomers}
-              remoteSearching={customerSearching}
-              searchPlaceholder="ابحث بالاسم أو الهاتف…"
-            />
-            <Button type="button" variant="secondary" size="sm" onClick={() => setInlineCustomer((v) => !v)}>
-              + تسجيل عميل جديد
-            </Button>
+            {canViewCustomers || customers.length > 0 ? (
+              <SelectField
+                label="العميل"
+                required
+                options={customers.map((c) => ({ value: String(c.id), label: `${c.full_name} · ${c.phone}` }))}
+                value={form.customer_id}
+                error={errors.customer_id}
+                onChange={(e) => setForm({ ...form, customer_id: e.target.value })}
+                onRemoteSearch={canViewCustomers ? searchCustomers : undefined}
+                remoteSearching={customerSearching}
+                searchPlaceholder="ابحث بالاسم أو الهاتف…"
+              />
+            ) : (
+              <p className="rpm-inline-box__title" style={{ margin: 0 }}>
+                {canCreateCustomers
+                  ? 'سجّل عميلاً جديداً أدناه لربطه بالعقد (بدون صلاحية عرض قائمة العملاء).'
+                  : 'تحتاج صلاحية عرض العملاء أو إضافتهم لاختيار عميل للعقد.'}
+                {errors.customer_id ? <span className="rpm-field__error"> {errors.customer_id}</span> : null}
+              </p>
+            )}
+            {canCreateCustomers ? (
+              <Button type="button" variant="secondary" size="sm" onClick={() => setInlineCustomer((v) => !v)}>
+                {inlineCustomer ? 'إخفاء تسجيل العميل' : '+ تسجيل عميل جديد'}
+              </Button>
+            ) : null}
           </div>
 
           {inlineCustomer ? (

@@ -3,6 +3,7 @@ import { createPortal } from 'react-dom'
 import { AnimatePresence, motion } from 'framer-motion'
 import { useNavigate } from 'react-router-dom'
 import { useAuth } from '@/shared/auth/AuthContext'
+import type { PermissionRef } from '@/shared/auth/routeAccess'
 import {
   IconAlert, IconBell, IconBox, IconBriefcase, IconCalendar, IconCar, IconChart,
   IconClipboard, IconClose, IconEdit, IconFileText, IconHistory, IconHome, IconKey, IconLandmark,
@@ -18,27 +19,27 @@ type Item = {
   label: string
   group: string
   icon: React.ReactNode
-  permission?: string
+  permission?: PermissionRef
   feature?: string
 }
 
 const ITEMS: Item[] = [
   { to: '/', label: 'لوحة اليوم', group: 'التشغيل', icon: <IconHome /> },
-  { to: '/vehicles', label: 'العربيات', group: 'التشغيل', icon: <IconCar />, permission: 'vehicles.view' },
-  { to: '/bookings', label: 'العقود والحجوزات', group: 'التشغيل', icon: <IconClipboard />, permission: 'contracts.view' },
+  { to: '/vehicles', label: 'العربيات', group: 'التشغيل', icon: <IconCar />, permission: ['vehicles.view', 'vehicles.create'] },
+  { to: '/bookings', label: 'العقود والحجوزات', group: 'التشغيل', icon: <IconClipboard />, permission: ['contracts.view', 'contracts.create'] },
   { to: '/calendar', label: 'التقويم', group: 'التشغيل', icon: <IconCalendar />, permission: 'contracts.view' },
   { to: '/showroom', label: 'وضع عرض المعرض', group: 'التشغيل', icon: <IconStore />, feature: 'showroom', permission: 'showroom.run' },
   { to: '/department-notice', label: 'إخطار القسم', group: 'التشغيل', icon: <IconFileText />, feature: 'department_notice', permission: 'department_notice.print' },
-  { to: '/maintenance', label: 'الصيانة', group: 'الأسطول', icon: <IconWrench />, permission: 'maintenance.view' },
-  { to: '/inventory', label: 'المخزون', group: 'الأسطول', icon: <IconBox />, feature: 'inventory', permission: 'inventory.view' },
-  { to: '/petty-cash', label: 'العهدة النقدية', group: 'الأسطول', icon: <IconWallet />, feature: 'petty_cash', permission: 'petty_cash.view' },
-  { to: '/violations', label: 'المخالفات', group: 'الأسطول', icon: <IconAlert />, permission: 'violations.view' },
+  { to: '/maintenance', label: 'الصيانة', group: 'الأسطول', icon: <IconWrench />, permission: ['maintenance.view', 'maintenance.create'] },
+  { to: '/inventory', label: 'المخزون', group: 'الأسطول', icon: <IconBox />, feature: 'inventory', permission: ['inventory.view', 'inventory.create'] },
+  { to: '/petty-cash', label: 'العهدة النقدية', group: 'الأسطول', icon: <IconWallet />, feature: 'petty_cash', permission: ['petty_cash.view', 'petty_cash.manage'] },
+  { to: '/violations', label: 'المخالفات', group: 'الأسطول', icon: <IconAlert />, permission: ['violations.view', 'violations.create'] },
   { to: '/violation-inquiries', label: 'استعلامات المخالفات', group: 'الأسطول', icon: <IconSearch />, permission: 'violations.view' },
-  { to: '/customers', label: 'العملاء', group: 'المالية', icon: <IconUsers />, permission: 'customers.view' },
+  { to: '/customers', label: 'العملاء', group: 'المالية', icon: <IconUsers />, permission: ['customers.view', 'customers.create'] },
   { to: '/accounts', label: 'الحسابات', group: 'المالية', icon: <IconLandmark />, permission: 'accounting.view' },
   { to: '/reports', label: 'التقارير', group: 'المالية', icon: <IconChart />, permission: 'reports.view' },
-  { to: '/expenses', label: 'المصروفات', group: 'المالية', icon: <IconReceipt />, permission: 'expenses.view' },
-  { to: '/owners', label: 'ملاك العربيات', group: 'المالية', icon: <IconKey />, permission: 'owners.view' },
+  { to: '/expenses', label: 'المصروفات', group: 'المالية', icon: <IconReceipt />, permission: ['expenses.view', 'expenses.create', 'hr.expenses'] },
+  { to: '/owners', label: 'ملاك العربيات', group: 'المالية', icon: <IconKey />, permission: ['owners.view', 'owners.create'] },
   { to: '/staff', label: 'الموظفون والصلاحيات', group: 'النظام', icon: <IconUserCog />, permission: 'staff.view' },
   { to: '/audit-logs', label: 'سجل التعديلات', group: 'النظام', icon: <IconHistory />, permission: 'audit.view' },
   { to: '/notifications', label: 'الإشعارات', group: 'النظام', icon: <IconBell />, permission: 'notifications.view' },
