@@ -1419,10 +1419,9 @@ export function VehicleDetailPage() {
             collection="vehicle_photos"
             purpose={nextPhotoPurpose}
             accept="image"
-            capture="environment"
             attachableType="vehicle"
             attachableId={v.id}
-            hint={primaryPhoto ? 'تُضاف لمعرض الصور تحت اللوحة' : 'تظهر جنب رقم اللوحة'}
+            hint={primaryPhoto ? 'تُضاف لمعرض الصور تحت اللوحة · معرض أو كاميرا' : 'تظهر جنب رقم اللوحة · معرض أو كاميرا'}
             onChange={() => { void load() }}
           />
         </div>

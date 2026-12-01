@@ -75,6 +75,46 @@ class AccountingDailyCashTest extends TestCase
         $this->assertSame(40, $yesterday['totals']['out']);
     }
 
+    public function test_overview_and_payments_list_exclude_deposit_memos(): void
+    {
+        Payment::query()->create([
+            'amount' => 5000,
+            'paid_at' => now(),
+            'method' => 'نقدي',
+            'direction' => 'in',
+            'reference' => 'RENT',
+            'link_type' => 'contract',
+            'link_id' => 1,
+        ]);
+        Payment::query()->create([
+            'amount' => 2000,
+            'paid_at' => now(),
+            'method' => 'deposit',
+            'direction' => 'in',
+            'reference' => 'DEP-MEMO',
+            'link_type' => 'contract',
+            'link_id' => 1,
+        ]);
+        Payment::query()->create([
+            'amount' => 800,
+            'paid_at' => now(),
+            'method' => 'credit',
+            'direction' => 'in',
+            'reference' => 'CR-MEMO',
+            'link_type' => 'contract',
+            'link_id' => 1,
+        ]);
+
+        $overview = $this->getJson('/api/accounting/overview')->assertOk()->json('data');
+        $this->assertSame(5000, (int) $overview['payments_in']);
+
+        $list = $this->getJson('/api/accounting/payments?direction=in&per_page=50')->assertOk()->json('data');
+        $methods = collect($list)->pluck('method')->all();
+        $this->assertContains('نقدي', $methods);
+        $this->assertNotContains('deposit', $methods);
+        $this->assertNotContains('credit', $methods);
+    }
+
     public function test_chart_names_use_arabic_business_labels(): void
     {
         $rows = collect(app(AccountingService::class)->ensureChartOfAccounts())->keyBy('code');

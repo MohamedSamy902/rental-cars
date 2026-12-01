@@ -31,7 +31,10 @@ type Props = {
   collection?: string
   purpose?: string
   accept?: AcceptKind
-  /** Optional capture hint for mobile camera; omit to keep gallery/file picker. */
+  /**
+   * @deprecated لا تُجبر الكاميرا وحدها على الموبايل — المعرض والكاميرا زرّان منفصلان.
+   * يُتجاهل إن وُجد للحفاظ على التوافق.
+   */
   capture?: 'environment' | 'user'
   attachableType?: string
   attachableId?: number
@@ -48,7 +51,6 @@ function mediaApiPath(stored: string): string | null {
     return match ? `/media/${match[1]}/file` : null
   }
   if (/^\/media\/\d+\/file$/.test(stored)) return stored
-  // رقم ميديا محفوظ مباشرة
   if (/^\d+$/.test(stored)) return `/media/${stored}/file`
   return null
 }
@@ -70,7 +72,6 @@ export function MediaUpload({
   collection = 'general',
   purpose,
   accept = 'image',
-  capture,
   attachableType,
   attachableId,
   required,
@@ -79,13 +80,15 @@ export function MediaUpload({
   disabled,
 }: Props) {
   const inputId = useId()
-  const inputRef = useRef<HTMLInputElement>(null)
+  const galleryRef = useRef<HTMLInputElement>(null)
+  const cameraRef = useRef<HTMLInputElement>(null)
   const [uploading, setUploading] = useState(false)
   const [localError, setLocalError] = useState<string | null>(null)
   const [previewUrl, setPreviewUrl] = useState<string | null>(null)
   const [previewKind, setPreviewKind] = useState<'image' | 'video' | null>(null)
   const [limits, setLimits] = useState<MediaLimits>(DEFAULT_MEDIA_LIMITS)
   const blobRef = useRef<string | null>(null)
+  const showCamera = accept !== 'video'
 
   useEffect(() => {
     let cancelled = false
@@ -140,7 +143,8 @@ export function MediaUpload({
     const maxBytes = maxMb * 1024 * 1024
     if (file.size > maxBytes) {
       setLocalError(`حجم الملف أكبر من المسموح (الحد الأقصى ${maxMb} ميجا)`)
-      if (inputRef.current) inputRef.current.value = ''
+      if (galleryRef.current) galleryRef.current.value = ''
+      if (cameraRef.current) cameraRef.current.value = ''
       return
     }
 
@@ -175,7 +179,8 @@ export function MediaUpload({
       setLocalError((e as ApiError).message || 'فشل الرفع')
     } finally {
       setUploading(false)
-      if (inputRef.current) inputRef.current.value = ''
+      if (galleryRef.current) galleryRef.current.value = ''
+      if (cameraRef.current) cameraRef.current.value = ''
     }
   }
 
@@ -191,7 +196,9 @@ export function MediaUpload({
   }
 
   const showError = error || localError || undefined
-  const resolvedHint = disabled ? undefined : (hint ?? limits.hint ?? DEFAULT_MEDIA_LIMITS.hint)
+  const resolvedHint = disabled
+    ? undefined
+    : (hint ?? `${limits.hint ?? DEFAULT_MEDIA_LIMITS.hint} · من المعرض أو الكاميرا`)
   const acceptAttr = acceptForKind(limits, accept)
 
   return (
@@ -219,23 +226,43 @@ export function MediaUpload({
         {!disabled ? (
           <div className="rpm-media__actions">
             <input
-              ref={inputRef}
+              ref={galleryRef}
               id={inputId}
               type="file"
               accept={acceptAttr}
-              capture={capture}
               disabled={uploading}
               className="rpm-media__input"
               onChange={(e) => void onPick(e.target.files?.[0] || null)}
             />
+            {showCamera ? (
+              <input
+                ref={cameraRef}
+                type="file"
+                accept={acceptAttr}
+                capture="environment"
+                disabled={uploading}
+                className="rpm-media__input"
+                onChange={(e) => void onPick(e.target.files?.[0] || null)}
+              />
+            ) : null}
             <button
               type="button"
               className="rpm-media__btn"
               disabled={uploading}
-              onClick={() => inputRef.current?.click()}
+              onClick={() => galleryRef.current?.click()}
             >
-              {uploading ? 'جارٍ الرفع…' : value ? 'استبدال' : 'اختيار ملف'}
+              {uploading ? 'جارٍ الرفع…' : value ? 'استبدال من المعرض' : 'من المعرض'}
             </button>
+            {showCamera ? (
+              <button
+                type="button"
+                className="rpm-media__btn"
+                disabled={uploading}
+                onClick={() => cameraRef.current?.click()}
+              >
+                كاميرا
+              </button>
+            ) : null}
             {value ? (
               <button type="button" className="rpm-media__btn is-muted" disabled={uploading} onClick={clear}>
                 إزالة

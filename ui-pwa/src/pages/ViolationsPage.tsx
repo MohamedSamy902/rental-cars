@@ -192,9 +192,9 @@ export function ViolationsPage() {
       ? row.photo_paths
       : (row.photo_path ? [row.photo_path] : [])
     const next = [...list]
-    if (next.length < 5 && (next.length === 0 || next.every(Boolean))) next.push('')
+    if (next.length < 12 && (next.length === 0 || next.every(Boolean))) next.push('')
     while (next.length < 2) next.push('')
-    return next.slice(0, 5)
+    return next.slice(0, 12)
   }
 
   async function openCreate() {
@@ -224,9 +224,9 @@ export function ViolationsPage() {
       const next = [...prev.photo_paths]
       next[index] = path || ''
       const cleaned = next.filter((p, i) => p || i < 2)
-      if (cleaned.filter(Boolean).length < 5 && cleaned.every(Boolean)) cleaned.push('')
+      if (cleaned.filter(Boolean).length < 12 && cleaned.every(Boolean)) cleaned.push('')
       while (cleaned.length < 2) cleaned.push('')
-      return { ...prev, photo_paths: cleaned.slice(0, 5) }
+      return { ...prev, photo_paths: cleaned.slice(0, 12) }
     })
   }
 
@@ -433,7 +433,7 @@ export function ViolationsPage() {
               error={index === 0 ? (fieldErrors.photo_path || fieldErrors.photo_paths || fieldErrors['photo_paths.0']) : undefined}
               value={path || null}
               onChange={(p) => setPhotoAt(index, p)}
-              hint={index === 0 ? 'يمكن رفع أكثر من صورة (حتى 5)' : undefined}
+              hint={index === 0 ? 'يمكن رفع أكثر من صورة أو فيديو (حتى 12) · معرض أو كاميرا' : undefined}
             />
           ))}
           {editing ? (

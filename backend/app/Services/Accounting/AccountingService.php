@@ -1181,8 +1181,8 @@ class AccountingService
             return [
                 'months' => [],
                 'accounts' => Account::query()->orderBy('code')->get(),
-                'payments_in' => (int) Payment::query()->where('direction', 'in')->sum('amount'),
-                'payments_out' => (int) Payment::query()->where('direction', 'out')->sum('amount'),
+                'payments_in' => (int) Payment::query()->cashMovement()->where('direction', 'in')->sum('amount'),
+                'payments_out' => (int) Payment::query()->cashMovement()->where('direction', 'out')->sum('amount'),
             ];
         }
 
@@ -1319,8 +1319,9 @@ class AccountingService
         return [
             'months' => $months,
             'accounts' => Account::query()->orderBy('code')->get(),
-            'payments_in' => (int) Payment::query()->where('direction', 'in')->sum('amount'),
-            'payments_out' => (int) Payment::query()->where('direction', 'out')->sum('amount'),
+            // التأمين النقدي ورصيد الدائن مذكرات تسوية — خارج المقبوضات/المصروف النقدي.
+            'payments_in' => (int) Payment::query()->cashMovement()->where('direction', 'in')->sum('amount'),
+            'payments_out' => (int) Payment::query()->cashMovement()->where('direction', 'out')->sum('amount'),
         ];
     }
 }

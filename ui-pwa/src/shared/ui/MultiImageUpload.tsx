@@ -58,7 +58,8 @@ export function MultiImageUpload({
   disabled,
 }: Props) {
   const inputId = useId()
-  const inputRef = useRef<HTMLInputElement>(null)
+  const galleryRef = useRef<HTMLInputElement>(null)
+  const cameraRef = useRef<HTMLInputElement>(null)
   const [uploading, setUploading] = useState(false)
   const [localError, setLocalError] = useState<string | null>(null)
 
@@ -115,7 +116,8 @@ export function MultiImageUpload({
       if (next.length !== value.length) onChange(next)
     } finally {
       setUploading(false)
-      if (inputRef.current) inputRef.current.value = ''
+      if (galleryRef.current) galleryRef.current.value = ''
+      if (cameraRef.current) cameraRef.current.value = ''
     }
   }
 
@@ -137,9 +139,10 @@ export function MultiImageUpload({
 
   const showError = error || localError || undefined
   const acceptAttr = acceptForKind(DEFAULT_MEDIA_LIMITS, 'image')
+  const atCap = value.length >= max
   const resolvedHint = disabled
     ? undefined
-    : (hint ?? `يمكن رفع حتى ${max} صور · الأولى تُعرض جنب اللوحة`)
+    : (hint ?? `يمكن رفع حتى ${max} صور · من المعرض أو الكاميرا · الأولى تُعرض جنب اللوحة`)
 
   return (
     <FieldShell label={label} required={required} error={showError} hint={resolvedHint} htmlFor={disabled ? undefined : inputId}>
@@ -175,22 +178,39 @@ export function MultiImageUpload({
         {!disabled ? (
           <div className="rpm-multi-img__actions">
             <input
-              ref={inputRef}
+              ref={galleryRef}
               id={inputId}
               type="file"
               accept={acceptAttr}
               multiple
-              disabled={uploading || value.length >= max}
+              disabled={uploading || atCap}
+              className="rpm-multi-img__input"
+              onChange={(e) => void onPick(e.target.files)}
+            />
+            <input
+              ref={cameraRef}
+              type="file"
+              accept={acceptAttr}
+              capture="environment"
+              disabled={uploading || atCap}
               className="rpm-multi-img__input"
               onChange={(e) => void onPick(e.target.files)}
             />
             <button
               type="button"
               className="rpm-multi-img__btn"
-              disabled={uploading || value.length >= max}
-              onClick={() => inputRef.current?.click()}
+              disabled={uploading || atCap}
+              onClick={() => galleryRef.current?.click()}
             >
-              {uploading ? 'جارٍ الرفع…' : value.length ? 'إضافة صور' : 'اختيار صور'}
+              {uploading ? 'جارٍ الرفع…' : value.length ? 'إضافة من المعرض' : 'من المعرض'}
+            </button>
+            <button
+              type="button"
+              className="rpm-multi-img__btn"
+              disabled={uploading || atCap}
+              onClick={() => cameraRef.current?.click()}
+            >
+              كاميرا
             </button>
             {value.length > 0 ? (
               <span className="rpm-multi-img__count">{value.length} / {max}</span>
