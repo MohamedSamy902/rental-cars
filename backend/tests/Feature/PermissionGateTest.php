@@ -2,6 +2,7 @@
 
 namespace Tests\Feature;
 
+use App\Models\Permission;
 use App\Models\Role;
 use App\Models\TenantSetting;
 use App\Models\User;
@@ -83,5 +84,62 @@ class PermissionGateTest extends TestCase
             'operational' => ['require_handover_signature' => true],
         ])->assertOk()
             ->assertJsonPath('data.print_footer', 'تذييل تشغيل');
+    }
+
+    /**
+     * @param  list<string>  $keys
+     */
+    private function actingWithKeys(array $keys): User
+    {
+        $role = Role::query()->create([
+            'name' => 'perm_'.md5(implode(',', $keys).microtime(true)),
+            'label' => 'اختبار صلاحيات',
+        ]);
+        $role->permissions()->sync(
+            Permission::query()->whereIn('key', $keys)->pluck('id')
+        );
+        $user = User::factory()->create(['role_id' => $role->id, 'is_active' => true]);
+        Sanctum::actingAs($user);
+
+        return $user;
+    }
+
+    public function test_customers_create_works_without_customers_view(): void
+    {
+        $this->actingWithKeys(['customers.create']);
+
+        $this->getJson('/api/customers')->assertStatus(403);
+
+        $this->postJson('/api/customers', [
+            'full_name' => 'عميل إضافة فقط',
+            'phone' => '01011112222',
+            'nationality' => 'مصري',
+            'birth_date' => '1990-01-01',
+            'license_number' => 'LIC-CREATE-ONLY',
+            'license_expires_on' => now()->addYears(2)->toDateString(),
+        ])->assertCreated();
+
+        $this->getJson('/api/media/limits')->assertOk();
+        $this->getJson('/api/settings/tenant')->assertOk();
+    }
+
+    public function test_contracts_create_can_use_recommend_and_tenant_without_view(): void
+    {
+        $this->actingWithKeys(['contracts.create']);
+
+        $this->getJson('/api/contracts')->assertStatus(403);
+        $this->getJson('/api/customers')->assertStatus(403);
+
+        $this->getJson('/api/vehicles/recommend')->assertOk();
+        $this->getJson('/api/settings/tenant')->assertOk();
+        $this->getJson('/api/media/limits')->assertOk();
+    }
+
+    public function test_inventory_create_can_read_catalogs_without_view(): void
+    {
+        $this->actingWithKeys(['inventory.create']);
+
+        $this->getJson('/api/inventory')->assertStatus(403);
+        $this->getJson('/api/inventory/catalogs')->assertOk();
     }
 }

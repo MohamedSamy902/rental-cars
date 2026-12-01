@@ -1,10 +1,11 @@
 import { useEffect, useMemo, useState } from 'react'
 import { api, type ApiError } from '@/shared/api/client'
+import { useAuth } from '@/shared/auth/AuthContext'
 import { currentCivilMonth } from '@/shared/lib/dates'
 import { formatDate, formatMoney } from '@/shared/lib/format'
 import { useQueryTab } from '@/shared/lib/useQueryTab'
 import {
-  PageHeader, Button, Fab, FilterBar, MetricCardGrid, useToast, DataTable, Badge,
+  PageHeader, Button, Fab, FilterBar, MetricCardGrid, useToast, DataTable, Badge, EmptyState,
   IconReceipt, IconCalendar, IconWallet, IconChart, IconEdit, type DataColumn,
 } from '@/shared/ui'
 import { ExpenseSheet, type ExpenseEditInitial } from '@/shared/forms/ExpenseSheet'
@@ -65,6 +66,9 @@ const columns: DataColumn<Expense>[] = [
 
 export function ExpensesPage() {
   const toast = useToast()
+  const { can } = useAuth()
+  const canView = can('expenses.view') || can('hr.expenses')
+  const canCreate = can('expenses.create') || can('hr.expenses')
   const [rows, setRows] = useState<Expense[]>([])
   const [loading, setLoading] = useState(true)
   const [open, setOpen] = useState(false)
@@ -105,7 +109,14 @@ export function ExpensesPage() {
     }
   }
 
-  useEffect(() => { void load(page) }, [chip, page])
+  useEffect(() => {
+    if (!canView) {
+      setLoading(false)
+      setRows([])
+      return
+    }
+    void load(page)
+  }, [canView, chip, page])
 
   const visible = useMemo(() => {
     const q = search.trim().toLowerCase()
@@ -149,10 +160,30 @@ export function ExpensesPage() {
     setOpen(true)
   }
 
+  if (!canView && canCreate) {
+    return (
+      <div className="rpm-stack">
+        <PageHeader title="المصروفات" subtitle="صلاحية إضافة مصروف بدون عرض القائمة" action={<Button onClick={openCreate}>مصروف جديد</Button>} mobileFab />
+        <Fab label="مصروف جديد" onClick={openCreate} />
+        <EmptyState
+          title="إضافة مصروف فقط"
+          description="يمكنك تسجيل مصروف جديد من هنا دون صلاحية عرض قائمة المصروفات."
+          action={<Button onClick={openCreate}>مصروف جديد</Button>}
+        />
+        <ExpenseSheet
+          open={open}
+          onClose={() => setOpen(false)}
+          initial={editing}
+          onSaved={() => setOpen(false)}
+        />
+      </div>
+    )
+  }
+
   return (
     <div className="rpm-stack">
-      <PageHeader title="المصروفات" subtitle="تشغيل · فرع · صيانة · مع تتبّع من دفع ومتى" action={<Button onClick={openCreate}>مصروف جديد</Button>} mobileFab />
-      <Fab label="مصروف جديد" onClick={openCreate} />
+      <PageHeader title="المصروفات" subtitle="تشغيل · فرع · صيانة · مع تتبّع من دفع ومتى" action={canCreate ? <Button onClick={openCreate}>مصروف جديد</Button> : null} mobileFab={canCreate} />
+      {canCreate ? <Fab label="مصروف جديد" onClick={openCreate} /> : null}
 
       <MetricCardGrid
         label="ملخص المصروفات"

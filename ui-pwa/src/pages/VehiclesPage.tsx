@@ -11,7 +11,7 @@ import { useQueryTab } from '@/shared/lib/useQueryTab'
 import { useAuth } from '@/shared/auth/AuthContext'
 import {
   PageHeader, MetricCardGrid, FilterBar, CollapsibleFilters, Button, StatusPill, Badge, Fab, DataTable,
-  useToast, ErrorState, IconEye, IconCalendar, IconClipboard, IconCar, IconCheck, IconKey, IconWrench, IconEdit,
+  useToast, EmptyState, ErrorState, IconEye, IconCalendar, IconClipboard, IconCar, IconCheck, IconKey, IconWrench, IconEdit,
   Sheet, MoneyField, DateField, TextAreaField, SelectField, AuthMediaImage,
   type DataColumn, type MenuItem, type SelectOption,
 } from '@/shared/ui'
@@ -139,6 +139,8 @@ export function VehiclesPage() {
   const location = useLocation()
   const [searchParams, setSearchParams] = useSearchParams()
   const { can, isIntegrator } = useAuth()
+  const canView = can('vehicles.view')
+  const canCreate = can('vehicles.create')
   const canOwners = can('owners.view') || isIntegrator
   const openVehicle = (id: number) => {
     pinScrollForNavigation(routeScrollKey(location.pathname, location.search), readScrollY())
@@ -336,9 +338,15 @@ export function VehiclesPage() {
   }
 
   useEffect(() => {
+    if (!canView) {
+      setLoading(false)
+      setRows([])
+      setError('')
+      return
+    }
     const t = window.setTimeout(() => void load(), 250)
     return () => window.clearTimeout(t)
-  }, [search, chip, withinDays, licenseWithinDays, simWithinDays, simDueOnly, agreementWithinDays, page, dateFrom, dateTo, statusFilter, sort, ownerFilter])
+  }, [canView, search, chip, withinDays, licenseWithinDays, simWithinDays, simDueOnly, agreementWithinDays, page, dateFrom, dateTo, statusFilter, sort, ownerFilter])
 
   const columns: DataColumn<Vehicle>[] = useMemo(() => {
     if (chip === 'owner_agreement_expiring') {
@@ -679,15 +687,40 @@ export function VehiclesPage() {
     setPage(1)
   }
 
+  if (!canView && canCreate) {
+    return (
+      <div className="rpm-stack">
+        <PageHeader
+          title="العربيات"
+          subtitle="صلاحية إضافة عربية بدون عرض القائمة"
+          action={<Button onClick={() => setOpen(true)}>إضافة عربية</Button>}
+          mobileFab
+        />
+        <Fab label="إضافة عربية" onClick={() => setOpen(true)} />
+        <EmptyState
+          title="إضافة عربية فقط"
+          description="يمكنك تسجيل عربية جديدة من هنا دون صلاحية عرض بيانات الأسطول."
+          action={<Button onClick={() => setOpen(true)}>إضافة عربية</Button>}
+        />
+        <VehicleFormSheet
+          open={open}
+          mode="create"
+          onClose={() => setOpen(false)}
+          onSaved={() => setOpen(false)}
+        />
+      </div>
+    )
+  }
+
   return (
     <div className="rpm-stack">
       <PageHeader
         title="العربيات"
         subtitle="أسطول التشغيل — اضغط عرض لفتح الملف الكامل"
-        action={<Button onClick={() => setOpen(true)}>إضافة عربية</Button>}
-        mobileFab
+        action={canCreate ? <Button onClick={() => setOpen(true)}>إضافة عربية</Button> : null}
+        mobileFab={canCreate}
       />
-      <Fab label="إضافة عربية" onClick={() => setOpen(true)} />
+      {canCreate ? <Fab label="إضافة عربية" onClick={() => setOpen(true)} /> : null}
 
       <MetricCardGrid
         label="ملخص الأسطول"

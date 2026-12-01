@@ -1,9 +1,10 @@
 import { useEffect, useMemo, useState } from 'react'
 import { api, type ApiError } from '@/shared/api/client'
+import { useAuth } from '@/shared/auth/AuthContext'
 import { todayCivilIso } from '@/shared/lib/dates'
 import { useQueryTab } from '@/shared/lib/useQueryTab'
 import {
-  PageHeader, FilterBar, Button, Sheet, Fab, TextField, NumberField, MoneyField, SelectField, CreatableChoiceField, StatusPill, useToast, DataTable, IconBox, IconEdit,
+  PageHeader, FilterBar, Button, Sheet, Fab, TextField, NumberField, MoneyField, SelectField, CreatableChoiceField, StatusPill, useToast, DataTable, EmptyState, IconBox, IconEdit,
   type DataColumn,
 } from '@/shared/ui'
 import './pages.css'
@@ -59,6 +60,9 @@ const InventoryPageTabs = ['all', 'low'] as const
 
 export function InventoryPage() {
   const toast = useToast()
+  const { can } = useAuth()
+  const canView = can('inventory.view')
+  const canCreate = can('inventory.create')
   const [rows, setRows] = useState<Item[]>([])
   const [loading, setLoading] = useState(true)
   const [openItem, setOpenItem] = useState(false)
@@ -123,7 +127,14 @@ export function InventoryPage() {
   }
 
   useEffect(() => { void loadCatalogs() }, [])
-  useEffect(() => { void load(page) }, [page])
+  useEffect(() => {
+    if (!canView) {
+      setLoading(false)
+      setRows([])
+      return
+    }
+    void load(page)
+  }, [canView, page])
 
   function openCreateItem() {
     setEditingItem(null)
@@ -192,7 +203,8 @@ export function InventoryPage() {
       }
       setOpenItem(false)
       setEditingItem(null)
-      await Promise.all([load(), loadCatalogs()])
+      if (canView) await Promise.all([load(), loadCatalogs()])
+      else await loadCatalogs()
     } catch (e) {
       toast.error((e as ApiError).message)
     } finally {
@@ -233,20 +245,71 @@ export function InventoryPage() {
     }
   }
 
+  if (!canView && canCreate) {
+    return (
+      <div className="rpm-stack">
+        <PageHeader
+          title="المخزون"
+          subtitle="صلاحية إضافة صنف بدون عرض القائمة"
+          action={<Button onClick={openCreateItem}>صنف + كمية</Button>}
+          mobileFab
+        />
+        <Fab label="صنف + كمية" onClick={openCreateItem} />
+        <EmptyState
+          title="إضافة مخزون فقط"
+          description="يمكنك إضافة صنف وكمية من هنا دون صلاحية عرض قائمة المخزون."
+          action={<Button onClick={openCreateItem}>صنف + كمية</Button>}
+        />
+        <Sheet
+          open={openItem}
+          title="صنف مخزون + كمية"
+          onClose={() => { setOpenItem(false); setEditingItem(null) }}
+          footer={<><Button loading={savingItem} onClick={() => void saveItem()}>حفظ بالصنف والكمية</Button><Button variant="secondary" onClick={() => { setOpenItem(false); setEditingItem(null) }}>إلغاء</Button></>}
+        >
+          <div className="rpm-form-grid">
+            <TextField label="الاسم" required value={itemForm.name} onChange={(e) => setItemForm({ ...itemForm, name: e.target.value })} />
+            <CreatableChoiceField
+              label="التصنيف"
+              required
+              value={itemForm.category}
+              options={categoryOptions}
+              addHint="مثال: إضاءة · تكييف — ثم إضافة"
+              onChange={(category) => setItemForm({ ...itemForm, category })}
+              onOptionAdded={(category) => setCategoryOptions((prev) => (prev.includes(category) ? prev : [...prev, category]))}
+            />
+            <CreatableChoiceField
+              label="وحدة القياس"
+              required
+              value={itemForm.unit}
+              options={unitOptions}
+              addHint="مثال: شريط · علبة صغيرة — ثم إضافة"
+              onChange={(unit) => setItemForm({ ...itemForm, unit })}
+              onOptionAdded={(unit) => setUnitOptions((prev) => (prev.includes(unit) ? prev : [...prev, unit]))}
+            />
+            <NumberField label="حد التنبيه" value={itemForm.reorder_level} onChange={(e) => setItemForm({ ...itemForm, reorder_level: e.target.value })} />
+            <NumberField label="الكمية" required value={itemForm.quantity} onChange={(e) => setItemForm({ ...itemForm, quantity: e.target.value })} />
+            <MoneyField label="سعر الوحدة" required value={itemForm.unit_cost} onChange={(e) => setItemForm({ ...itemForm, unit_cost: e.target.value })} />
+            <TextField label="المورد" value={itemForm.supplier} onChange={(e) => setItemForm({ ...itemForm, supplier: e.target.value })} />
+          </div>
+        </Sheet>
+      </div>
+    )
+  }
+
   return (
     <div className="rpm-stack">
       <PageHeader
         title="المخزون"
         subtitle="أضف الكمية مع الصنف · عند الصيانة من المخزون تُخصم الكمية تلقائياً (الأقدم أولاً)"
-        action={
+        action={canCreate ? (
           <div style={{ display: 'flex', gap: '0.5rem' }}>
-            <Button variant="secondary" onClick={() => setOpenBatch(true)}>زيادة كمية</Button>
+            {canView ? <Button variant="secondary" onClick={() => setOpenBatch(true)}>زيادة كمية</Button> : null}
             <Button onClick={openCreateItem}>صنف + كمية</Button>
           </div>
-        }
-        mobileFab
+        ) : null}
+        mobileFab={canCreate}
       />
-      <Fab label="صنف + كمية" onClick={openCreateItem} />
+      {canCreate ? <Fab label="صنف + كمية" onClick={openCreateItem} /> : null}
       <FilterBar
         search={search}
         onSearchChange={setSearch}

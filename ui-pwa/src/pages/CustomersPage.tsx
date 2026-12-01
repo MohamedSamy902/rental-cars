@@ -9,9 +9,10 @@ import { NationalityField } from '@/shared/forms/NationalityField'
 import { useQueryTab } from '@/shared/lib/useQueryTab'
 import { useLatestRequest } from '@/shared/lib/useLatestRequest'
 import { useSharedAttentionSignals } from '@/shared/lib/useAttentionSignals'
+import { useAuth } from '@/shared/auth/AuthContext'
 import {
   PageHeader, FilterBar, Button, StatusPill, Sheet, Fab, DetailList, DataTable, TextField, TextAreaField,
-  MediaUpload, useToast, SkeletonBlock, ErrorState, IconEye, IconEdit, IconClipboard, PhoneActions,
+  MediaUpload, useToast, SkeletonBlock, EmptyState, ErrorState, IconEye, IconEdit, IconClipboard, PhoneActions,
   type DataColumn, type MenuItem,
 } from '@/shared/ui'
 import './pages.css'
@@ -55,6 +56,9 @@ const CustomersPageTabs = ['all', 'active', 'blacklist'] as const
 
 export function CustomersPage() {
   const toast = useToast()
+  const { can } = useAuth()
+  const canView = can('customers.view')
+  const canCreate = can('customers.create')
   const navigate = useNavigate()
   const location = useLocation()
   const openCustomer = (id: number) => {
@@ -122,9 +126,15 @@ export function CustomersPage() {
   }
 
   useEffect(() => {
+    if (!canView) {
+      setLoading(false)
+      setRows([])
+      setError('')
+      return
+    }
     const t = window.setTimeout(() => void load(page), 250)
     return () => window.clearTimeout(t)
-  }, [search, chip, page])
+  }, [canView, search, chip, page])
 
   async function openDetail(id: number) {
     openCustomer(id)
@@ -148,7 +158,7 @@ export function CustomersPage() {
       toast.success('تم تسجيل العميل.')
       setOpen(false)
       setForm(emptyForm)
-      await load()
+      if (canView) await load()
     } catch (e) {
       mapApiErrors(e)
     } finally {
@@ -305,15 +315,37 @@ export function CustomersPage() {
     </div>
   )
 
+  if (!canView && canCreate) {
+    return (
+      <div className="rpm-stack">
+        <PageHeader
+          title="العملاء"
+          subtitle="صلاحية إضافة عميل بدون عرض القائمة"
+          action={<Button onClick={() => { setForm(emptyForm); setFieldErrors({}); setOpen(true) }}>إضافة عميل</Button>}
+          mobileFab
+        />
+        <Fab label="إضافة عميل" onClick={() => { setForm(emptyForm); setFieldErrors({}); setOpen(true) }} />
+        <EmptyState
+          title="إضافة عميل فقط"
+          description="يمكنك تسجيل عميل جديد من هنا دون صلاحية عرض بيانات العملاء."
+          action={<Button onClick={() => { setForm(emptyForm); setFieldErrors({}); setOpen(true) }}>إضافة عميل</Button>}
+        />
+        <Sheet open={open} title="إضافة عميل" onClose={() => setOpen(false)} footer={<><Button loading={saving} onClick={onSave}>حفظ</Button><Button variant="secondary" onClick={() => setOpen(false)}>إلغاء</Button></>}>
+          {formFields}
+        </Sheet>
+      </div>
+    )
+  }
+
   return (
     <div className="rpm-stack">
       <PageHeader
         title="العملاء"
         subtitle="عملاء الإيجار · قائمة سوداء بصلاحية"
-        action={<Button onClick={() => setOpen(true)}>إضافة عميل</Button>}
-        mobileFab
+        action={canCreate ? <Button onClick={() => setOpen(true)}>إضافة عميل</Button> : null}
+        mobileFab={canCreate}
       />
-      <Fab label="إضافة عميل" onClick={() => setOpen(true)} />
+      {canCreate ? <Fab label="إضافة عميل" onClick={() => setOpen(true)} /> : null}
       <FilterBar
         search={search}
         onSearchChange={(v) => { setSearch(v); setPage(1) }}
