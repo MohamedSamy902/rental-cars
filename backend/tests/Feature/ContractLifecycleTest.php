@@ -268,6 +268,22 @@ class ContractLifecycleTest extends TestCase
                 ->where('source', 'like', 'contract_close_excess_adj:'.$id.':%')
                 ->exists()
         );
+
+        $audit = \App\Models\AuditLog::query()
+            ->where('action', 'return_corrected')
+            ->where('record_id', $id)
+            ->latest('id')
+            ->first();
+        $this->assertNotNull($audit);
+        $this->assertSame(30000, (int) ($audit->before['odometer_in'] ?? 0));
+        $this->assertSame(10600, (int) ($audit->after['odometer_in'] ?? 0));
+        $this->assertSame(97000, (int) ($audit->before['excess_km_amount'] ?? 0));
+        $this->assertSame(0, (int) ($audit->after['excess_km_amount'] ?? 0));
+
+        $sentence = app(\App\Services\Operations\AuditNarrator::class)
+            ->summarize($audit, 'مدير أعلى', 'مدير أعلى');
+        $this->assertStringContainsString('العداد من 30000 إلى 10600', $sentence);
+        $this->assertStringContainsString('رسوم كم الزيادة من 97000 إلى 0', $sentence);
     }
 
     public function test_correct_return_forbidden_for_non_super_admin(): void

@@ -73,6 +73,45 @@
   color: var(--text-muted);
 }
 
+.audit-log-card__diff {
+  margin: 0.65rem 0 0;
+  padding: 0.55rem 0.7rem;
+  border-radius: 12px;
+  background: var(--surface-2);
+  border: 1px solid var(--border);
+  display: grid;
+  gap: 0.35rem;
+}
+
+.audit-log-card__diff-row {
+  display: grid;
+  grid-template-columns: minmax(7rem, 0.45fr) minmax(0, 1fr);
+  gap: 0.5rem;
+  align-items: baseline;
+  margin: 0;
+}
+
+.audit-log-card__diff-row dt {
+  margin: 0;
+  color: var(--text-muted);
+  font-size: 0.85rem;
+}
+
+.audit-log-card__diff-row dd {
+  margin: 0;
+  font-variant-numeric: tabular-nums;
+  overflow-wrap: anywhere;
+}
+
+.audit-log-card__diff-from {
+  text-decoration: line-through;
+  color: var(--text-muted);
+}
+
+.audit-log-card__diff-to {
+  font-weight: 600;
+}
+
 @media (min-width: 720px) {
   .audit-filters__fields {
     grid-template-columns: repeat(2, minmax(0, 1fr));

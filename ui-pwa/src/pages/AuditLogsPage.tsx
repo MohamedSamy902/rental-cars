@@ -18,7 +18,23 @@ type Log = {
   user_name?: string | null
   user_role_title?: string | null
   user_phrase?: string | null
+  before?: Record<string, unknown> | null
+  after?: Record<string, unknown> | null
   created_at?: string
+}
+
+const RETURN_CORR_FIELDS: { key: string; label: string }[] = [
+  { key: 'odometer_in', label: 'عداد العودة' },
+  { key: 'excess_km', label: 'كم الزيادة' },
+  { key: 'excess_km_amount', label: 'رسوم كم الزيادة' },
+  { key: 'final_total', label: 'الإجمالي النهائي' },
+]
+
+function formatAuditValue(value: unknown): string {
+  if (value == null || value === '') return '—'
+  if (typeof value === 'number') return String(value)
+  if (typeof value === 'string') return value
+  return String(value)
 }
 
 type FilterUser = { id: number; name: string; role_title?: string | null; label?: string }
@@ -210,27 +226,57 @@ export function AuditLogsPage() {
 
       {!loading && !error && rows.length > 0 ? (
         <div className="rpm-card-list audit-log-list">
-          {rows.map((r) => (
-            <article key={r.id} className="rpm-card audit-log-card">
-              <div className="rpm-card__row">
-                <strong className="audit-log-card__summary">{r.summary || r.action}</strong>
-                <span className="muted audit-log-card__time">
-                  {r.created_at ? formatDateTime(r.created_at) : ''}
-                </span>
-              </div>
-              <div className="rpm-card__meta">
-                <span>
-                  {r.user_phrase
-                    || (r.user_role_title && r.user_name
-                      ? `${r.user_role_title} (${r.user_name})`
-                      : null)
-                    || r.user_name
-                    || (r.user_id ? `مستخدم #${r.user_id}` : 'النظام')}
-                </span>
-                {!r.summary && r.action ? <span className="audit-log-card__action">{r.action}</span> : null}
-              </div>
-            </article>
-          ))}
+          {rows.map((r) => {
+            const showReturnDiff = r.action === 'return_corrected'
+              && (r.before || r.after)
+            return (
+              <article key={r.id} className="rpm-card audit-log-card">
+                <div className="rpm-card__row">
+                  <strong className="audit-log-card__summary">{r.summary || r.action}</strong>
+                  <span className="muted audit-log-card__time">
+                    {r.created_at ? formatDateTime(r.created_at) : ''}
+                  </span>
+                </div>
+                <div className="rpm-card__meta">
+                  <span>
+                    {r.user_phrase
+                      || (r.user_role_title && r.user_name
+                        ? `${r.user_role_title} (${r.user_name})`
+                        : null)
+                      || r.user_name
+                      || (r.user_id ? `مستخدم #${r.user_id}` : 'النظام')}
+                  </span>
+                  {!r.summary && r.action ? <span className="audit-log-card__action">{r.action}</span> : null}
+                </div>
+                {showReturnDiff ? (
+                  <dl className="audit-log-card__diff">
+                    {RETURN_CORR_FIELDS.map(({ key, label }) => {
+                      const from = r.before?.[key]
+                      const to = r.after?.[key]
+                      if (from == null && to == null) return null
+                      return (
+                        <div key={key} className="audit-log-card__diff-row">
+                          <dt>{label}</dt>
+                          <dd>
+                            <span className="muted">قبل </span>
+                            <span className="audit-log-card__diff-from">{formatAuditValue(from)}</span>
+                            <span className="muted"> · بعد </span>
+                            <span className="audit-log-card__diff-to">{formatAuditValue(to)}</span>
+                          </dd>
+                        </div>
+                      )
+                    })}
+                    {typeof r.after?.notes === 'string' && r.after.notes.trim() ? (
+                      <div className="audit-log-card__diff-row">
+                        <dt>السبب</dt>
+                        <dd>{r.after.notes}</dd>
+                      </div>
+                    ) : null}
+                  </dl>
+                ) : null}
+              </article>
+            )
+          })}
         </div>
       ) : null}
     </div>
