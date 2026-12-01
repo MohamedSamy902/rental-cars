@@ -339,7 +339,7 @@ export function BookingsPage() {
             {b.balance_due_on ? (
               <span className="rpm-table__sub rpm-contract-deferred">{formatDate(b.balance_due_on)}</span>
             ) : (
-              <span className="rpm-table__sub">بدون تاريخ</span>
+              <span className="rpm-table__sub rpm-contract-deferred-missing">بلا تاريخ تحصيل</span>
             )}
           </>
         )

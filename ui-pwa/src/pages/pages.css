@@ -230,6 +230,11 @@
   font-weight: 700;
 }
 
+.rpm-contract-deferred-missing {
+  color: var(--danger-ink, var(--danger, #b91c1c)) !important;
+  font-weight: 700;
+}
+
 .rpm-dt-card__field:has(.rpm-contract-deferred) {
   background: color-mix(in srgb, var(--warning, #f59e0b) 10%, var(--surface-2, var(--surface)));
   border-color: color-mix(in srgb, var(--warning, #f59e0b) 26%, var(--border));
