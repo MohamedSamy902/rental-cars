@@ -73,8 +73,12 @@ class AccountingMonthLedgerTest extends TestCase
         $this->assertSame(250, $ledger['summary']['expenses']);
         $this->assertArrayNotHasKey('deposits_received', $ledger['summary']);
         $this->assertArrayNotHasKey('deposits', $ledger);
+        $income = (int) $ledger['summary']['rent_revenue'] + 300;
+        $collected = (int) $ledger['summary']['payments_in'];
+        $this->assertSame(1, $collected); // دفعة الإنشاء فقط — خصم التأمين ليس نقداً
+        $this->assertSame(max(0, $income - $collected), (int) $ledger['summary']['uncollected']);
         $this->assertSame(
-            $ledger['summary']['rent_revenue'] + 300 - 250,
+            $collected - 250,
             $ledger['summary']['net_operating'],
         );
 

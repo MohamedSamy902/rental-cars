@@ -138,6 +138,15 @@ class MonthLedgerService
         $expensesTotal = (int) $expenses->sum('amount');
         $payrollTotal = (int) $payroll->sum('amount');
         $ownersTotal = (int) $ownerPayouts->sum('amount');
+        $paymentsInTotal = (int) $paymentsIn->sum('amount');
+        $cash = $this->accounting->monthCashOperatingNet(
+            $rentTotal,
+            $feesTotal,
+            $paymentsInTotal,
+            $expensesTotal,
+            $payrollTotal,
+            $ownersTotal,
+        );
 
         $lock = MonthLock::query()->where(compact('year', 'month'))->first();
 
@@ -154,11 +163,12 @@ class MonthLedgerService
             'summary' => [
                 'rent_revenue' => $rentTotal,
                 'fees_revenue' => $feesTotal,
+                'payments_in' => $paymentsInTotal,
+                'uncollected' => $cash['uncollected'],
                 'expenses' => $expensesTotal,
                 'payroll_paid' => $payrollTotal,
                 'owners_paid' => $ownersTotal,
-                'net_operating' => $rentTotal + $feesTotal - $expensesTotal - $payrollTotal - $ownersTotal,
-                'payments_in' => (int) $paymentsIn->sum('amount'),
+                'net_operating' => $cash['net_operating'],
                 'client_payouts' => (int) $clientPayouts->sum('amount'),
                 'violations_tracked' => (int) $violations->sum('amount'),
                 'completed_contracts' => Contract::query()

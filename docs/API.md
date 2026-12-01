@@ -541,7 +541,7 @@ Query:
 
 | Method | Path |
 |--------|------|
-| GET | `/accounting/overview` | شهور (إيرادات إيجار موزّعة · مصروفات · `net_operating` · عقود مكتملة) · حسابات · مقبوضات |
+| GET | `/accounting/overview` | شهور (إيرادات · رسوم · `payments_in` · `uncollected` · مصروفات · `net_operating` نقدي · عقود مكتملة) · حسابات · مقبوضات |
 | GET | `/accounting/daily-cash?date=` | حركة فلوس يوم (قبض · مصروف · راتب · مالك) — افتراضي تاريخ اليوم |
 | GET | `/accounting/months/{year}/{month}` | دفتر الشهر: إيجار · رسوم · مصروفات · تأمينات · مدفوعات عملاء · رواتب · مخالفات متابعة · سجل إقفال |
 | POST | `/accounting/lock-month` | `{ year, month }` |
