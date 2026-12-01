@@ -32,6 +32,7 @@ type MonthRow = {
   fees_revenue?: number
   expenses?: number
   payroll_paid?: number
+  owners_paid?: number
   net_operating?: number
   completed_contracts: number
 }
@@ -295,12 +296,16 @@ export function AccountsPage() {
                     <dd className="tabular-nums">{formatMoney(m.rent_revenue)}</dd>
                   </div>
                   <div>
-                    <dt>رسوم أخرى (تشغيل/كم/أضرار…)</dt>
+                    <dt>رسوم أخرى (كم زيادة · أضرار · تشغيل · تسليم)</dt>
                     <dd className="tabular-nums">{formatMoney(m.fees_revenue ?? 0)}</dd>
                   </div>
                   <div>
                     <dt>مصروفات</dt>
                     <dd className="tabular-nums">{formatMoney(m.expenses ?? 0)}</dd>
+                  </div>
+                  <div>
+                    <dt>صرف ملاك العربيات</dt>
+                    <dd className="tabular-nums">{formatMoney(m.owners_paid ?? 0)}</dd>
                   </div>
                   <div>
                     <dt>رواتب مصروفة</dt>
@@ -309,7 +314,16 @@ export function AccountsPage() {
                   <div>
                     <dt>صافي الربح</dt>
                     <dd className={`tabular-nums ${(m.net_operating ?? 0) >= 0 ? 'ac-month__net--pos' : 'ac-month__net--neg'}`}>
-                      {formatMoney(m.net_operating ?? (m.rent_revenue + (m.fees_revenue ?? 0) - (m.expenses ?? 0) - (m.payroll_paid ?? 0)))}
+                      {formatMoney(
+                        m.net_operating
+                          ?? (
+                            m.rent_revenue
+                            + (m.fees_revenue ?? 0)
+                            - (m.expenses ?? 0)
+                            - (m.payroll_paid ?? 0)
+                            - (m.owners_paid ?? 0)
+                          ),
+                      )}
                     </dd>
                   </div>
                   <div>
