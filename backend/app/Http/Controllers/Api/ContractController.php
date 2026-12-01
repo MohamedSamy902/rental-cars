@@ -583,6 +583,7 @@ class ContractController extends Controller
             'odometer_in' => ['required', 'integer', 'min:0'],
             'returned_at' => ['nullable', 'date'],
             'damage_fee' => ['nullable', 'integer', 'min:0'],
+            'excess_km_amount' => ['nullable', 'integer', 'min:0'],
             'notes' => ['nullable', 'string'],
             'signature_data' => ['nullable', 'string'],
             'accessories' => ['nullable', 'array'],
@@ -593,9 +594,15 @@ class ContractController extends Controller
             'damages' => ['nullable', 'array'],
             'damages.*.position' => ['required_with:damages', 'string'],
             'damages.*.description' => ['required_with:damages', 'string'],
-        ], [], ['odometer_in' => 'عداد العودة']);
+        ], [], [
+            'odometer_in' => 'عداد العودة',
+            'excess_km_amount' => 'رسوم كيلو الزيادة',
+        ]);
 
         $returnedAt = isset($data['returned_at']) ? new \DateTimeImmutable($data['returned_at']) : null;
+        $excessOverride = array_key_exists('excess_km_amount', $data)
+            ? (int) $data['excess_km_amount']
+            : null;
 
         try {
             $contract = $this->lifecycle->completeOnReturn(
@@ -605,6 +612,7 @@ class ContractController extends Controller
                 $request->user()?->id,
                 (int) ($data['damage_fee'] ?? 0),
                 $data,
+                $excessOverride,
             );
         } catch (DomainException $e) {
             return response()->json(['message' => $e->getMessage()], 422);

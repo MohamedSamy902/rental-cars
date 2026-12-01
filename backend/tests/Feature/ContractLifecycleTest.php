@@ -166,6 +166,53 @@ class ContractLifecycleTest extends TestCase
         $this->assertSame(6000, $credit);
     }
 
+    public function test_return_accepts_manual_excess_km_amount_override(): void
+    {
+        $create = $this->postJson('/api/contracts', [
+            'payment_amount' => 1000,
+            'payment_method' => 'cash',
+            'customer_id' => $this->customer->id,
+            'vehicle_id' => $this->vehicle->id,
+            'starts_at' => now()->startOfDay()->toIso8601String(),
+            'planned_ends_at' => now()->startOfDay()->addDays(2)->toIso8601String(),
+            'daily_rate' => 1000,
+            'daily_km_allowance' => 200,
+            'excess_km_rate' => 5,
+            'prepaid_excess_km' => 0,
+            'balance_due_on' => now()->addDays(5)->toDateString(),
+        ])->assertCreated();
+
+        $id = (int) $create->json('data.id');
+        $this->postJson("/api/contracts/{$id}/approve")->assertOk();
+        $this->postJson("/api/contracts/{$id}/deposit", [
+            'method' => 'cash',
+            'receipt_number' => 'R-OVR',
+        ])->assertCreated();
+        $signature = 'sig-'.str_repeat('override-', 5);
+        $this->postJson("/api/contracts/{$id}/handover", [
+            'odometer_out' => 10000,
+            'signature_data' => $signature,
+        ])->assertOk();
+
+        // 3 days × 200 = 600 allowed; driven 1800 → excess 1200 × 5 = 6000 calculated.
+        // Manual discount: staff sends 4000 instead.
+        $ret = $this->postJson("/api/contracts/{$id}/return", [
+            'odometer_in' => 11800,
+            'returned_at' => now()->startOfDay()->addDays(2)->toIso8601String(),
+            'excess_km_amount' => 4000,
+            'signature_data' => $signature,
+        ])->assertOk();
+
+        $this->assertSame(1200, (int) $ret->json('data.excess_km'));
+        $this->assertSame(4000, (int) $ret->json('data.excess_km_amount'));
+        // period_rent 3000 + excess override 4000 = 7000
+        $this->assertSame(7000, (int) $ret->json('data.final_total'));
+
+        $income4100 = Account::query()->where('code', '4100')->firstOrFail();
+        $credit = (int) JournalLine::query()->where('account_id', $income4100->id)->sum('credit');
+        $this->assertSame(4000, $credit);
+    }
+
     public function test_unused_prepaid_excess_km_is_not_refunded(): void
     {
         $vehicle = Vehicle::query()->create([
