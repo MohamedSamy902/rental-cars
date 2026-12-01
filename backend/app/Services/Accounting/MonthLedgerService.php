@@ -26,8 +26,8 @@ class MonthLedgerService
     private const FEE_ACCOUNTS = [
         '4100' => 'كيلومترات زيادة',
         '4200' => 'أضرار',
-        '4300' => 'رسوم تشغيل',
-        '4400' => 'خدمة تسليم واستلام',
+        '4300' => 'رسوم تأمين تشغيل',
+        '4400' => 'تسليم واستلام',
     ];
 
     public function __construct(private readonly AccountingService $accounting) {}

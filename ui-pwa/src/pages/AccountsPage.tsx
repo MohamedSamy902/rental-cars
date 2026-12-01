@@ -296,7 +296,7 @@ export function AccountsPage() {
                     <dd className="tabular-nums">{formatMoney(m.rent_revenue)}</dd>
                   </div>
                   <div>
-                    <dt>رسوم أخرى (تشغيل/كم/أضرار…)</dt>
+                    <dt>رسوم أخرى (كم زيادة · أضرار · تشغيل · تسليم)</dt>
                     <dd className="tabular-nums">{formatMoney(m.fees_revenue ?? 0)}</dd>
                   </div>
                   <div>

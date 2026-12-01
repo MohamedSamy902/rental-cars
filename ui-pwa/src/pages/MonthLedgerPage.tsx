@@ -220,7 +220,7 @@ export function MonthLedgerPage() {
         label="ملخص الشهر"
         items={[
           { id: 'rent', label: 'إيرادات الإيجار', value: s.rent_revenue, format: 'money', tone: 'success', icon: <IconCash size={16} /> },
-          { id: 'fees', label: 'رسوم وأضرار', value: s.fees_revenue, format: 'money', icon: <IconTrend size={16} /> },
+          { id: 'fees', label: 'رسوم أخرى', value: s.fees_revenue, format: 'money', icon: <IconTrend size={16} /> },
           { id: 'exp', label: 'المصروفات', value: s.expenses, format: 'money', tone: 'warning', icon: <IconReceipt size={16} /> },
           { id: 'owners', label: 'صرف ملاك', value: s.owners_paid ?? 0, format: 'money', tone: 'warning', icon: <IconReceipt size={16} /> },
           { id: 'pay', label: 'رواتب مصروفة', value: s.payroll_paid, format: 'money', icon: <IconBriefcase size={16} /> },
@@ -240,8 +240,11 @@ export function MonthLedgerPage() {
       </section>
 
       <section className="rpm-panel">
-        <div className="rpm-panel__head"><h3>رسوم وأضرار</h3></div>
-        <MoneyRows rows={data.fees} empty="رسوم وأضرار" render={(r) => ({
+        <div className="rpm-panel__head">
+          <h3>رسوم أخرى</h3>
+          <p className="muted" style={{ margin: 0 }}>كيلومترات زيادة · أضرار · تأمين تشغيل · تسليم واستلام</p>
+        </div>
+        <MoneyRows rows={data.fees} empty="لا رسوم إضافية هذا الشهر" render={(r) => ({
           title: `${r.kind || 'رسم'} · ${r.contract || ''}`,
           sub: `${when(r.date)} · ${r.customer || ''}`,
         })} />
