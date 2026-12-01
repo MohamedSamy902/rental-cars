@@ -149,6 +149,15 @@
   border-color: color-mix(in srgb, var(--brand) 28%, var(--border)) !important;
 }
 
+.ac-month__metric--warn dt {
+  color: var(--warning, #b45309);
+}
+
+.ac-month__metric--warn dd {
+  color: var(--warning, #b45309);
+  font-weight: 600;
+}
+
 .ac-month__metric--net {
   grid-column: 1 / -1;
 }

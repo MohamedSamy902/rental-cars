@@ -108,9 +108,11 @@ class AccountingDailyCashTest extends TestCase
         $this->assertNotNull($current);
         $this->assertSame(15000, (int) $current['owners_paid']);
         $this->assertSame(500, (int) $current['expenses']);
+        $income = (int) $current['rent_revenue'] + (int) ($current['fees_revenue'] ?? 0);
+        $collected = (int) ($current['payments_in'] ?? 0);
+        $this->assertSame(max(0, $income - $collected), (int) ($current['uncollected'] ?? -1));
         $this->assertSame(
-            (int) $current['rent_revenue']
-            + (int) ($current['fees_revenue'] ?? 0)
+            $collected
             - (int) $current['expenses']
             - (int) ($current['payroll_paid'] ?? 0)
             - (int) $current['owners_paid'],
@@ -120,7 +122,34 @@ class AccountingDailyCashTest extends TestCase
         $ledger = $this->getJson("/api/accounting/months/{$year}/{$month}")->assertOk()->json('data');
         $this->assertSame(15000, (int) $ledger['summary']['owners_paid']);
         $this->assertSame((int) $current['net_operating'], (int) $ledger['summary']['net_operating']);
+        $this->assertSame((int) ($current['uncollected'] ?? 0), (int) ($ledger['summary']['uncollected'] ?? -1));
         $this->assertCount(1, $ledger['owner_payouts']);
+    }
+
+    public function test_uncollected_fees_do_not_inflate_cash_net(): void
+    {
+        Payment::query()->create([
+            'amount' => 2000,
+            'paid_at' => now(),
+            'method' => 'نقدي',
+            'direction' => 'in',
+            'reference' => 'PARTIAL',
+            'link_type' => 'contract',
+            'link_id' => 99,
+        ]);
+
+        $svc = app(AccountingService::class);
+        $cash = $svc->monthCashOperatingNet(
+            rentRevenue: 5000,
+            feesRevenue: 3000,
+            paymentsIn: 2000,
+            expenses: 500,
+            payrollPaid: 0,
+            ownersPaid: 1000,
+        );
+
+        $this->assertSame(6000, $cash['uncollected']); // 8000 مستحق − 2000 محصّل
+        $this->assertSame(500, $cash['net_operating']); // 2000 − 500 − 1000
     }
 
     public function test_overview_and_payments_list_exclude_deposit_memos(): void

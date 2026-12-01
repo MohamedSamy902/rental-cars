@@ -30,6 +30,8 @@ type MonthRow = {
   locked: boolean
   rent_revenue: number
   fees_revenue?: number
+  payments_in?: number
+  uncollected?: number
   expenses?: number
   payroll_paid?: number
   owners_paid?: number
@@ -290,8 +292,10 @@ export function AccountsPage() {
               const payroll = m.payroll_paid ?? 0
               const owners = m.owners_paid ?? 0
               const incomeTotal = m.rent_revenue + fees
+              const collected = m.payments_in ?? 0
+              const uncollected = m.uncollected ?? Math.max(0, incomeTotal - collected)
               const outflowTotal = expenses + payroll + owners
-              const net = m.net_operating ?? (incomeTotal - outflowTotal)
+              const net = m.net_operating ?? (collected - outflowTotal)
               return (
               <article key={monthKey(m)} className="ac-month">
                 <header className="ac-month__head">
@@ -308,8 +312,16 @@ export function AccountsPage() {
                     <dd className="tabular-nums">{formatMoney(fees)}</dd>
                   </div>
                   <div className="ac-month__metric--total">
-                    <dt>إجمالي الإيراد</dt>
+                    <dt>مستحق (إيرادات)</dt>
                     <dd className="tabular-nums">{formatMoney(incomeTotal)}</dd>
+                  </div>
+                  <div>
+                    <dt>استلمته فعلاً</dt>
+                    <dd className="tabular-nums">{formatMoney(collected)}</dd>
+                  </div>
+                  <div className="ac-month__metric--warn">
+                    <dt>متأخر</dt>
+                    <dd className="tabular-nums">{formatMoney(uncollected)}</dd>
                   </div>
                   <div>
                     <dt>مصروفات تشغيل</dt>
@@ -328,7 +340,7 @@ export function AccountsPage() {
                     <dd className="tabular-nums">{formatMoney(outflowTotal)}</dd>
                   </div>
                   <div className="ac-month__metric--net">
-                    <dt>صافي الربح</dt>
+                    <dt>صافي الربح الحقيقي</dt>
                     <dd className={`tabular-nums ${net >= 0 ? 'ac-month__net--pos' : 'ac-month__net--neg'}`}>
                       {formatMoney(net)}
                     </dd>
@@ -339,7 +351,7 @@ export function AccountsPage() {
                   </div>
                 </dl>
                 <p className="ac-month__formula muted">
-                  صافي الربح = إجمالي الإيراد − إجمالي المصروف
+                  صافي الربح الحقيقي = استلمته فعلاً − إجمالي المصروف · المتأخر = المستحق − اللي استلمته
                 </p>
                 <div className="ac-month__actions">
                   <Button size="sm" variant="primary" onClick={() => navigate(`/accounts/months/${monthKey(m)}`)}>

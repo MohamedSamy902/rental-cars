@@ -1240,6 +1240,29 @@ class AccountingService
     }
 
     /**
+     * ملخص تشغيل شهري: الإيراد للاستحقاق، والمتأخر = فرق الإيراد عن المحصّل نقداً،
+     * والصافي = المحصّل نقداً − المصروف (فلوس دخلت فعلاً).
+     *
+     * @return array{uncollected: int, net_operating: int}
+     */
+    public function monthCashOperatingNet(
+        int $rentRevenue,
+        int $feesRevenue,
+        int $paymentsIn,
+        int $expenses,
+        int $payrollPaid,
+        int $ownersPaid,
+    ): array {
+        $income = $rentRevenue + $feesRevenue;
+        $uncollected = max(0, $income - $paymentsIn);
+
+        return [
+            'uncollected' => $uncollected,
+            'net_operating' => $paymentsIn - $expenses - $payrollPaid - $ownersPaid,
+        ];
+    }
+
+    /**
      * Read-only overview. Rent recognition is written on handover/return/close + cron
      * (`accounting:sync-rent-recognition`) — never on GET (ك٫١ / ي٫٢).
      *
@@ -1322,6 +1345,21 @@ class AccountingService
             $ownersByYm[$ym] = ($ownersByYm[$ym] ?? 0) + (int) $ownerPay->amount;
         }
 
+        $paymentsInByYm = [];
+        foreach (
+            Payment::query()
+                ->cashMovement()
+                ->where('direction', 'in')
+                ->whereBetween('paid_at', [
+                    CarbonImmutable::parse($rangeStart, $tz)->startOfDay()->toDateTimeString(),
+                    CarbonImmutable::parse($rangeEnd, $tz)->endOfDay()->toDateTimeString(),
+                ])
+                ->get(['paid_at', 'amount']) as $payment
+        ) {
+            $ym = CarbonImmutable::parse($payment->paid_at, $tz)->format('Y-m');
+            $paymentsInByYm[$ym] = ($paymentsInByYm[$ym] ?? 0) + (int) $payment->amount;
+        }
+
         $completedByYm = [];
         foreach (
             Contract::query()
@@ -1367,7 +1405,16 @@ class AccountingService
             $expensesTotal = (int) ($expensesByYm[$ym] ?? 0);
             $payrollPaid = (int) ($payrollByYm[$ym] ?? 0);
             $ownersPaid = (int) ($ownersByYm[$ym] ?? 0);
+            $paymentsIn = (int) ($paymentsInByYm[$ym] ?? 0);
             $completed = (int) ($completedByYm[$ym] ?? 0);
+            $cash = $this->monthCashOperatingNet(
+                $rentCredit,
+                $feesCredit,
+                $paymentsIn,
+                $expensesTotal,
+                $payrollPaid,
+                $ownersPaid,
+            );
 
             $isCurrent = $ym === $currentYm;
             $isFuture = $ym > $currentYm;
@@ -1377,12 +1424,13 @@ class AccountingService
                 || $expensesTotal !== 0
                 || $payrollPaid !== 0
                 || $ownersPaid !== 0
+                || $paymentsIn !== 0
                 || $completed > 0;
             // Always show current month; past/future only when they carry activity.
             if (! $isCurrent && ! $hasActivity) {
                 continue;
             }
-            if ($isFuture && $rentCredit === 0 && $feesCredit === 0 && ! $locked) {
+            if ($isFuture && $rentCredit === 0 && $feesCredit === 0 && $paymentsIn === 0 && ! $locked) {
                 continue;
             }
 
@@ -1393,11 +1441,13 @@ class AccountingService
                 'locked' => $locked,
                 'rent_revenue' => $rentCredit,
                 'fees_revenue' => $feesCredit,
+                'payments_in' => $paymentsIn,
+                'uncollected' => $cash['uncollected'],
                 'expenses' => $expensesTotal,
                 'payroll_paid' => $payrollPaid,
                 'owners_paid' => $ownersPaid,
-                // صافي = إيراد إيجار + رسوم − مصروفات − رواتب − صرف ملاك
-                'net_operating' => $rentCredit + $feesCredit - $expensesTotal - $payrollPaid - $ownersPaid,
+                // صافي نقدي = محصّل نقداً − مصروفات − رواتب − صرف ملاك
+                'net_operating' => $cash['net_operating'],
                 'completed_contracts' => $completed,
             ];
         }
