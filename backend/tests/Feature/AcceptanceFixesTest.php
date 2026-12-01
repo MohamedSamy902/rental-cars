@@ -63,18 +63,26 @@ class AcceptanceFixesTest extends TestCase
         $this->assertSame('CNT-00002', $second->number);
     }
 
-    public function test_active_overdue_contract_blocks_a_future_booking_and_extension_still_works(): void
+    public function test_active_overdue_contract_allows_booking_after_planned_end_and_extension_still_works(): void
     {
         [$customer, $vehicle] = $this->seedParty('01090000003');
         $active = $this->activate($customer, $vehicle, now()->subDays(3), now()->subHour());
         $active->update(['planned_ends_at' => now()->subHour()]);
 
+        // تداخل مع نافذة الحجر (بداية/نهاية جوا الحجر) مرفوض حتى لو العقد متأخر.
         try {
-            $this->life->create($this->window($customer, $vehicle, 2, 5), $this->admin->id);
-            $this->fail('future booking on an overdue active car was accepted');
+            $this->life->create($this->window($customer, $vehicle, -2, 1), $this->admin->id);
+            $this->fail('booking overlapping overdue planned window was accepted');
         } catch (DomainException $e) {
             $this->assertStringContainsString('متعارض', $e->getMessage());
         }
+
+        // بعد النهاية المخططة: مقبول حتى لو العربية لسه مستلمتش.
+        $next = $this->life->create($this->window($customer, $vehicle, 2, 5), $this->admin->id);
+        $this->assertSame('pending', $next->status);
+        $this->assertSame($vehicle->id, (int) $next->vehicle_id);
+
+        $this->life->cancel($next, 'تنظيف قبل اختبار التمديد', $this->admin->id);
 
         $extension = $this->life->extend($active->fresh(), [
             'planned_ends_at' => now()->addDays(4)->format('Y-m-d H:i:s'),
