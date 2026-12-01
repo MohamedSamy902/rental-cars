@@ -1643,24 +1643,12 @@ class ContractLifecycleService
             $q->where('id', '!=', $ignoreExtendedFromId);
         }
 
-        $q->where(function ($outer) use ($startsAt, $endsAt) {
-            $outer->where(function ($window) use ($startsAt, $endsAt) {
-                $window->whereIn('status', ['pending', 'approved'])
-                    ->where('starts_at', '<', $endsAt)
-                    ->where('planned_ends_at', '>', $startsAt);
-            })->orWhere(function ($activeWindow) use ($startsAt, $endsAt) {
-                // Active still within planned window: same calendar rule as recommend/available.
-                $activeWindow->where('status', 'active')
-                    ->where('planned_ends_at', '>=', now())
-                    ->where('starts_at', '<', $endsAt)
-                    ->where('planned_ends_at', '>', $startsAt);
-            })->orWhere(function ($overdue) use ($endsAt) {
-                // Past planned end and not returned: occupy until actual return.
-                $overdue->where('status', 'active')
-                    ->where('planned_ends_at', '<', now())
-                    ->where('starts_at', '<', $endsAt);
-            });
-        });
+        // نافذة الحجر = [starts_at, planned_ends_at) لكل معلّق/معتمد/نشط (حتى المتأخر بلا استلام).
+        // يُرفض فقط عند تداخل: بداية أو نهاية العقد الجديد داخل الحجر، أو الحجر بالكامل داخل النافذة الجديدة.
+        // حجز يبدأ عند/بعد planned_ends_at مقبول — العربية ليست محجورة بعد النهاية المخططة.
+        $q->whereIn('status', ['pending', 'approved', 'active'])
+            ->where('starts_at', '<', $endsAt)
+            ->where('planned_ends_at', '>', $startsAt);
 
         $conflict = $q->first(['id', 'number']);
         if ($conflict) {
