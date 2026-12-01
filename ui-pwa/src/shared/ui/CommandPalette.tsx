@@ -24,7 +24,7 @@ type Item = {
 }
 
 const ITEMS: Item[] = [
-  { to: '/', label: 'لوحة اليوم', group: 'التشغيل', icon: <IconHome /> },
+  { to: '/', label: 'لوحة اليوم', group: 'التشغيل', icon: <IconHome />, permission: ['reports.view', 'contracts.view', 'vehicles.view'] },
   { to: '/vehicles', label: 'العربيات', group: 'التشغيل', icon: <IconCar />, permission: ['vehicles.view', 'vehicles.create'] },
   { to: '/bookings', label: 'العقود والحجوزات', group: 'التشغيل', icon: <IconClipboard />, permission: ['contracts.view', 'contracts.create'] },
   { to: '/calendar', label: 'التقويم', group: 'التشغيل', icon: <IconCalendar />, permission: 'contracts.view' },

@@ -32,7 +32,7 @@ type NavItem = {
 }
 
 const railNav: NavItem[] = [
-  { to: '/', label: 'لوحة اليوم', icon: <IconHome />, end: true },
+  { to: '/', label: 'لوحة اليوم', icon: <IconHome />, end: true, permission: ['reports.view', 'contracts.view', 'vehicles.view'] },
   { to: '/vehicles', label: 'العربيات', icon: <IconCar />, permission: ['vehicles.view', 'vehicles.create'] },
   { to: '/bookings', label: 'العقود', icon: <IconClipboard />, permission: ['contracts.view', 'contracts.create'] },
   { to: '/calendar', label: 'التقويم', icon: <IconCalendar />, permission: 'contracts.view' },
