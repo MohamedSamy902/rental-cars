@@ -22,6 +22,25 @@ class MediaController extends Controller
 
     public function store(Request $request): JsonResponse
     {
+        // قبل فالديشن Laravel: لو PHP رفض الملف (حد INI) نرجّع رسالة أوضح من «تحقق».
+        $early = $request->file('file');
+        if ($early && ! $early->isValid()) {
+            $err = (int) $early->getError();
+            if (in_array($err, [\UPLOAD_ERR_INI_SIZE, \UPLOAD_ERR_FORM_SIZE], true)) {
+                $phpMb = (int) round(((int) $this->iniBytes((string) ini_get('upload_max_filesize'))) / 1024 / 1024);
+
+                return response()->json([
+                    'message' => $phpMb > 0
+                        ? "حجم الملف أكبر من حد السيرفر الحالي ({$phpMb} ميجا). ارفع حدود PHP على الاستضافة أو اختر صورة أصغر."
+                        : 'حجم الملف أكبر من حد السيرفر. ارفع حدود PHP على الاستضافة أو اختر صورة أصغر.',
+                ], 422);
+            }
+
+            return response()->json([
+                'message' => 'فشل رفع الملف من الجهاز. جرّب صورة JPG أو أعد المحاولة من المعرض.',
+            ], 422);
+        }
+
         $data = $request->validate([
             'file' => ['required', 'file'],
             'collection' => ['nullable', 'string', 'max:40'],
@@ -31,7 +50,7 @@ class MediaController extends Controller
             'allow_document' => ['nullable', 'boolean'],
         ], [
             'file.required' => 'الملف مطلوب.',
-            'file.uploaded' => 'فشل رفع الملف. تحقق من الحجم والنوع وحاول مرة أخرى.',
+            'file.uploaded' => 'فشل رفع الملف. إن كانت من آيفون جرّب JPG أو صغّر الحجم، أو راجع حد PHP على الاستضافة.',
             'file.file' => 'يجب أن يكون الملف صالحاً.',
         ], [
             'file' => 'الملف',
@@ -145,6 +164,22 @@ class MediaController extends Controller
             'work_order', 'work_orders', \App\Models\WorkOrder::class => \App\Models\WorkOrder::class,
             null, '' => null,
             default => str_contains((string) $type, '\\') ? $type : null,
+        };
+    }
+
+    private function iniBytes(string $value): int
+    {
+        $value = trim($value);
+        if ($value === '' || ! preg_match('/^(\d+)([KMG]?)$/i', $value, $m)) {
+            return (int) $value;
+        }
+        $n = (int) $m[1];
+
+        return match (strtoupper($m[2] ?? '')) {
+            'G' => $n * 1024 * 1024 * 1024,
+            'M' => $n * 1024 * 1024,
+            'K' => $n * 1024,
+            default => $n,
         };
     }
 

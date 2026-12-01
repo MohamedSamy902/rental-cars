@@ -48,6 +48,33 @@ class MediaUploadArabicTest extends TestCase
             ->assertJsonPath('data.kind', 'image');
     }
 
+    public function test_iphone_image_jpg_alias_and_octet_heic_accepted(): void
+    {
+        $this->post('/api/media', [
+            'file' => UploadedFile::fake()->create('IMG_1001.JPG', 220, 'image/jpg'),
+            'collection' => 'violations',
+            'purpose' => 'ticket',
+        ], ['Accept' => 'application/json'])
+            ->assertCreated()
+            ->assertJsonPath('data.kind', 'image');
+
+        $this->post('/api/media', [
+            'file' => UploadedFile::fake()->create('IMG_1002.HEIC', 220, 'application/octet-stream'),
+            'collection' => 'violations',
+            'purpose' => 'ticket',
+        ], ['Accept' => 'application/json'])
+            ->assertCreated()
+            ->assertJsonPath('data.kind', 'image');
+    }
+
+    public function test_limits_expose_php_ceilings_and_accept_both_includes_image_star(): void
+    {
+        $res = $this->getJson('/api/media/limits')->assertOk()->json('data');
+        $this->assertArrayHasKey('php_upload_max_mb', $res);
+        $this->assertArrayHasKey('php_post_max_mb', $res);
+        $this->assertStringContainsString('image/*', (string) $res['accept_both']);
+    }
+
     public function test_exe_rejected_in_arabic(): void
     {
         $file = UploadedFile::fake()->create('virus.exe', 100, 'application/x-msdownload');

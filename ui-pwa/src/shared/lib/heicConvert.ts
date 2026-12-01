@@ -1,11 +1,14 @@
 export function isHeicFile(file: File): boolean {
   const type = (file.type || '').toLowerCase()
-  const name = file.name.toLowerCase()
+  const name = (file.name || '').toLowerCase()
   return (
     type === 'image/heic' ||
     type === 'image/heif' ||
     type === 'image/heic-sequence' ||
     type === 'image/heif-sequence' ||
+    // بعض نسخ iOS تضع النوع فارغاً أو generic مع اسم HEIC
+    ((type === '' || type === 'application/octet-stream' || type === 'image')
+      && (name.endsWith('.heic') || name.endsWith('.heif'))) ||
     name.endsWith('.heic') ||
     name.endsWith('.heif')
   )

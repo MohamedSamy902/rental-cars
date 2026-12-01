@@ -4,7 +4,7 @@ import { todayCivilIso } from '@/shared/lib/dates'
 import { formatDate, toApiDateTime } from '@/shared/lib/format'
 import {
   PageHeader, FilterBar, Button, DataTable, useToast, IconCheck, IconClipboard, Sheet,
-  SelectField, MoneyField, DateField, MediaUpload, type DataColumn,
+  SelectField, MoneyField, DateField, MultiImageUpload, type MultiImageItem, type DataColumn,
 } from '@/shared/ui'
 import { useQueryTab } from '@/shared/lib/useQueryTab'
 import './pages.css'
@@ -118,7 +118,7 @@ export function ViolationInquiriesPage() {
     contract_id: '',
     occurred_at: todayCivilIso(),
     amount: '',
-    photo_paths: ['', ''] as string[],
+    photos: [] as MultiImageItem[],
   })
 
   const chips = useMemo(
@@ -216,7 +216,7 @@ export function ViolationInquiriesPage() {
       contract_id: '',
       occurred_at: todayCivilIso(),
       amount: '',
-      photo_paths: ['', ''],
+      photos: [],
     })
     try {
       const statuses = ['active', 'approved', 'completed']
@@ -263,7 +263,7 @@ export function ViolationInquiriesPage() {
     setSaving(true)
     setFieldErrors({})
     try {
-      const photos = form.photo_paths.map((p) => p.trim()).filter(Boolean)
+      const photos = form.photos.map((p) => p.path.trim()).filter(Boolean)
       await api('/violations', {
         method: 'POST',
         json: {
@@ -462,22 +462,17 @@ export function ViolationInquiriesPage() {
             value={form.amount}
             onChange={(e) => setForm({ ...form, amount: e.target.value })}
           />
-          {form.photo_paths.map((path, index) => (
-            <MediaUpload
-              key={`photo-${index}`}
-              label={index === 0 ? 'صور المخالفة' : `صورة إضافية ${index + 1}`}
-              accept="both"
-              collection="violations"
-              purpose="ticket"
-              value={path || null}
-              onChange={(p) => {
-                const next = [...form.photo_paths]
-                next[index] = p || ''
-                if (index === next.length - 1 && p && next.length < 12) next.push('')
-                setForm({ ...form, photo_paths: next })
-              }}
-            />
-          ))}
+          <MultiImageUpload
+            label="صور المخالفة"
+            accept="both"
+            collection="violations"
+            purpose="ticket"
+            max={12}
+            showPrimaryBadge={false}
+            value={form.photos}
+            onChange={(photos) => setForm((prev) => ({ ...prev, photos }))}
+            hint="اختَر أكثر من صورة دفعة واحدة من المعرض (حتى 12) · أو الكاميرا · HEIC من الآيفون مدعوم"
+          />
         </div>
       </Sheet>
     </div>

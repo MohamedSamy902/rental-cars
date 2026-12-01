@@ -6,7 +6,7 @@ import { useQueryTab } from '@/shared/lib/useQueryTab'
 import { openWhatsAppText } from '@/shared/lib/whatsappShare'
 import {
   PageHeader, FilterBar, Button, Sheet, Fab, SelectField, MoneyField, DateField, StatusPill, useToast, DataTable, IconCheck, IconEdit,
-  MediaUpload, type DataColumn,
+  MultiImageUpload, type MultiImageItem, type DataColumn,
 } from '@/shared/ui'
 import './pages.css'
 
@@ -68,11 +68,28 @@ const statusLabel: Record<string, string> = {
   new: 'جديدة', assigned: 'مسندة', confirmed: 'تم السداد', paid: 'مدفوعة للجهة',
 }
 
+function mediaIdFromPath(path: string): number {
+  const m = path.match(/\/media\/(\d+)(?:\/file)?/)
+  if (m) return Number(m[1])
+  if (/^\d+$/.test(path.trim())) return Number(path.trim())
+  return 0
+}
+
+function itemsFromPaths(paths: string[]): MultiImageItem[] {
+  return paths
+    .map((p) => p.trim())
+    .filter(Boolean)
+    .map((path, index) => {
+      const id = mediaIdFromPath(path) || index + 1
+      return { id, path: path.includes('/media/') ? path : `/media/${id}/file` }
+    })
+}
+
 const emptyForm = () => ({
   contract_id: '',
   occurred_at: todayDateOnly(),
   amount: '',
-  photo_paths: ['', ''] as string[],
+  photos: [] as MultiImageItem[],
   status: 'new',
 })
 
@@ -187,14 +204,11 @@ export function ViolationsPage() {
     setContracts([...byId.values()].sort((a, b) => b.id - a.id))
   }
 
-  function photosFromRow(row: Violation): string[] {
+  function photosFromRow(row: Violation): MultiImageItem[] {
     const list = (row.photo_paths && row.photo_paths.length > 0)
       ? row.photo_paths
       : (row.photo_path ? [row.photo_path] : [])
-    const next = [...list]
-    if (next.length < 12 && (next.length === 0 || next.every(Boolean))) next.push('')
-    while (next.length < 2) next.push('')
-    return next.slice(0, 12)
+    return itemsFromPaths(list).slice(0, 12)
   }
 
   async function openCreate() {
@@ -211,23 +225,12 @@ export function ViolationsPage() {
       contract_id: row.contract_id || row.contract?.id ? String(row.contract_id || row.contract?.id) : '',
       occurred_at: civilDateOnly(row.occurred_at || '') || todayDateOnly(),
       amount: String(row.amount ?? ''),
-      photo_paths: photosFromRow(row),
+      photos: photosFromRow(row),
       status: row.status || 'new',
     })
     setFieldErrors({})
     setOpen(true)
     await ensureLookups()
-  }
-
-  function setPhotoAt(index: number, path: string | null) {
-    setForm((prev) => {
-      const next = [...prev.photo_paths]
-      next[index] = path || ''
-      const cleaned = next.filter((p, i) => p || i < 2)
-      if (cleaned.filter(Boolean).length < 12 && cleaned.every(Boolean)) cleaned.push('')
-      while (cleaned.length < 2) cleaned.push('')
-      return { ...prev, photo_paths: cleaned.slice(0, 12) }
-    })
   }
 
   async function onSave() {
@@ -236,7 +239,7 @@ export function ViolationsPage() {
     try {
       const selected = contracts.find((c) => String(c.id) === form.contract_id)
       const vehicleId = selected?.vehicle?.id ?? selected?.vehicle_id
-      const photo_paths = form.photo_paths.map((p) => p.trim()).filter(Boolean)
+      const photo_paths = form.photos.map((p) => p.path.trim()).filter(Boolean)
       const payload = {
         contract_id: form.contract_id ? Number(form.contract_id) : null,
         vehicle_id: vehicleId ? Number(vehicleId) : undefined,
@@ -423,19 +426,18 @@ export function ViolationsPage() {
             onChange={(e) => setForm({ ...form, amount: e.target.value })}
             hint="للمتابعة فقط — يظهر كمبلغ مطلوب عند استلام العربية"
           />
-          {form.photo_paths.map((path, index) => (
-            <MediaUpload
-              key={`photo-${index}`}
-              label={index === 0 ? 'صور المخالفة' : `صورة إضافية ${index + 1}`}
-              accept="both"
-              collection="violations"
-              purpose="ticket"
-              error={index === 0 ? (fieldErrors.photo_path || fieldErrors.photo_paths || fieldErrors['photo_paths.0']) : undefined}
-              value={path || null}
-              onChange={(p) => setPhotoAt(index, p)}
-              hint={index === 0 ? 'يمكن رفع أكثر من صورة أو فيديو (حتى 12) · معرض أو كاميرا' : undefined}
-            />
-          ))}
+          <MultiImageUpload
+            label="صور المخالفة"
+            accept="both"
+            collection="violations"
+            purpose="ticket"
+            max={12}
+            showPrimaryBadge={false}
+            error={fieldErrors.photo_path || fieldErrors.photo_paths || fieldErrors['photo_paths.0']}
+            value={form.photos}
+            onChange={(photos) => setForm((prev) => ({ ...prev, photos }))}
+            hint="اختَر أكثر من صورة دفعة واحدة من المعرض (حتى 12) · أو الكاميرا · HEIC من الآيفون مدعوم"
+          />
           {editing ? (
             <>
               <SelectField
