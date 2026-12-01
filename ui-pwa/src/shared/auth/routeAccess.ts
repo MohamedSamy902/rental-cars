@@ -45,7 +45,8 @@ export const HOME_CANDIDATES = [
  * Detail routes inherit the parent entry (e.g. `/accounts/months/1` → `/accounts`).
  */
 export const ROUTE_ACCESS: readonly RouteAccess[] = [
-  { path: '/', exact: true, permission: ['reports.view', 'contracts.view', 'contracts.create', 'vehicles.view', 'vehicles.create'] },
+  // Home dashboard needs view of ops data — create-only users land on /bookings or /customers via HOME_CANDIDATES.
+  { path: '/', exact: true, permission: ['reports.view', 'contracts.view', 'vehicles.view'] },
   /** List modules: `*.create` alone opens a create shell without requiring `*.view`. Calendar stays view-only (seeing the grid is viewing data). */
   { path: '/vehicles', permission: ['vehicles.view', 'vehicles.create'] },
   { path: '/bookings', permission: ['contracts.view', 'contracts.create'] },
