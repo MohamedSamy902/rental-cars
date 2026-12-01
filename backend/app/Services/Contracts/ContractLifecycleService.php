@@ -1539,9 +1539,16 @@ class ContractLifecycleService
                 $window->whereIn('status', ['pending', 'approved'])
                     ->where('starts_at', '<', $endsAt)
                     ->where('planned_ends_at', '>', $startsAt);
-            })->orWhere(function ($active) use ($endsAt) {
-                // A car that is still out stays occupied until return, even past the planned end.
-                $active->where('status', 'active')
+            })->orWhere(function ($activeWindow) use ($startsAt, $endsAt) {
+                // Active still within planned window: same calendar rule as recommend/available.
+                $activeWindow->where('status', 'active')
+                    ->where('planned_ends_at', '>=', now())
+                    ->where('starts_at', '<', $endsAt)
+                    ->where('planned_ends_at', '>', $startsAt);
+            })->orWhere(function ($overdue) use ($endsAt) {
+                // Past planned end and not returned: occupy until actual return.
+                $overdue->where('status', 'active')
+                    ->where('planned_ends_at', '<', now())
                     ->where('starts_at', '<', $endsAt);
             });
         });

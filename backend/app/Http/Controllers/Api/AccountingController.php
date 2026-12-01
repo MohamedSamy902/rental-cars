@@ -104,7 +104,7 @@ class AccountingController extends Controller
         ]);
         $perPage = PaginationInput::perPage($request, 20, PaginationInput::MAX_PER_PAGE);
         $page = PaginationInput::page($request);
-        $query = Payment::query()->latest('id');
+        $query = Payment::query()->cashMovement()->latest('id');
         if (! empty($data['direction'])) {
             $query->where('direction', $data['direction']);
         }

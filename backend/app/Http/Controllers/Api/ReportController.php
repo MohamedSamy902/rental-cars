@@ -54,8 +54,8 @@ class ReportController extends Controller
         return response()->json([
             'data' => [
                 'receivables' => max(0, $arDebit - $arCredit),
-                'payments_in' => (int) Payment::query()->where('direction', 'in')->sum('amount'),
-                'payments_out' => (int) Payment::query()->where('direction', 'out')->sum('amount'),
+                'payments_in' => (int) Payment::query()->cashMovement()->where('direction', 'in')->sum('amount'),
+                'payments_out' => (int) Payment::query()->cashMovement()->where('direction', 'out')->sum('amount'),
                 'active_contracts' => Contract::query()->where('status', 'active')->count(),
                 'completed_contracts' => Contract::query()->where('status', 'completed')->count(),
                 'customers' => Customer::query()->count(),

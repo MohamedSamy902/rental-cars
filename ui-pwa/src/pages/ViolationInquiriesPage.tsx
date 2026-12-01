@@ -473,7 +473,7 @@ export function ViolationInquiriesPage() {
               onChange={(p) => {
                 const next = [...form.photo_paths]
                 next[index] = p || ''
-                if (index === next.length - 1 && p && next.length < 5) next.push('')
+                if (index === next.length - 1 && p && next.length < 12) next.push('')
                 setForm({ ...form, photo_paths: next })
               }}
             />

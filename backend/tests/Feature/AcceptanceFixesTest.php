@@ -86,6 +86,16 @@ class AcceptanceFixesTest extends TestCase
         $this->assertNotEmpty($extension->extension_history);
     }
 
+    public function test_active_on_time_contract_allows_booking_after_planned_end(): void
+    {
+        [$customer, $vehicle] = $this->seedParty('01090000033');
+        $this->activate($customer, $vehicle, now()->subDay(), now()->addDays(2));
+
+        $next = $this->life->create($this->window($customer, $vehicle, 4, 7), $this->admin->id);
+        $this->assertSame('pending', $next->status);
+        $this->assertSame($vehicle->id, (int) $next->vehicle_id);
+    }
+
     public function test_cancel_rechecks_status_inside_the_lock(): void
     {
         [$customer, $vehicle] = $this->seedParty('01090000004');

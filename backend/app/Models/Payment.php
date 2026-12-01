@@ -17,4 +17,17 @@ class Payment extends Model
     {
         return ['paid_at' => 'datetime'];
     }
+
+    /**
+     * حركة نقد حقيقية فقط — بلا مذكرات تأمين/رصيد دائن (خارج الإيرادات والحسابات النقدية).
+     *
+     * @param  \Illuminate\Database\Eloquent\Builder<Payment>  $query
+     * @return \Illuminate\Database\Eloquent\Builder<Payment>
+     */
+    public function scopeCashMovement($query)
+    {
+        return $query
+            ->where('link_type', '!=', 'deposit')
+            ->whereNotIn('method', ['deposit', 'credit', 'تأمين', 'رصيد', 'رصيد دائن']);
+    }
 }
