@@ -268,6 +268,63 @@ class ContractLifecycleTest extends TestCase
                 ->where('source', 'like', 'contract_close_excess_adj:'.$id.':%')
                 ->exists()
         );
+
+        $audit = \App\Models\AuditLog::query()
+            ->where('action', 'return_corrected')
+            ->where('record_id', $id)
+            ->latest('id')
+            ->first();
+        $this->assertNotNull($audit);
+        $this->assertSame(30000, (int) ($audit->before['odometer_in'] ?? 0));
+        $this->assertSame(10600, (int) ($audit->after['odometer_in'] ?? 0));
+        $this->assertSame(97000, (int) ($audit->before['excess_km_amount'] ?? 0));
+        $this->assertSame(0, (int) ($audit->after['excess_km_amount'] ?? 0));
+
+        $sentence = app(\App\Services\Operations\AuditNarrator::class)
+            ->summarize($audit, 'مدير أعلى', 'مدير أعلى');
+        $this->assertStringContainsString('العداد من 30000 إلى 10600', $sentence);
+        $this->assertStringContainsString('رسوم كم الزيادة من 97000 إلى 0', $sentence);
+    }
+
+    public function test_correct_return_forbidden_for_non_super_admin(): void
+    {
+        $create = $this->postJson('/api/contracts', [
+            'payment_amount' => 1000,
+            'payment_method' => 'cash',
+            'customer_id' => $this->customer->id,
+            'vehicle_id' => $this->vehicle->id,
+            'starts_at' => now()->startOfDay()->toIso8601String(),
+            'planned_ends_at' => now()->startOfDay()->addDays(2)->toIso8601String(),
+            'daily_rate' => 1000,
+            'daily_km_allowance' => 200,
+            'excess_km_rate' => 5,
+            'prepaid_excess_km' => 0,
+            'balance_due_on' => now()->addDays(5)->toDateString(),
+        ])->assertCreated();
+        $id = (int) $create->json('data.id');
+        $this->postJson("/api/contracts/{$id}/approve")->assertOk();
+        $this->postJson("/api/contracts/{$id}/deposit", [
+            'method' => 'cash',
+            'receipt_number' => 'R-OPS',
+        ])->assertCreated();
+        $signature = 'sig-'.str_repeat('ops-', 6);
+        $this->postJson("/api/contracts/{$id}/handover", [
+            'odometer_out' => 10000,
+            'signature_data' => $signature,
+        ])->assertOk();
+        $this->postJson("/api/contracts/{$id}/return", [
+            'odometer_in' => 30000,
+            'returned_at' => now()->startOfDay()->addDays(2)->toIso8601String(),
+            'signature_data' => $signature,
+        ])->assertOk();
+
+        $ops = Role::query()->where('name', 'ops_manager')->firstOrFail();
+        $manager = User::factory()->create(['role_id' => $ops->id, 'is_active' => true]);
+        Sanctum::actingAs($manager);
+
+        $this->postJson("/api/contracts/{$id}/correct-return", [
+            'odometer_in' => 10600,
+        ])->assertForbidden();
     }
 
     public function test_unused_prepaid_excess_km_is_not_refunded(): void

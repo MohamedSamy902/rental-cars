@@ -1050,12 +1050,14 @@ class ContractLifecycleService
                 'record_type' => Contract::class,
                 'record_id' => $locked->id,
                 'before' => [
+                    'number' => $locked->number,
                     'odometer_in' => $oldOdo,
                     'excess_km' => $oldExcessKm,
                     'excess_km_amount' => $oldExcessAmount,
                     'final_total' => $oldFinal,
                 ],
                 'after' => [
+                    'number' => $locked->number,
                     'odometer_in' => $odometerIn,
                     'excess_km' => $excess,
                     'excess_km_amount' => $excessAmount,

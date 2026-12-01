@@ -37,6 +37,7 @@ class AuditNarrator
             'approved' => "قام {$who} باعتماد العقد".$this->contractRef($after),
             'handover' => "قام {$who} بتسليم العربية وتفعيل العقد".$this->contractRef($after),
             'completed' => "قام {$who} باستلام العربية وإقفال العقد".$this->contractRef($after),
+            'return_corrected' => $this->returnCorrectedSentence($who, $before, $after),
             'cancelled' => "قام {$who} بإلغاء العقد".$this->contractRef($after),
             'price_override' => "قام {$who} بتعديل أسعار العقد".$this->contractRef($after),
             'swapped' => "قام {$who} بتبديل عربية العقد بسبب عطل".$this->contractRef($after),
@@ -153,6 +154,34 @@ class AuditNarrator
     /**
      * @param  array<string, mixed>  $after
      */
+    /**
+     * @param  array<string, mixed>  $before
+     * @param  array<string, mixed>  $after
+     */
+    private function returnCorrectedSentence(string $who, array $before, array $after): string
+    {
+        $parts = [];
+        $oldOdo = $before['odometer_in'] ?? null;
+        $newOdo = $after['odometer_in'] ?? null;
+        if ($oldOdo !== null || $newOdo !== null) {
+            $parts[] = 'العداد من '.(int) $oldOdo.' إلى '.(int) $newOdo;
+        }
+        $oldFee = $before['excess_km_amount'] ?? null;
+        $newFee = $after['excess_km_amount'] ?? null;
+        if ($oldFee !== null || $newFee !== null) {
+            $parts[] = 'رسوم كم الزيادة من '.(int) $oldFee.' إلى '.(int) $newFee.' ج.م';
+        }
+        $oldFinal = $before['final_total'] ?? null;
+        $newFinal = $after['final_total'] ?? null;
+        if ($oldFinal !== null || $newFinal !== null) {
+            $parts[] = 'الإجمالي من '.(int) $oldFinal.' إلى '.(int) $newFinal.' ج.م';
+        }
+
+        $detail = $parts !== [] ? ': '.implode(' · ', $parts) : '';
+
+        return "قام {$who} بتصحيح عداد العودة ورسوم كم الزيادة".$this->contractRef($after ?: $before).$detail;
+    }
+
     private function fallback(string $who, AuditLog $log, array $after): string
     {
         if (is_string($log->action) && str_starts_with($log->action, 'قام ')) {
@@ -296,6 +325,7 @@ class AuditNarrator
             'approved' => 'اعتماد عقد',
             'handover' => 'تسليم العربية',
             'completed' => 'استلام وإقفال',
+            'return_corrected' => 'تصحيح عداد / كم الزيادة',
             'cancelled' => 'إلغاء عقد',
             'price_override' => 'تعديل أسعار',
             'swapped' => 'تبديل عربية',

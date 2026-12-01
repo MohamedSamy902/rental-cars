@@ -207,7 +207,7 @@ Route::middleware(['auth:sanctum', 'active'])->group(function () {
     Route::post('/contracts/soft-purge-all', [ContractController::class, 'softPurgeAll'])->middleware('integrator');
     Route::post('/contracts/{contract}/handover', [ContractController::class, 'handover'])->middleware('permission:contracts.update');
     Route::post('/contracts/{contract}/return', [ContractController::class, 'returnVehicle'])->middleware('permission:contracts.update');
-    Route::post('/contracts/{contract}/correct-return', [ContractController::class, 'correctReturn'])->middleware('permission:contracts.update');
+    Route::post('/contracts/{contract}/correct-return', [ContractController::class, 'correctReturn'])->middleware('integrator');
     Route::post('/contracts/{contract}/cancel', [ContractController::class, 'cancel'])->middleware('permission:contracts_cancel.approve');
     Route::post('/contracts/{contract}/extend', [ContractController::class, 'extend'])->middleware('permission:contracts_extend.execute');
     Route::post('/contracts/{contract}/swap', [ContractController::class, 'swap'])->middleware('permission:contracts_swap.execute');

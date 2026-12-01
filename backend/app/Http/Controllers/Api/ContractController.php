@@ -621,9 +621,11 @@ class ContractController extends Controller
         return response()->json(['data' => $this->presentContract($contract), 'message' => 'تم الاستلام وإقفال الإجمالي.']);
     }
 
+    /**
+     * تصحيح عداد العودة / رسوم كم الزيادة بعد الإقفال — سوبر أدمن فقط (middleware integrator).
+     */
     public function correctReturn(Request $request, Contract $contract): JsonResponse
     {
-        $this->authorize('update', $contract);
         $data = $request->validate([
             'odometer_in' => ['nullable', 'integer', 'min:0'],
             'excess_km_amount' => ['nullable', 'integer', 'min:0'],
