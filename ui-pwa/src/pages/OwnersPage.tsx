@@ -11,7 +11,7 @@ import { useSharedAttentionSignals } from '@/shared/lib/useAttentionSignals'
 import { useAuth } from '@/shared/auth/AuthContext'
 import {
   PageHeader, FilterBar, Button, Sheet, Fab, DataTable, TextField, TextAreaField, SwitchField,
-  StatusPill, useToast, IconEye, MediaUpload, PhoneActions, type DataColumn,
+  StatusPill, useToast, EmptyState, IconEye, MediaUpload, PhoneActions, type DataColumn,
 } from '@/shared/ui'
 import './pages.css'
 
@@ -61,6 +61,8 @@ export function OwnersPage() {
   const navigate = useNavigate()
   const location = useLocation()
   const { can, isIntegrator } = useAuth()
+  const canView = can('owners.view')
+  const canCreate = can('owners.create')
   const canDelete = can('owners.delete') || isIntegrator
   const openOwner = (id: number, suffix = '') => {
     pinScrollForNavigation(routeScrollKey(location.pathname, location.search), readScrollY())
@@ -137,9 +139,14 @@ export function OwnersPage() {
   }
 
   useEffect(() => {
+    if (!canView) {
+      setLoading(false)
+      setRows([])
+      return
+    }
     const t = window.setTimeout(() => void load(page), 250)
     return () => window.clearTimeout(t)
-  }, [search, page])
+  }, [canView, search, page])
 
   function mapApiErrors(e: unknown) {
     const apiErr = e as ApiError
@@ -171,7 +178,7 @@ export function OwnersPage() {
       toast.success('تم تسجيل المالك.')
       setOpen(false)
       setForm(emptyForm)
-      await load()
+      if (canView) await load()
     } catch (e) {
       mapApiErrors(e)
     } finally {
@@ -255,15 +262,37 @@ export function OwnersPage() {
     },
   ]
 
+  if (!canView && canCreate) {
+    return (
+      <div className="rpm-stack">
+        <PageHeader
+          title="ملاك العربيات"
+          subtitle="صلاحية إضافة مالك بدون عرض القائمة"
+          action={<Button onClick={() => { setForm(emptyForm); setFieldErrors({}); setOpen(true) }}>إضافة مالك</Button>}
+          mobileFab
+        />
+        <Fab label="إضافة مالك" onClick={() => { setForm(emptyForm); setFieldErrors({}); setOpen(true) }} />
+        <EmptyState
+          title="إضافة مالك فقط"
+          description="يمكنك تسجيل مالك جديد من هنا دون صلاحية عرض بيانات الملاك."
+          action={<Button onClick={() => { setForm(emptyForm); setFieldErrors({}); setOpen(true) }}>إضافة مالك</Button>}
+        />
+        <Sheet open={open} title="إضافة مالك" onClose={() => setOpen(false)} footer={<><Button loading={saving} onClick={() => void onSave()}>حفظ</Button><Button variant="secondary" onClick={() => setOpen(false)}>إلغاء</Button></>}>
+          {formFields}
+        </Sheet>
+      </div>
+    )
+  }
+
   return (
     <div className="rpm-stack">
       <PageHeader
         title="ملاك العربيات"
         subtitle="مستحقات عقد الإدارة فقط · بلا عقود تأجير ولا حسابات · المتأخر = شهور مكتملة − صرف"
-        action={<Button onClick={() => { setForm(emptyForm); setFieldErrors({}); setOpen(true) }}>إضافة مالك</Button>}
-        mobileFab
+        action={canCreate ? <Button onClick={() => { setForm(emptyForm); setFieldErrors({}); setOpen(true) }}>إضافة مالك</Button> : null}
+        mobileFab={canCreate}
       />
-      <Fab label="إضافة مالك" onClick={() => { setForm(emptyForm); setFieldErrors({}); setOpen(true) }} />
+      {canCreate ? <Fab label="إضافة مالك" onClick={() => { setForm(emptyForm); setFieldErrors({}); setOpen(true) }} /> : null}
       <FilterBar
         search={search}
         onSearchChange={(v) => { setSearch(v); setPage(1) }}

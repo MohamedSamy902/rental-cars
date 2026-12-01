@@ -3,10 +3,11 @@ import { useLocation, useNavigate } from 'react-router-dom'
 import { detailNavState } from '@/shared/lib/detailNav'
 import { pinScrollForNavigation, readScrollY, routeScrollKey } from '@/shared/lib/scrollMemory'
 import { api, type ApiError } from '@/shared/api/client'
+import { useAuth } from '@/shared/auth/AuthContext'
 import { formatMoney } from '@/shared/lib/format'
 import {
   PageHeader, Button, Sheet, Fab, MoneyField, SelectField, TextAreaField,
-  useToast, DataTable, IconWallet, IconEye, IconCash, type DataColumn,
+  useToast, DataTable, EmptyState, IconWallet, IconEye, IconCash, type DataColumn,
 } from '@/shared/ui'
 import './pages.css'
 
@@ -35,6 +36,9 @@ const columns: DataColumn<Account>[] = [
 
 export function PettyCashPage() {
   const toast = useToast()
+  const { can } = useAuth()
+  const canView = can('petty_cash.view') || can('hr.custody')
+  const canManage = can('petty_cash.manage') || can('hr.custody')
   const navigate = useNavigate()
   const location = useLocation()
   const openAccount = (id: number) => {
@@ -70,7 +74,14 @@ export function PettyCashPage() {
     }
   }
 
-  useEffect(() => { void load(page) }, [page])
+  useEffect(() => {
+    if (!canView) {
+      setLoading(false)
+      setRows([])
+      return
+    }
+    void load(page)
+  }, [canView, page])
 
   async function openCreate() {
     setForm({ employee_id: '', balance: '' })
@@ -100,7 +111,7 @@ export function PettyCashPage() {
       })
       toast.success(amount > 0 ? 'تم فتح/تغذية العهدة.' : 'تم حفظ العهدة.')
       setOpen(false)
-      await load()
+      if (canView) await load()
     } catch (e) {
       toast.error((e as ApiError).message)
     } finally {
@@ -131,15 +142,46 @@ export function PettyCashPage() {
     }
   }
 
+  if (!canView && canManage) {
+    return (
+      <div className="rpm-stack">
+        <PageHeader
+          title="العهدة النقدية"
+          subtitle="صلاحية فتح عهدة بدون عرض القائمة"
+          action={<Button onClick={() => void openCreate()}>عهدة جديدة</Button>}
+          mobileFab
+        />
+        <Fab label="عهدة جديدة" onClick={() => void openCreate()} />
+        <EmptyState
+          title="فتح عهدة فقط"
+          description="يمكنك فتح عهدة جديدة من هنا دون صلاحية عرض قائمة العهد."
+          action={<Button onClick={() => void openCreate()}>عهدة جديدة</Button>}
+        />
+        <Sheet open={open} title="عهدة جديدة" onClose={() => setOpen(false)} footer={<><Button loading={saving} onClick={() => void saveAccount()}>حفظ</Button><Button variant="secondary" onClick={() => setOpen(false)}>إلغاء</Button></>}>
+          <div className="rpm-form-grid">
+            <SelectField
+              label="الموظف"
+              required
+              options={[{ value: '', label: 'اختر…' }, ...employees.map((e) => ({ value: String(e.id), label: e.name + (e.job_title ? ` · ${e.job_title}` : '') }))]}
+              value={form.employee_id}
+              onChange={(e) => setForm({ ...form, employee_id: e.target.value })}
+            />
+            <MoneyField label="رصيد البداية (اختياري)" value={form.balance} onChange={(e) => setForm({ ...form, balance: e.target.value })} />
+          </div>
+        </Sheet>
+      </div>
+    )
+  }
+
   return (
     <div className="rpm-stack">
       <PageHeader
         title="العهدة النقدية"
         subtitle="تسليم واستخدام واسترداد العهدة المرتبطة بالموظفين"
-        action={<Button onClick={() => void openCreate()}>عهدة جديدة</Button>}
-        mobileFab
+        action={canManage ? <Button onClick={() => void openCreate()}>عهدة جديدة</Button> : null}
+        mobileFab={canManage}
       />
-      <Fab label="عهدة جديدة" onClick={() => void openCreate()} />
+      {canManage ? <Fab label="عهدة جديدة" onClick={() => void openCreate()} /> : null}
       <DataTable
         label="العهد"
         rows={rows}
@@ -150,18 +192,20 @@ export function PettyCashPage() {
         onRowClick={(a) => openAccount(a.id)}
         rowActions={(a) => [
           { id: 'view', label: 'عرض التفاصيل', icon: <IconEye size={16} />, onSelect: () => openAccount(a.id) },
-          {
-            id: 'topup',
-            label: 'تغذية عهدة',
-            icon: <IconCash size={16} />,
-            onSelect: () => { setMove({ type: 'topup', amount: '', notes: '' }); setMoveOpen(a) },
-          },
-          {
-            id: 'return',
-            label: 'سحب / استرداد من العهدة',
-            icon: <IconWallet size={16} />,
-            onSelect: () => { setMove({ type: 'return', amount: String(a.balance || ''), notes: '' }); setMoveOpen(a) },
-          },
+          ...(canManage ? [
+            {
+              id: 'topup',
+              label: 'تغذية عهدة',
+              icon: <IconCash size={16} />,
+              onSelect: () => { setMove({ type: 'topup', amount: '', notes: '' }); setMoveOpen(a) },
+            },
+            {
+              id: 'return',
+              label: 'سحب / استرداد من العهدة',
+              icon: <IconWallet size={16} />,
+              onSelect: () => { setMove({ type: 'return', amount: String(a.balance || ''), notes: '' }); setMoveOpen(a) },
+            },
+          ] : []),
         ]}
         emptyTitle="لا توجد عهد مسجّلة"
         emptyDescription="سجّل عهدة لموظف لتتبع التسليم والاستخدام والاسترداد."
