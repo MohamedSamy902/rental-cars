@@ -55,6 +55,18 @@ export function acceptForKind(limits: MediaLimits, kind: 'image' | 'video' | 'bo
   return limits.accept_image || DEFAULT_MEDIA_LIMITS.accept_image
 }
 
+/**
+ * Accept قصير لمعرض الاختيار المتعدد.
+ * على iOS Safari قوائم MIME الطويلة تُلغي `multiple` فيتحوّل الحوار لاختيار/استبدال صورة واحدة.
+ */
+export function multiPickAccept(kind: 'image' | 'video' | 'both'): string {
+  if (kind === 'video') return 'video/*,.mp4,.mov,.webm,.3gp,.m4v'
+  if (kind === 'both') {
+    return 'image/*,video/*,.heic,.heif,.jpg,.jpeg,.png,.webp,.gif,.mp4,.mov,.webm,.3gp,.m4v'
+  }
+  return 'image/*,.heic,.heif,.jpg,.jpeg,.png,.webp,.gif'
+}
+
 export function maxMbForFile(limits: MediaLimits, file: File, kind: 'image' | 'video' | 'both'): number {
   const isVideo = file.type.startsWith('video/') || /\.(mp4|webm|mov|3gp|m4v)$/i.test(file.name)
   if (kind === 'video' || isVideo) return limits.video_max_mb
