@@ -73,7 +73,7 @@ class CalendarRentalDaysTest extends TestCase
             'daily_rate' => 1000,
             'payment_amount' => 1000,
             'payment_method' => 'cash',
-            'balance_due_on' => '2026-12-01',
+            'balance_due_on' => now()->addDays(5)->toDateString(),
         ])->assertCreated();
 
         $id = (int) $res->json('data.id');
@@ -174,7 +174,7 @@ class CalendarRentalDaysTest extends TestCase
             'delivery_service_fee' => 500,
             'payment_amount' => 8900,
             'payment_method' => 'cash',
-            'balance_due_on' => '2026-12-01',
+            'balance_due_on' => now()->addDays(5)->toDateString(),
         ])->assertCreated();
 
         $this->postJson('/api/contracts', [
