@@ -368,7 +368,7 @@ export function ContractDetailPage() {
               value: row.excess_km != null ? `${formatNumber(row.excess_km)} كم` : '—',
             },
             {
-              label: 'رسوم زيادة إضافية',
+              label: 'إجمالي رسوم زيادة',
               value: row.excess_km_amount ? formatMoney(row.excess_km_amount) : '—',
             },
             { label: 'رسوم أضرار', value: row.damage_fee ? formatMoney(row.damage_fee) : '—' },
@@ -462,7 +462,7 @@ export function ContractDetailPage() {
                     returnedAt: row.actual_ends_at || undefined,
                   })
                 : null
-              if (preview?.ok) setCorrectExcess(String(preview.fee))
+              if (preview?.ok) setCorrectExcess(String(preview.totalFee))
             }}
             hint={
               row.odometer_out != null
@@ -512,16 +512,16 @@ export function ContractDetailPage() {
                         المقطوع {formatNumber(preview.drivenKm)} كم · المسموح {formatNumber(preview.allowedKm)} كم
                         {preview.excessKm > 0 ? ` · الزيادة ${formatNumber(preview.excessKm)} كم` : ''}
                         {preview.prepaidKm > 0 ? ` · مسبق ${formatNumber(preview.prepaidKm)} كم` : ''}
-                        {` · تقدير من العداد ${formatMoney(preview.fee)}`}
+                        {` · تقدير إجمالي من العداد ${formatMoney(preview.totalFee)}`}
                       </span>
                     ) : null}
-                    {preview.ok && String(preview.fee) !== correctExcess ? (
+                    {preview.ok && String(preview.totalFee) !== correctExcess ? (
                       <Button
                         size="sm"
                         variant="secondary"
-                        onClick={() => setCorrectExcess(String(preview.fee))}
+                        onClick={() => setCorrectExcess(String(preview.totalFee))}
                       >
-                        استخدام التقدير من العداد ({formatMoney(preview.fee)})
+                        استخدام إجمالي التقدير ({formatMoney(preview.totalFee)})
                       </Button>
                     ) : null}
                   </>
@@ -534,10 +534,10 @@ export function ContractDetailPage() {
             )
           })()}
           <MoneyField
-            label="رسوم كيلو الزيادة المعتمدة"
+            label="إجمالي رسوم كيلو الزيادة المعتمد"
             value={correctExcess}
             onChange={(e) => setCorrectExcess(e.target.value)}
-            hint="ظاهرة وقابلة للتعديل — هذا المبلغ هو المعتمد بعد الحفظ. ضع 0 لإلغاء الرسوم."
+            hint="هذا إجمالي رسوم الزيادة النهائي — عند حفظه يُعتمد وحده ولا تُضاف إليه الباقة المسبقة مرة ثانية. ضع 0 لإلغاء الرسوم."
           />
           <TextAreaField
             label="سبب التصحيح"

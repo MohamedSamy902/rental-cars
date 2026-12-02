@@ -28,6 +28,7 @@ export type ExcessPreview = {
   excessKm: number
   billableExtraKm: number
   fee: number
+  totalFee: number
   rate: number
   prepaidKm: number
   segmentStart: number
@@ -58,6 +59,7 @@ export function estimateReturnExcess(input: ExcessPreviewInput): ExcessPreview |
       excessKm: 0,
       billableExtraKm: 0,
       fee: 0,
+      totalFee: 0,
       rate: Math.max(0, Math.floor(Number(input.excessKmRate ?? 0))),
       prepaidKm: Math.max(0, Math.floor(Number(input.prepaidExcessKm ?? 0))),
       segmentStart,
@@ -80,6 +82,7 @@ export function estimateReturnExcess(input: ExcessPreviewInput): ExcessPreview |
   const billableExtraKm = Math.max(0, excessKm - prepaidKm)
   const rate = Math.max(0, Math.floor(Number(input.excessKmRate ?? 0)))
   const fee = billableExtraKm * rate
+  const totalFee = fee + prepaidKm * rate
 
   return {
     ok: true,
@@ -89,6 +92,7 @@ export function estimateReturnExcess(input: ExcessPreviewInput): ExcessPreview |
     excessKm,
     billableExtraKm,
     fee,
+    totalFee,
     rate,
     prepaidKm,
     segmentStart,
@@ -99,13 +103,14 @@ export function excessPreviewHint(p: ExcessPreview): string {
   if (!p.ok) return 'عداد العودة أقل من عداد الخروج الحالي.'
   if (p.billableExtraKm < 1) {
     if (p.excessKm > 0 && p.prepaidKm > 0) {
-      return `فوق المسموح ${formatNumber(p.excessKm)} كم لكنها ضمن الباقة المسبقة (${formatNumber(p.prepaidKm)} كم) — بلا رسوم.`
+      return `فوق المسموح ${formatNumber(p.excessKm)} كم لكنها ضمن الباقة المسبقة (${formatNumber(p.prepaidKm)} كم) — بلا رسوم إضافية، ويبقى مبلغ الباقة في الإجمالي.`
     }
     return `لا زيادة تُحاسب — المقطوع ${formatNumber(p.drivenKm)} كم ضمن المسموح ${formatNumber(p.allowedKm)} كم (${formatNumber(p.days)} يوم).`
   }
   return [
-    `يُحاسب فقط ما فوق المسموح: ${formatNumber(p.billableExtraKm)} كم`,
+    `يُحاسب فوق المسموح والباقة: ${formatNumber(p.billableExtraKm)} كم`,
     p.prepaidKm > 0 ? `(بعد خصم ${formatNumber(p.prepaidKm)} كم مسبق من أصل زيادة ${formatNumber(p.excessKm)})` : null,
     `× ${formatMoney(p.rate)} = ${formatMoney(p.fee)}`,
+    `إجمالي المقترح ${formatMoney(p.totalFee)}`,
   ].filter(Boolean).join(' ')
 }

@@ -113,7 +113,7 @@ export function ContractActionSheet({ action, selected, vehicles, saving, form, 
   useEffect(() => {
     if (action !== 'return' || !excessPreview?.ok) return
     if (form.excess_km_amount !== '') return
-    patch({ excess_km_amount: String(excessPreview.fee) })
+    patch({ excess_km_amount: String(excessPreview.totalFee) })
     // eslint-disable-next-line react-hooks/exhaustive-deps -- تعبئة أولية فقط عند فراغ الحقل
   }, [action, excessPreview, form.excess_km_amount])
 
@@ -211,7 +211,7 @@ export function ContractActionSheet({ action, selected, vehicles, saving, form, 
                   : null
                 patch({
                   odometer_in: odo,
-                  excess_km_amount: preview?.ok ? String(preview.fee) : '',
+                  excess_km_amount: preview?.ok ? String(preview.totalFee) : '',
                 })
                 return
               }
@@ -232,13 +232,13 @@ export function ContractActionSheet({ action, selected, vehicles, saving, form, 
               gridColumn: '1 / -1',
               padding: '0.85rem 1rem',
               borderRadius: 'var(--radius-sm, 12px)',
-              background: excessPreview.fee > 0
+              background: excessPreview.totalFee > 0
                 ? 'var(--warning-soft)'
                 : 'var(--success-soft, color-mix(in srgb, var(--success) 12%, var(--surface)))',
-              color: excessPreview.fee > 0
+              color: excessPreview.totalFee > 0
                 ? 'var(--warning-ink)'
                 : 'var(--success-ink, var(--text))',
-              border: excessPreview.fee > 0
+              border: excessPreview.totalFee > 0
                 ? '1px solid color-mix(in srgb, var(--warning) 35%, var(--border))'
                 : '1px solid color-mix(in srgb, var(--success, #16a34a) 28%, var(--border))',
               display: 'grid',
@@ -246,8 +246,8 @@ export function ContractActionSheet({ action, selected, vehicles, saving, form, 
             }}
           >
             <strong>
-              {excessPreview.fee > 0
-                ? 'تقدير رسوم كيلو الزيادة (فوق المسموح والباقة)'
+              {excessPreview.totalFee > 0
+                ? 'تقدير إجمالي رسوم كيلو الزيادة'
                 : 'لا رسوم كيلو زيادة حسب الحساب'}
             </strong>
             <span className="muted" style={{ color: 'inherit', opacity: 0.9 }}>
@@ -260,8 +260,8 @@ export function ContractActionSheet({ action, selected, vehicles, saving, form, 
                   ? ` · الزيادة ${formatNumber(excessPreview.excessKm)} كم`
                   : ''}
                 {excessPreview.prepaidKm > 0 ? ` · مسبق ${formatNumber(excessPreview.prepaidKm)} كم` : ''}
-                {excessPreview.fee > 0
-                  ? ` · المقترح ${formatMoney(excessPreview.fee)} (${formatNumber(excessPreview.billableExtraKm)} كم)`
+                {excessPreview.totalFee > 0
+                  ? ` · المقترح إجمالي ${formatMoney(excessPreview.totalFee)}`
                   : ''}
               </span>
             ) : null}
@@ -269,10 +269,10 @@ export function ContractActionSheet({ action, selected, vehicles, saving, form, 
         ) : null}
         {action === 'return' ? (
           <MoneyField
-            label="رسوم كيلو الزيادة"
+            label="إجمالي رسوم كيلو الزيادة"
             value={form.excess_km_amount}
             onChange={(e) => patch({ excess_km_amount: e.target.value })}
-            hint="يُملأ من الحساب ويمكن تعديله (خصم للعميل). الرقم هنا هو المعتمد في الإجمالي والحسابات."
+            hint="الرقم هنا إجمالي رسوم زيادة الكيلومترات النهائي — إن عُدّل فهو المعتمد وحده ولا تُضاف إليه الباقة المسبقة مرة ثانية."
           />
         ) : null}
         {action === 'return' && (selected?.open_violations_total ?? 0) > 0 ? (

@@ -178,7 +178,7 @@ class ContractLifecycleTest extends TestCase
             'daily_rate' => 1000,
             'daily_km_allowance' => 200,
             'excess_km_rate' => 5,
-            'prepaid_excess_km' => 0,
+            'prepaid_excess_km' => 1000,
             'balance_due_on' => now()->addDays(5)->toDateString(),
         ])->assertCreated();
 
@@ -194,23 +194,24 @@ class ContractLifecycleTest extends TestCase
             'signature_data' => $signature,
         ])->assertOk();
 
-        // 3 days × 200 = 600 allowed; driven 1800 → excess 1200 × 5 = 6000 calculated.
-        // Manual discount: staff sends 4000 instead.
+        // 3 days × 200 = 600 allowed; driven 1800 → excess 1200; automatic excess total would be 6000.
+        // Manual input is the whole excess fee: the prepaid package amount is not added again.
         $ret = $this->postJson("/api/contracts/{$id}/return", [
             'odometer_in' => 11800,
             'returned_at' => now()->startOfDay()->addDays(2)->toIso8601String(),
-            'excess_km_amount' => 4000,
+            'excess_km_amount' => 2000,
             'signature_data' => $signature,
         ])->assertOk();
 
         $this->assertSame(1200, (int) $ret->json('data.excess_km'));
-        $this->assertSame(4000, (int) $ret->json('data.excess_km_amount'));
-        // period_rent 3000 + excess override 4000 = 7000
-        $this->assertSame(7000, (int) $ret->json('data.final_total'));
+        $this->assertSame(2000, (int) $ret->json('data.excess_km_amount'));
+        $this->assertSame(5000, (int) $ret->json('data.prepaid_excess_km_amount'));
+        // period_rent 3000 + manual excess total 2000 = 5000
+        $this->assertSame(5000, (int) $ret->json('data.final_total'));
 
         $income4100 = Account::query()->where('code', '4100')->firstOrFail();
         $credit = (int) JournalLine::query()->where('account_id', $income4100->id)->sum('credit');
-        $this->assertSame(4000, $credit);
+        $this->assertSame(2000, $credit);
     }
 
     public function test_correct_return_fixes_wrong_odometer_and_excess_fee(): void
@@ -284,6 +285,65 @@ class ContractLifecycleTest extends TestCase
             ->summarize($audit, 'مدير أعلى', 'مدير أعلى');
         $this->assertStringContainsString('العداد من 30000 إلى 10600', $sentence);
         $this->assertStringContainsString('رسوم كم الزيادة من 97000 إلى 0', $sentence);
+    }
+
+    public function test_correct_return_manual_total_excludes_prepaid_package(): void
+    {
+        $create = $this->postJson('/api/contracts', [
+            'payment_amount' => 1000,
+            'payment_method' => 'cash',
+            'customer_id' => $this->customer->id,
+            'vehicle_id' => $this->vehicle->id,
+            'starts_at' => now()->startOfDay()->toIso8601String(),
+            'planned_ends_at' => now()->startOfDay()->addDays(2)->toIso8601String(),
+            'daily_rate' => 1000,
+            'daily_km_allowance' => 200,
+            'excess_km_rate' => 5,
+            'prepaid_excess_km' => 1000,
+            'balance_due_on' => now()->addDays(5)->toDateString(),
+        ])->assertCreated();
+        $id = (int) $create->json('data.id');
+        $this->postJson("/api/contracts/{$id}/approve")->assertOk();
+        $this->postJson("/api/contracts/{$id}/deposit", [
+            'method' => 'cash',
+            'receipt_number' => 'R-FIX-PRE',
+        ])->assertCreated();
+        $signature = 'sig-'.str_repeat('correction-prepaid-', 4);
+        $this->postJson("/api/contracts/{$id}/handover", [
+            'odometer_out' => 10000,
+            'signature_data' => $signature,
+        ])->assertOk();
+
+        $this->postJson("/api/contracts/{$id}/return", [
+            'odometer_in' => 11800,
+            'returned_at' => now()->startOfDay()->addDays(2)->toIso8601String(),
+            'signature_data' => $signature,
+        ])->assertOk()
+            ->assertJsonPath('data.final_total', 9000);
+
+        $corrected = $this->postJson("/api/contracts/{$id}/correct-return", [
+            'excess_km_amount' => 2000,
+            'notes' => 'إجمالي كم الزيادة المعتمد',
+        ])->assertOk();
+        $this->assertSame(2000, (int) $corrected->json('data.excess_km_amount'));
+        $this->assertSame(5000, (int) $corrected->json('data.final_total'));
+
+        $income4100 = Account::query()->where('code', '4100')->firstOrFail();
+        $net4100 = (int) JournalLine::query()->where('account_id', $income4100->id)
+            ->selectRaw('COALESCE(SUM(credit - debit), 0) as n')
+            ->value('n');
+        $this->assertSame(2000, $net4100);
+
+        $correctedAgain = $this->postJson("/api/contracts/{$id}/correct-return", [
+            'excess_km_amount' => 3000,
+            'notes' => 'تعديل لاحق للإجمالي اليدوي',
+        ])->assertOk();
+        $this->assertSame(6000, (int) $correctedAgain->json('data.final_total'));
+
+        $net4100 = (int) JournalLine::query()->where('account_id', $income4100->id)
+            ->selectRaw('COALESCE(SUM(credit - debit), 0) as n')
+            ->value('n');
+        $this->assertSame(3000, $net4100);
     }
 
     public function test_correct_return_forbidden_for_non_super_admin(): void

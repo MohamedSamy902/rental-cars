@@ -875,15 +875,17 @@ class ContractLifecycleService
             // Additional billable km beyond the prepaid package; unused prepaid is not refunded.
             $billableExtraKm = $this->pricing->billableExcessKilometers($excess, $prepaidKm);
             $calculatedExcessAmount = $billableExtraKm * $rate;
-            // المبلغ المرسل من الاستلام هو المعتمد (خصم يدوي مسموح)؛ الكم تبقى من الحساب.
-            $excessAmount = $excessKmAmountOverride !== null
-                ? max(0, $excessKmAmountOverride)
+            // إن أُرسل مبلغ يدوي فهو إجمالي رسوم زيادة الكيلومترات ولا تُضاف إليه الباقة مرة ثانية.
+            $hasManualExcessTotal = $excessKmAmountOverride !== null;
+            $excessAmount = $hasManualExcessTotal
+                ? max(0, $excessKmAmountOverride ?? 0)
                 : $calculatedExcessAmount;
+            $prepaidAmountForFinal = $hasManualExcessTotal ? 0 : $prepaidAmount;
 
             $final = $this->pricing->finalTotal([
                 'period_rent' => $periodRent,
                 'discount' => (int) $locked->discount,
-                'prepaid_excess_km_fee' => $prepaidAmount,
+                'prepaid_excess_km_fee' => $prepaidAmountForFinal,
                 'excess_km_fee' => $excessAmount,
                 'damage_fee' => $damageFee,
                 'operating_insurance_fee' => (int) ($locked->frozen_operating_insurance_fee ?? 0),
@@ -913,7 +915,11 @@ class ContractLifecycleService
 
             // لا تُلغى عقود التمديد المرتبطة — الاستلام المبكر/العادي يحرّر العربية ويُبقي التمديد للموافقة/التسليم.
 
-            $this->accounting->postContractClose($locked->fresh(), $userId);
+            $closeContract = $locked->fresh();
+            if ($hasManualExcessTotal) {
+                $closeContract->setAttribute('prepaid_excess_km_amount', 0);
+            }
+            $this->accounting->postContractClose($closeContract, $userId);
 
             // Early termination surplus → client credit balance (P0 / 3.5 · 8.2).
             if ($end < $plannedEnd) {
@@ -994,18 +1000,38 @@ class ContractLifecycleService
             $driven = $this->accumulatedDrivenKm($locked, $odometerIn);
             $excess = max(0, $driven - $allowed);
             $prepaidKm = (int) ($locked->prepaid_excess_km ?? 0);
+            $prepaidAmount = (int) ($locked->prepaid_excess_km_amount ?? 0);
             $rate = (int) $locked->frozen_excess_km_rate;
             $billableExtraKm = $this->pricing->billableExcessKilometers($excess, $prepaidKm);
             $calculatedExcessAmount = $billableExtraKm * $rate;
 
-            $excessAmount = array_key_exists('excess_km_amount', $data)
+            $hasManualExcessTotal = array_key_exists('excess_km_amount', $data);
+            $excessAmount = $hasManualExcessTotal
                 ? max(0, (int) $data['excess_km_amount'])
                 : $calculatedExcessAmount;
+
+            $priorManualTotalFinal = $this->pricing->finalTotal([
+                'period_rent' => (int) ($locked->period_rent ?? 0),
+                'discount' => (int) $locked->discount,
+                'prepaid_excess_km_fee' => 0,
+                'excess_km_fee' => $oldExcessAmount,
+                'damage_fee' => (int) ($locked->damage_fee ?? 0),
+                'operating_insurance_fee' => (int) ($locked->frozen_operating_insurance_fee ?? 0),
+                'other_fees' => (int) $locked->other_fees,
+                'delivery_service_fee' => (int) ($locked->delivery_service_fee ?? 0),
+            ]);
+            $previousExcessRevenue = (int) round($priorManualTotalFinal) === $oldFinal
+                ? $oldExcessAmount
+                : $prepaidAmount + $oldExcessAmount;
+            $newExcessRevenue = $hasManualExcessTotal
+                ? $excessAmount
+                : $prepaidAmount + $excessAmount;
+            $prepaidAmountForFinal = $hasManualExcessTotal ? 0 : $prepaidAmount;
 
             $final = $this->pricing->finalTotal([
                 'period_rent' => (int) ($locked->period_rent ?? 0),
                 'discount' => (int) $locked->discount,
-                'prepaid_excess_km_fee' => (int) ($locked->prepaid_excess_km_amount ?? 0),
+                'prepaid_excess_km_fee' => $prepaidAmountForFinal,
                 'excess_km_fee' => $excessAmount,
                 'damage_fee' => (int) ($locked->damage_fee ?? 0),
                 'operating_insurance_fee' => (int) ($locked->frozen_operating_insurance_fee ?? 0),
@@ -1039,8 +1065,8 @@ class ContractLifecycleService
 
             $this->accounting->postContractCloseExcessAdjustment(
                 $locked->fresh(),
-                $oldExcessAmount,
-                $excessAmount,
+                $previousExcessRevenue,
+                $newExcessRevenue,
                 $userId,
             );
 

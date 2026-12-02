@@ -654,7 +654,7 @@ class AccountingService
         $this->assertMonthOpen((int) $when->format('Y'), (int) $when->format('n'));
 
         return DB::transaction(function () use ($contract, $delta, $userId, $when) {
-            $source = 'contract_close_excess_adj:'.$contract->id.':'.$when->format('YmdHis');
+            $source = 'contract_close_excess_adj:'.$contract->id.':'.$when->format('YmdHisu');
             $abs = abs($delta);
             $ar = $this->accountByCode('1200');
             $excess = $this->accountByCode('4100');
