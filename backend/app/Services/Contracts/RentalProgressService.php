@@ -216,17 +216,46 @@ class RentalProgressService
 
     private function formatRemaining(float $hours): string
     {
-        if ($hours >= 48) {
-            $days = (int) floor($hours / 24);
+        $totalHours = (int) floor($hours);
+        $days = intdiv(max(0, $totalHours), 24);
+        $remHours = max(0, $totalHours) % 24;
 
-            return "متبقي {$days} يوم";
+        if ($days > 0) {
+            return 'متبقي ' . $this->daysText($days)
+                . ($remHours > 0 ? ' و' . $this->hoursText($remHours) : '');
         }
-        if ($hours >= 24) {
-            return 'متبقي يوم تقريباً';
-        }
-        $h = (int) max(1, round($hours));
 
-        return "متبقي {$h} ساعة";
+        return 'متبقي ' . $this->hoursText((int) max(1, round($hours)));
+    }
+
+    private function daysText(int $days): string
+    {
+        if ($days === 1) {
+            return 'يوم';
+        }
+        if ($days === 2) {
+            return 'يومان';
+        }
+        if ($days >= 3 && $days <= 10) {
+            return "{$days} أيام";
+        }
+
+        return "{$days} يوماً";
+    }
+
+    private function hoursText(int $hours): string
+    {
+        if ($hours === 1) {
+            return 'ساعة';
+        }
+        if ($hours === 2) {
+            return 'ساعتان';
+        }
+        if ($hours >= 3 && $hours <= 10) {
+            return "{$hours} ساعات";
+        }
+
+        return "{$hours} ساعة";
     }
 
     /**
