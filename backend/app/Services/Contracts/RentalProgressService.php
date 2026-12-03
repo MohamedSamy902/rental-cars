@@ -61,12 +61,18 @@ class RentalProgressService
         Contract $contract,
         ?CarbonInterface $now = null,
         ?array $openMaintenanceByVehicleId = null,
-    ): array {
+    ): ?array {
         $now = Carbon::parse($now ?? now())->timezone(config('app.timezone', 'Africa/Cairo'));
         $contract->loadMissing(['customer', 'vehicle']);
 
         if (in_array($contract->status, ['cancelled'], true)) {
             return $this->muted('ملغى', 'العقد ملغى.');
+        }
+
+        // عقود المدة من لحظة التسليم: لا عدّاد قبل التسليم — المدة تبدأ عند التسليم الفعلي.
+        if (in_array($contract->status, ['pending', 'approved'], true)
+            && (string) ($contract->rental_day_basis ?? '') === ContractPricingService::DAY_BASIS_HANDOVER_24H) {
+            return null;
         }
 
         if ($contract->status === 'completed') {

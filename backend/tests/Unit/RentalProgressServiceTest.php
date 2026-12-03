@@ -91,6 +91,40 @@ class RentalProgressServiceTest extends TestCase
         $this->assertSame('صيانة مفتوحة', $p['limiting_label']);
     }
 
+    public function test_handover_contract_hides_progress_until_handover(): void
+    {
+        $pending = $this->makeContract([
+            'status' => 'pending',
+            'starts_at' => now()->subHours(2),
+            'planned_ends_at' => now()->addHours(6),
+        ]);
+        $pending->update(['rental_day_basis' => 'handover_24h']);
+        $this->assertNull($this->service->forContract($pending->fresh()));
+
+        $approved = $this->makeContract([
+            'status' => 'approved',
+            'starts_at' => now()->subHours(2),
+            'planned_ends_at' => now()->addHours(6),
+        ]);
+        $approved->update(['rental_day_basis' => 'handover_24h']);
+        $this->assertNull($this->service->forContract($approved->fresh()));
+
+        $active = $this->makeContract([
+            'status' => 'active',
+            'starts_at' => now()->subHours(2),
+            'planned_ends_at' => now()->addHours(6),
+        ]);
+        $active->update(['rental_day_basis' => 'handover_24h']);
+        $this->assertIsArray($this->service->forContract($active->fresh()));
+
+        $legacy = $this->makeContract([
+            'status' => 'approved',
+            'starts_at' => now()->subHours(2),
+            'planned_ends_at' => now()->addHours(6),
+        ]);
+        $this->assertIsArray($this->service->forContract($legacy->fresh()));
+    }
+
     public function test_same_day_and_cancelled(): void
     {
         $same = $this->makeContract([
