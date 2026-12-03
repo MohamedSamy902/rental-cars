@@ -31,6 +31,8 @@ type MonthRow = {
   rent_revenue: number
   fees_revenue?: number
   payments_in?: number
+  client_payouts?: number
+  net_collected?: number
   uncollected?: number
   expenses?: number
   payroll_paid?: number
@@ -77,7 +79,7 @@ export function AccountsPage() {
   const [months, setMonths] = useState<MonthRow[]>([])
   const [accounts, setAccounts] = useState<Account[]>([])
   const [payments, setPayments] = useState<Payment[]>([])
-  const [totals, setTotals] = useState({ payments_in: 0 })
+  const [totals, setTotals] = useState({ payments_in: 0, payments_out: 0 })
   const [reopen, setReopen] = useState<MonthRow | null>(null)
   const [reason, setReason] = useState('')
   const [saving, setSaving] = useState(false)
@@ -111,10 +113,10 @@ export function AccountsPage() {
     setLoading(true)
     setError('')
     try {
-      const overview = await api<{ data: { months: MonthRow[]; accounts: Account[]; payments_in: number } }>('/accounting/overview')
+      const overview = await api<{ data: { months: MonthRow[]; accounts: Account[]; payments_in: number; payments_out?: number } }>('/accounting/overview')
       setMonths(overview.data.months)
       setAccounts(overview.data.accounts)
-      setTotals({ payments_in: overview.data.payments_in })
+      setTotals({ payments_in: overview.data.payments_in, payments_out: overview.data.payments_out ?? 0 })
       setAccountsPage(1)
       await loadPayments(1)
     } catch (e) {
@@ -191,6 +193,9 @@ export function AccountsPage() {
         label="ملخص الحسابات"
         items={[
           { id: 'in', label: 'مقبوضات', value: totals.payments_in ?? 0, format: 'money', tone: 'success', icon: <IconCash size={16} /> },
+          ...((totals.payments_out ?? 0) > 0
+            ? [{ id: 'out', label: 'مردودات عملاء', value: totals.payments_out ?? 0, format: 'money' as const, tone: 'warning' as const, icon: <IconWallet size={16} /> }]
+            : []),
           { id: 'coa', label: 'دليل الحسابات', value: accounts.length ?? 0, icon: <IconLandmark size={16} /> },
           {
             id: 'day-net',
@@ -291,11 +296,13 @@ export function AccountsPage() {
               const expenses = m.expenses ?? 0
               const payroll = m.payroll_paid ?? 0
               const owners = m.owners_paid ?? 0
+              const clientPayouts = m.client_payouts ?? 0
               const incomeTotal = m.rent_revenue + fees
               const collected = m.payments_in ?? 0
-              const uncollected = m.uncollected ?? Math.max(0, incomeTotal - collected)
+              const netCollected = m.net_collected ?? (collected - clientPayouts)
+              const uncollected = m.uncollected ?? Math.max(0, incomeTotal - netCollected)
               const outflowTotal = expenses + payroll + owners
-              const net = m.net_operating ?? (collected - outflowTotal)
+              const net = m.net_operating ?? (netCollected - outflowTotal)
               return (
               <article key={monthKey(m)} className="ac-month">
                 <header className="ac-month__head">
@@ -319,6 +326,12 @@ export function AccountsPage() {
                     <dt>استلمته فعلاً</dt>
                     <dd className="tabular-nums">{formatMoney(collected)}</dd>
                   </div>
+                  {clientPayouts > 0 ? (
+                    <div className="ac-month__metric--warn">
+                      <dt>مردودات عملاء</dt>
+                      <dd className="tabular-nums">−{formatMoney(clientPayouts)}</dd>
+                    </div>
+                  ) : null}
                   <div className="ac-month__metric--warn">
                     <dt>متأخر</dt>
                     <dd className="tabular-nums">{formatMoney(uncollected)}</dd>
@@ -351,7 +364,7 @@ export function AccountsPage() {
                   </div>
                 </dl>
                 <p className="ac-month__formula muted">
-                  صافي نقدي = استلمته فعلاً − (تشغيل + ملاك + رواتب) · المتأخر = المستحق − اللي استلمته ·
+                  صافي نقدي = (استلمته فعلاً − مردودات عملاء) − (تشغيل + ملاك + رواتب) · المتأخر = المستحق − صافي التحصيل ·
                   المتأخر لا يُخصم من الصافي · التأمين خارج المعادلة · صرف الملاك يخفض الصافي مباشرة
                 </p>
                 <div className="ac-month__actions">

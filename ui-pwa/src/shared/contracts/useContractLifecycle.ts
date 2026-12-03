@@ -11,6 +11,7 @@ const emptyForm = {
   damage_photo_path: '', deduct_amount: '', deduct_reason: '',
   payment_amount: '', payment_method: 'cash', balance_due_on: '',
   remaining_collected: '1', remaining_payment_method: 'cash',
+  surplus_action: 'refund', surplus_payment_method: 'cash',
 }
 
 export function useContractLifecycle(onMutated?: () => void) {
@@ -223,6 +224,10 @@ export function useContractLifecycle(onMutated?: () => void) {
             balance_due_on: form.remaining_collected === '1'
               ? undefined
               : (form.balance_due_on || undefined),
+            surplus_action: form.surplus_action === 'credit' ? 'credit' : 'refund',
+            surplus_payment_method: form.surplus_action === 'credit'
+              ? undefined
+              : (form.surplus_payment_method || 'cash'),
             notes: form.notes || undefined,
             damages,
           },

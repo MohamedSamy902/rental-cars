@@ -46,6 +46,34 @@ export type RelatedContract = {
   relation: string
 }
 
+export type ContractCreditMovement = {
+  id: number
+  direction: string
+  amount: number
+  reason?: string | null
+  payment_id?: number | null
+  moved_at?: string | null
+  notes?: string | null
+}
+
+export type ContractSettlement = {
+  is_early_return: boolean
+  original_period_rent: number
+  original_total: number
+  final_period_rent: number
+  final_total: number
+  rent_reduction: number
+  paid_in: number
+  paid_out: number
+  net_paid: number
+  surplus: number
+  surplus_action?: 'refund' | 'credit' | string | null
+  credited_amount: number
+  credit_refunded_amount: number
+  refundable_credit: number
+  customer_credit_balance: number
+}
+
 export type TimelineItem = { id: number; action: string; summary?: string; at?: string | null; user?: string | null }
 
 export type Contract = {
@@ -149,7 +177,18 @@ export type Contract = {
   }>
   open_violations_total?: number
   open_violations_count?: number
-  ledger?: { contract_total: number; paid: number; balance: number; deposit_held: number; violations_due?: number }
+  credit_movements?: ContractCreditMovement[]
+  settlement?: ContractSettlement | null
+  ledger?: {
+    contract_total: number
+    paid: number
+    paid_in?: number
+    paid_out?: number
+    balance: number
+    surplus?: number
+    deposit_held: number
+    violations_due?: number
+  }
   progress?: {
     status: string
     tone: 'normal' | 'warning' | 'danger' | 'muted'
@@ -214,6 +253,8 @@ export const timelineLabel: Record<string, string> = {
   cancelled: 'إلغاء',
   extended: 'تمديد',
   swapped: 'تبديل عطل',
+  completed: 'استلام وإقفال',
+  credit_refunded: 'رد رصيد دائن',
 }
 
 /** Shows the deposit amount first; status is a secondary caption only. */

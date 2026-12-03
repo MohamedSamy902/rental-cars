@@ -6,8 +6,9 @@ import { DEFAULT_NATIONALITY } from '@/shared/lib/nationalities'
 import { NationalityField } from '@/shared/forms/NationalityField'
 import { useNewContract } from '@/shared/contracts/newContractContext'
 import { statusLabel } from '@/shared/contracts/contractModel'
+import { useAuth } from '@/shared/auth/AuthContext'
 import {
-  PageHeader, Button, BackNavButton, Sheet, DetailList, TextField, TextAreaField, MediaUpload,
+  PageHeader, Button, BackNavButton, Sheet, DetailList, TextField, TextAreaField, MoneyField, SelectField, MediaUpload,
   useToast, SkeletonBlock, ErrorState, StatusPill, PhoneActions, MetricCardGrid,
   IconCash, IconKey, IconTrend, IconWallet,
 } from '@/shared/ui'
@@ -89,6 +90,8 @@ type Customer = {
 
 function creditReasonLabel(reason?: string | null) {
   if (reason === 'contract_payment') return 'سداد عقد من الرصيد'
+  if (reason === 'early_termination') return 'فائض إنهاء مبكر'
+  if (reason === 'refund') return 'رد رصيد للعميل'
   if (reason === 'overpayment') return 'زيادة دفع'
   if (reason === 'deposit_refund') return 'رد تأمين'
   if (reason === 'manual') return 'يدوي'
@@ -113,6 +116,7 @@ export function CustomerDetailPage() {
   const { id } = useParams()
   const navigate = useNavigate()
   const toast = useToast()
+  const { can } = useAuth()
   const { openNewContract } = useNewContract()
   const [customer, setCustomer] = useState<Customer | null>(null)
   const [loading, setLoading] = useState(true)
@@ -122,6 +126,46 @@ export function CustomerDetailPage() {
   const [form, setForm] = useState(emptyForm)
   const [fieldErrors, setFieldErrors] = useState<Record<string, string>>({})
   const [blacklistReason, setBlacklistReason] = useState('')
+  const [refundOpen, setRefundOpen] = useState(false)
+  const [refundAmount, setRefundAmount] = useState('')
+  const [refundMethod, setRefundMethod] = useState('cash')
+  const [refundNotes, setRefundNotes] = useState('')
+  const [refundSaving, setRefundSaving] = useState(false)
+  const canRefundCredit = can('payments.create') || can('contracts.update')
+
+  function openRefundCredit(balance: number) {
+    setRefundAmount(String(balance))
+    setRefundMethod('cash')
+    setRefundNotes('رد رصيد دائن للعميل')
+    setRefundOpen(true)
+  }
+
+  async function submitRefundCredit() {
+    if (!customer) return
+    const amt = Math.round(Number(refundAmount || 0))
+    if (!Number.isFinite(amt) || amt <= 0) {
+      toast.error('أدخل مبلغاً صحيحاً أكبر من صفر.')
+      return
+    }
+    setRefundSaving(true)
+    try {
+      const res = await api<{ message?: string }>(`/customers/${customer.id}/refund-credit`, {
+        method: 'POST',
+        json: {
+          amount: amt,
+          method: refundMethod,
+          notes: refundNotes.trim() || undefined,
+        },
+      })
+      toast.success(res.message || 'تم رد الرصيد للعميل وتسجيل الحركة في الحسابات.')
+      setRefundOpen(false)
+      await load()
+    } catch (e) {
+      toast.error((e as ApiError).message)
+    } finally {
+      setRefundSaving(false)
+    }
+  }
 
   async function load() {
     if (!id) return
@@ -352,7 +396,14 @@ export function CustomerDetailPage() {
       </section>
 
       <section className="rpm-panel">
-        <div className="rpm-panel__head"><h3>سجل الرصيد الدائن</h3></div>
+        <div className="rpm-panel__head">
+          <h3>سجل الرصيد الدائن</h3>
+          {accounts.credit_balance > 0 && canRefundCredit ? (
+            <Button size="sm" variant="primary" onClick={() => openRefundCredit(accounts.credit_balance)}>
+              رد رصيد للعميل ({formatMoney(accounts.credit_balance)})
+            </Button>
+          ) : null}
+        </div>
         {(customer.credit_ledger || []).length === 0 ? <p className="muted">لا حركات رصيد دائن.</p> : (
           <div className="rpm-card-list">
             {(customer.credit_ledger || []).map((m) => (
@@ -468,6 +519,46 @@ export function CustomerDetailPage() {
           <MediaUpload label="بطاقة — ضهر" value={form.national_id_back_path || null} collection="customers_id" purpose="national_id_back" accept="image" attachableType="customer" attachableId={customer.id} onChange={(path) => setForm({ ...form, national_id_back_path: path || '' })} />
           <MediaUpload label="رخصة — وش" value={form.license_image_path || null} collection="customers_id" purpose="license" accept="image" attachableType="customer" attachableId={customer.id} onChange={(path) => setForm({ ...form, license_image_path: path || '' })} />
           <MediaUpload label="رخصة — ضهر" value={form.license_back_path || null} collection="customers_id" purpose="license_back" accept="image" attachableType="customer" attachableId={customer.id} onChange={(path) => setForm({ ...form, license_back_path: path || '' })} />
+        </div>
+      </Sheet>
+
+      <Sheet
+        open={refundOpen}
+        title={`رد رصيد دائن · ${customer.full_name}`}
+        onClose={() => !refundSaving && setRefundOpen(false)}
+        footer={
+          <>
+            <Button loading={refundSaving} onClick={() => void submitRefundCredit()}>تأكيد الرد</Button>
+            <Button variant="secondary" disabled={refundSaving} onClick={() => setRefundOpen(false)}>إلغاء</Button>
+          </>
+        }
+      >
+        <div className="rpm-form-grid">
+          <p className="muted" style={{ margin: 0, gridColumn: '1 / -1' }}>
+            يُسجّل حركة صرف للعميل ويخصم المبلغ من رصيده الدائن ومن صافي حسابات اليوم والشهر.
+          </p>
+          <MoneyField
+            label="مبلغ الرد"
+            required
+            value={refundAmount}
+            onChange={(e) => setRefundAmount(e.target.value)}
+            hint={`الرصيد الدائن المتاح: ${formatMoney(accounts.credit_balance)}`}
+          />
+          <SelectField
+            label="طريقة الرد"
+            options={[
+              { value: 'cash', label: 'نقدي' },
+              { value: 'card', label: 'بطاقة' },
+              { value: 'transfer', label: 'تحويل' },
+            ]}
+            value={refundMethod}
+            onChange={(e) => setRefundMethod(e.target.value)}
+          />
+          <TextAreaField
+            label="ملاحظات"
+            value={refundNotes}
+            onChange={(e) => setRefundNotes(e.target.value)}
+          />
         </div>
       </Sheet>
     </div>

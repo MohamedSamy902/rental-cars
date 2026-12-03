@@ -6,7 +6,7 @@ import { useAuth } from '@/shared/auth/AuthContext'
 import {
   Button, BackNavButton, StatusPill, MetricCardGrid, DetailList, SkeletonBlock, ErrorState, EmptyState,
   RentalProgressBar, IconCash, IconWallet, IconClipboard, IconKey, IconAlert, IconTrash, PhoneActions,
-  Sheet, SwitchField, TextAreaField, NumberField, MoneyField, VehicleThumb, useToast,
+  Sheet, SwitchField, TextAreaField, NumberField, MoneyField, SelectField, VehicleThumb, useToast,
 } from '@/shared/ui'
 import {
   DepositBadge, inspectionTypeLabel, statusLabel, timelineLabel, type Contract,
@@ -47,6 +47,11 @@ export function ContractDetailPage() {
   const [correctExcess, setCorrectExcess] = useState('')
   const [correctNotes, setCorrectNotes] = useState('')
   const [correctSaving, setCorrectSaving] = useState(false)
+  const [refundOpen, setRefundOpen] = useState(false)
+  const [refundAmount, setRefundAmount] = useState('')
+  const [refundMethod, setRefundMethod] = useState('cash')
+  const [refundNotes, setRefundNotes] = useState('')
+  const [refundSaving, setRefundSaving] = useState(false)
 
   const load = useCallback(async () => {
     if (!Number.isFinite(contractId) || contractId <= 0) {
@@ -116,6 +121,8 @@ export function ContractDetailPage() {
   const frozenDaily = Number(row.frozen_daily_rate || 0)
   const dailyRateAdjusted = catalogDaily != null && catalogDaily > 0 && frozenDaily > 0 && frozenDaily !== catalogDaily
   const ledger = row.ledger
+  const settlement = row.settlement ?? null
+  const creditMovements = row.credit_movements ?? []
   const inspections = row.inspections ?? []
   const payments = row.payments ?? []
   const documents = row.documents ?? []
@@ -125,6 +132,43 @@ export function ContractDetailPage() {
   const canEditVehicleValue = can('contracts.update')
     && (row.status === 'pending' || row.status === 'approved')
   const canCorrectReturn = isIntegrator && row.status === 'completed'
+  const canRefundCredit = can('payments.create') || can('contracts.update')
+
+  function openRefundCredit() {
+    if (!settlement || settlement.refundable_credit <= 0) return
+    setRefundAmount(String(settlement.refundable_credit))
+    setRefundMethod('cash')
+    setRefundNotes(`رد فائض إنهاء مبكر للعقد ${row?.number || ''}`)
+    setRefundOpen(true)
+  }
+
+  async function submitRefundCredit() {
+    if (!row?.customer?.id) return
+    const amt = Math.round(Number(refundAmount || 0))
+    if (!Number.isFinite(amt) || amt <= 0) {
+      toast.error('أدخل مبلغاً صحيحاً أكبر من صفر.')
+      return
+    }
+    setRefundSaving(true)
+    try {
+      const res = await api<{ message?: string }>(`/customers/${row.customer.id}/refund-credit`, {
+        method: 'POST',
+        json: {
+          amount: amt,
+          method: refundMethod,
+          contract_id: row.id,
+          notes: refundNotes.trim() || undefined,
+        },
+      })
+      toast.success(res.message || 'تم رد الفائض للعميل وتسجيل الحركة في الحسابات.')
+      setRefundOpen(false)
+      await load()
+    } catch (e) {
+      toast.error((e as ApiError).message)
+    } finally {
+      setRefundSaving(false)
+    }
+  }
   const handoverBasis = isHandoverBasis(row.rental_day_basis)
   const handedOver = row.status === 'active' || row.status === 'completed'
   const returnBanner = (() => {
@@ -305,15 +349,31 @@ export function ContractDetailPage() {
                   : 'الشريحة حسب المدة: ١–١٠ يومي · ١١–٢٠ نص شهري · ٢١+ شهري',
           },
           { id: 'deposit', label: 'تأمين محتجز', value: ledger?.deposit_held ?? 0, format: 'money', tone: 'info', icon: <IconWallet size={16} /> },
-          { id: 'total', label: 'إجمالي العقد', value: ledger?.contract_total ?? row.final_total ?? 0, format: 'money', icon: <IconClipboard size={16} /> },
+          {
+            id: 'total',
+            label: 'إجمالي العقد',
+            value: ledger?.contract_total ?? row.final_total ?? 0,
+            format: 'money',
+            tone: (settlement?.rent_reduction ?? 0) > 0 ? 'info' : undefined,
+            icon: <IconClipboard size={16} />,
+            hint: (settlement?.rent_reduction ?? 0) > 0
+              ? `الأصلي ${formatMoney(settlement!.original_total)} · تخفيض استلام مبكر −${formatMoney(settlement!.rent_reduction)}`
+              : undefined,
+          },
           {
             id: 'balance',
-            label: 'المتبقي على العميل',
-            value: ledger?.balance ?? 0,
+            label: (ledger?.surplus ?? 0) > 0 ? 'فائض للعميل' : 'المتبقي على العميل',
+            value: (ledger?.surplus ?? 0) > 0 ? (ledger?.surplus ?? 0) : (ledger?.balance ?? 0),
             format: 'money',
-            tone: (ledger?.balance ?? 0) > 0 ? 'warning' : 'success',
+            tone: (ledger?.surplus ?? 0) > 0 ? 'info' : (ledger?.balance ?? 0) > 0 ? 'warning' : 'success',
             icon: <IconKey size={16} />,
-            hint: ledger ? `مدفوع ${formatMoney(ledger.paid)}` : undefined,
+            hint: ledger
+              ? (ledger.paid_out ?? 0) > 0
+                ? `مقبوض ${formatMoney(ledger.paid_in ?? ledger.paid)} · مردود ${formatMoney(ledger.paid_out ?? 0)} · صافي ${formatMoney(ledger.paid)}`
+                : (ledger.surplus ?? 0) > 0
+                  ? `مدفوع ${formatMoney(ledger.paid)} · مُرحَّل رصيد دائن للعميل`
+                  : `مدفوع ${formatMoney(ledger.paid)}`
+              : undefined,
           },
           {
             id: 'violations',
@@ -339,6 +399,68 @@ export function ContractDetailPage() {
         >
           <strong>{returnBanner.title}</strong>
           <span className="muted">{returnBanner.detail}</span>
+        </section>
+      ) : null}
+
+      {settlement && (settlement.rent_reduction > 0 || settlement.surplus > 0 || settlement.paid_out > 0 || settlement.credited_amount > 0) ? (
+        <section
+          className="rpm-panel"
+          role="status"
+          style={{
+            borderInlineStart: `4px solid ${settlement.surplus > 0 || settlement.refundable_credit > 0 ? 'var(--warning, #d97706)' : 'var(--info, #2563eb)'}`,
+            display: 'grid',
+            gap: '0.6rem',
+          }}
+        >
+          <div className="rpm-panel__head" style={{ marginBlockEnd: 0 }}>
+            <h3>تسوية الاستلام المبكر والفائض</h3>
+            {settlement.refundable_credit > 0 && canRefundCredit ? (
+              <Button size="sm" variant="primary" onClick={openRefundCredit}>
+                رد الفائض للعميل ({formatMoney(settlement.refundable_credit)})
+              </Button>
+            ) : null}
+          </div>
+          <div className="rpm-dense-list">
+            {settlement.rent_reduction > 0 ? (
+              <div className="rpm-dense-row">
+                <div>
+                  <strong>تعديل إيجار المدة عند الاستلام المبكر</strong>
+                  <p className="muted">
+                    قيمة العقد الأصلية {formatMoney(settlement.original_total)} ← النهائية بعد الاستلام {formatMoney(settlement.final_total)}
+                  </p>
+                </div>
+                <strong className="tabular-nums">−{formatMoney(settlement.rent_reduction)}</strong>
+              </div>
+            ) : null}
+            <div className="rpm-dense-row">
+              <div>
+                <strong>حركة الدفع على العقد</strong>
+                <p className="muted">
+                  مقبوض {formatMoney(settlement.paid_in)}
+                  {settlement.paid_out > 0 ? ` · مردود للعميل ${formatMoney(settlement.paid_out)}` : ''}
+                  {` · صافي المدفوع ${formatMoney(settlement.net_paid)}`}
+                </p>
+              </div>
+              <strong className="tabular-nums">{formatMoney(settlement.net_paid)}</strong>
+            </div>
+            {settlement.surplus > 0 || settlement.credited_amount > 0 || settlement.paid_out > 0 ? (
+              <div className="rpm-dense-row">
+                <div>
+                  <strong>مصير الفائض</strong>
+                  <p className="muted">
+                    {settlement.refundable_credit > 0
+                      ? `مُرحَّل إلى رصيد العميل الدائن (${formatMoney(settlement.credited_amount)}) — الرصيد الدائن الحالي للعميل ${formatMoney(settlement.customer_credit_balance)}. يمكنك ردّه نقداً/تحويلاً الآن ليُخصم من الحسابات أو تركه لخصمه من عقد لاحق.`
+                      : settlement.paid_out > 0
+                        ? `تم رد ${formatMoney(settlement.paid_out)} للعميل وخصمه من الحسابات — العقد مُسوّى بالكامل.`
+                        : `مُرحَّل رصيد دائن للعميل (${formatMoney(settlement.credited_amount)})${settlement.customer_credit_balance === 0 ? ' وتمت تسويته بالكامل.' : '.'}`}
+                  </p>
+                </div>
+                {row.customer?.id ? (
+                  <Link className="rpm-link" to={`/customers/${row.customer.id}`}>ملف العميل</Link>
+                ) : null}
+              </div>
+            ) : null}
+          </div>
         </section>
       ) : null}
 
@@ -685,17 +807,40 @@ export function ContractDetailPage() {
 
       <section className="rpm-panel">
         <div className="rpm-panel__head"><h3>دفتر الدفعات</h3></div>
-        {payments.length === 0 ? <EmptyState title="لا حركات مالية بعد" /> : (
+        {payments.length === 0 && creditMovements.length === 0 ? <EmptyState title="لا حركات مالية بعد" /> : (
           <div className="rpm-dense-list">
             {payments.map((p) => (
               <div key={p.id} className="rpm-dense-row">
                 <div>
-                  <strong>{p.direction === 'in' ? 'مقبوض' : 'مدفوع للعميل'} · {formatMoney(p.amount)}</strong>
+                  <strong>{p.direction === 'in' ? 'مقبوض' : 'مدفوع للعميل (رد)'} · {formatMoney(p.amount)}</strong>
                   <p className="muted">
                     {p.link_type === 'deposit' ? 'تأمين' : 'عقد'}
                     {p.method ? ` · ${p.method}` : ''}
                     {p.reference ? ` · ${p.reference}` : ''}
                     {p.date ? ` · ${formatDateTime(p.date)}` : ''}
+                    {p.notes ? ` · ${p.notes}` : ''}
+                  </p>
+                </div>
+              </div>
+            ))}
+            {creditMovements.map((m) => (
+              <div key={`cr-${m.id}`} className="rpm-dense-row">
+                <div>
+                  <strong>
+                    {m.direction === 'credit' ? 'ترحيل فائض لرصيد العميل الدائن' : 'خصم/رد من رصيد العميل الدائن'}
+                    {' · '}
+                    {formatMoney(m.amount)}
+                  </strong>
+                  <p className="muted">
+                    {m.reason === 'early_termination'
+                      ? 'فائض إنهاء مبكر'
+                      : m.reason === 'refund'
+                        ? 'رد رصيد للعميل'
+                        : m.reason === 'contract_payment'
+                          ? 'سداد عقد من الرصيد'
+                          : (m.reason || 'حركة رصيد')}
+                    {m.moved_at ? ` · ${formatDateTime(m.moved_at)}` : ''}
+                    {m.notes ? ` · ${m.notes}` : ''}
                   </p>
                 </div>
               </div>
@@ -703,6 +848,46 @@ export function ContractDetailPage() {
           </div>
         )}
       </section>
+
+      <Sheet
+        open={refundOpen}
+        onClose={() => !refundSaving && setRefundOpen(false)}
+        title={`رد فائض للعميل · ${row.number}`}
+        footer={
+          <>
+            <Button loading={refundSaving} onClick={() => void submitRefundCredit()}>تأكيد الرد</Button>
+            <Button variant="secondary" disabled={refundSaving} onClick={() => setRefundOpen(false)}>إلغاء</Button>
+          </>
+        }
+      >
+        <div className="rpm-form-grid">
+          <p className="muted" style={{ margin: 0, gridColumn: '1 / -1' }}>
+            يُسجّل حركة صرف للعميل (نقدي/بطاقة/تحويل) على هذا العقد، ويخصم المبلغ من رصيد العميل الدائن ومن صافي حسابات اليوم والشهر.
+          </p>
+          <MoneyField
+            label="مبلغ الرد"
+            required
+            value={refundAmount}
+            onChange={(e) => setRefundAmount(e.target.value)}
+            hint={settlement ? `الحد المتاح للرد: ${formatMoney(settlement.refundable_credit)}` : undefined}
+          />
+          <SelectField
+            label="طريقة الرد"
+            options={[
+              { value: 'cash', label: 'نقدي' },
+              { value: 'card', label: 'بطاقة' },
+              { value: 'transfer', label: 'تحويل' },
+            ]}
+            value={refundMethod}
+            onChange={(e) => setRefundMethod(e.target.value)}
+          />
+          <TextAreaField
+            label="ملاحظات"
+            value={refundNotes}
+            onChange={(e) => setRefundNotes(e.target.value)}
+          />
+        </div>
+      </Sheet>
 
       <section className="rpm-panel">
         <div className="rpm-panel__head"><h3>المستندات</h3></div>

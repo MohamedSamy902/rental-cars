@@ -41,6 +41,8 @@ type Form = {
   balance_due_on: string
   remaining_collected: string
   remaining_payment_method: string
+  surplus_action: string
+  surplus_payment_method: string
 }
 
 type Props = {
@@ -153,8 +155,8 @@ export function ContractActionSheet({ action, selected, vehicles, saving, form, 
   const suggestedLateFee = timing?.state === 'late' && handoverContract
     ? timing.lateStartedDays * Math.max(0, Math.floor(Number(selected?.frozen_daily_rate || 0)))
     : 0
-  // المتبقي المتوقع بعد الإيجار النهائي والرسوم المكتوبة حالياً — نفس معادلة التحقق في useContractLifecycle.
-  const returnOwed = (() => {
+  // الإجمالي النهائي والمتبقي/الفائض المتوقع بعد الإيجار النهائي والرسوم المكتوبة حالياً.
+  const returnExpectedTotal = (() => {
     if (!selected?.ledger) return 0
     const rent = form.period_rent_amount !== ''
       ? Number(form.period_rent_amount)
@@ -162,8 +164,14 @@ export function ContractActionSheet({ action, selected, vehicles, saving, form, 
     const fees = Number(form.late_fee_amount || 0)
       + Number(form.excess_km_amount || 0)
       + Number(form.damage_fee || 0)
-    return Math.max(0, Math.round(rent + fees) - Number(selected.ledger.paid || 0))
+    return Math.max(0, Math.round(rent + fees))
   })()
+  const returnOwed = selected?.ledger
+    ? Math.max(0, returnExpectedTotal - Number(selected.ledger.paid || 0))
+    : 0
+  const returnSurplus = selected?.ledger
+    ? Math.max(0, Number(selected.ledger.paid || 0) - returnExpectedTotal)
+    : 0
 
   useEffect(() => {
     if (action !== 'return' || timing?.state !== 'late' || !handoverContract) return
@@ -382,11 +390,11 @@ export function ContractActionSheet({ action, selected, vehicles, saving, form, 
               مدفوع سابقاً {formatMoney(selected.ledger.paid)} · متبقي {formatMoney(selected.ledger.balance)} · إجمالي العقد {formatMoney(selected.ledger.contract_total)}
             </strong>
             <span className="muted">
-              {returnOwed > 0
-                ? `يتبقى على العميل ${formatMoney(returnOwed)} بعد الإيجار النهائي والرسوم الحالية${selected.balance_due_on && selected.ledger.balance > 0 ? ` · استحقاق المتبقي الأصلي ${formatDate(selected.balance_due_on)}` : ''}. حدّد بالأسفل: هل استلمته فعلاً عند الاستلام؟ أم سيظل مؤجلاً بتاريخ تحصيل.`
-                : selected.ledger.balance > 0
-                  ? 'بتعديلك للإيجار النهائي أصبح المدفوع يغطي الإجمالي الجديد — الفائض إن وُجد يُرحَّل رصيداً للعميل.'
-                  : 'مسدد بالكامل — لا يوجد متبقي على العميل.'}
+              {returnSurplus > 0
+                ? `الإجمالي النهائي الجديد (${formatMoney(returnExpectedTotal)}) أقل من المدفوع (${formatMoney(selected.ledger.paid)}) ← فائض للعميل ${formatMoney(returnSurplus)}. حدّد بالأسفل: هل ردّيته للعميل الآن؟ أم يُرحَّل رصيداً دائناً للعميل.`
+                : returnOwed > 0
+                  ? `يتبقى على العميل ${formatMoney(returnOwed)} بعد الإيجار النهائي والرسوم الحالية${selected.balance_due_on && selected.ledger.balance > 0 ? ` · استحقاق المتبقي الأصلي ${formatDate(selected.balance_due_on)}` : ''}. حدّد بالأسفل: هل استلمته فعلاً عند الاستلام؟ أم سيظل مؤجلاً بتاريخ تحصيل.`
+                  : 'مسدد بالكامل — لا يوجد متبقي ولا فائض على العميل.'}
             </span>
           </div>
         ) : null}
@@ -468,6 +476,62 @@ export function ContractActionSheet({ action, selected, vehicles, saving, form, 
               hint="اختياري — يُحفظ محلياً مع سجل الفحص"
             />
           </>
+        ) : null}
+        {action === 'return' && returnSurplus > 0 ? (
+          <div
+            className="rpm-due-banner"
+            role="status"
+            style={{
+              gridColumn: '1 / -1',
+              padding: '0.9rem 1rem',
+              borderRadius: 'var(--radius-sm, 12px)',
+              background: 'var(--warning-soft)',
+              color: 'var(--warning-ink)',
+              border: '1px solid color-mix(in srgb, var(--warning) 40%, var(--border))',
+              display: 'grid',
+              gap: '0.55rem',
+            }}
+          >
+            <strong>فائض للعميل {formatMoney(returnSurplus)} — كيف تم تسوية الفرق؟</strong>
+            <span className="muted" style={{ color: 'inherit', opacity: 0.9 }}>
+              العميل دفع {formatMoney(selected?.ledger?.paid || 0)} والإجمالي النهائي {formatMoney(returnExpectedTotal)} (فرق {formatMoney(returnSurplus)}).
+            </span>
+            <label style={{ display: 'flex', alignItems: 'center', gap: '0.5rem', fontWeight: 700, cursor: 'pointer' }}>
+              <input
+                type="radio"
+                name="surplus_action"
+                checked={form.surplus_action !== 'credit'}
+                onChange={() => patch({ surplus_action: 'refund' })}
+              />
+              رد الفائض للعميل الآن (يُسجَّل رد نقدي/تحويل على العقد ويُخصم من الحسابات)
+            </label>
+            <label style={{ display: 'flex', alignItems: 'center', gap: '0.5rem', fontWeight: 700, cursor: 'pointer' }}>
+              <input
+                type="radio"
+                name="surplus_action"
+                checked={form.surplus_action === 'credit'}
+                onChange={() => patch({ surplus_action: 'credit' })}
+              />
+              ترحيله رصيد دائن للعميل (يُخصم من عقد لاحق أو يُرد لاحقاً من العقد/ملف العميل)
+            </label>
+            {form.surplus_action !== 'credit' ? (
+              <SelectField
+                label="طريقة رد الفائض للعميل"
+                options={[
+                  { value: 'cash', label: 'نقدي' },
+                  { value: 'card', label: 'بطاقة' },
+                  { value: 'transfer', label: 'تحويل' },
+                ]}
+                value={form.surplus_payment_method}
+                onChange={(e) => patch({ surplus_payment_method: e.target.value })}
+              />
+            ) : null}
+            <span className="muted" style={{ color: 'inherit', opacity: 0.85, fontSize: '0.85rem' }}>
+              {form.surplus_action !== 'credit'
+                ? `النتيجة: صافي المدفوع على العقد = ${formatMoney(returnExpectedTotal)} · مردود للعميل ${formatMoney(returnSurplus)} · رصيد دائن 0 ج.م.`
+                : `النتيجة: المدفوع يبقى ${formatMoney(selected?.ledger?.paid || 0)} · يُضاف ${formatMoney(returnSurplus)} لرصيد العميل الدائن.`}
+            </span>
+          </div>
         ) : null}
         {action === 'return' && returnOwed > 0 ? (
           <div

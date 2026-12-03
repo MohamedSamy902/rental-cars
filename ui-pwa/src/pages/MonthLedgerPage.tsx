@@ -44,6 +44,7 @@ type Ledger = {
     owners_paid?: number
     net_operating: number
     payments_in: number
+    net_collected?: number
     uncollected?: number
     client_payouts: number
     violations_tracked: number
@@ -181,6 +182,7 @@ export function MonthLedgerPage() {
     data.expenses.forEach((r) => push(`مصروف/${r.category || ''}`, r, r.title || ''))
     data.payroll.forEach((r) => push('راتب', r))
     ;(data.owner_payouts || []).forEach((r) => push('صرف مالك', r, r.customer || ''))
+    ;(data.client_payouts || []).forEach((r) => push('رد لعميل', r, r.customer || ''))
     data.violations.forEach((r) => push('مخالفة (متابعة)', r))
     downloadCsv(`rpm-${data.year}-${String(data.month).padStart(2, '0')}.csv`, ['النوع', 'التاريخ', 'العقد', 'الطرف', 'المبلغ', 'مرجع'], rows)
   }
@@ -224,7 +226,10 @@ export function MonthLedgerPage() {
           { id: 'fees', label: 'رسوم أخرى', value: s.fees_revenue, format: 'money', icon: <IconTrend size={16} /> },
           { id: 'due', label: 'مستحق (إيرادات)', value: s.rent_revenue + s.fees_revenue, format: 'money', tone: 'success', icon: <IconTrend size={16} /> },
           { id: 'collected', label: 'استلمته فعلاً', value: s.payments_in, format: 'money', tone: 'success', icon: <IconCash size={16} /> },
-          { id: 'uncollected', label: 'متأخر', value: s.uncollected ?? Math.max(0, s.rent_revenue + s.fees_revenue - s.payments_in), format: 'money', tone: 'warning', icon: <IconAlert size={16} /> },
+          ...(s.client_payouts > 0
+            ? [{ id: 'payouts', label: 'مردودات عملاء', value: s.client_payouts, format: 'money' as const, tone: 'warning' as const, icon: <IconWallet size={16} /> }]
+            : []),
+          { id: 'uncollected', label: 'متأخر', value: s.uncollected ?? Math.max(0, s.rent_revenue + s.fees_revenue - (s.net_collected ?? (s.payments_in - s.client_payouts))), format: 'money', tone: 'warning', icon: <IconAlert size={16} /> },
           { id: 'exp', label: 'المصروفات', value: s.expenses, format: 'money', tone: 'warning', icon: <IconReceipt size={16} /> },
           { id: 'owners', label: 'صرف ملاك', value: s.owners_paid ?? 0, format: 'money', tone: 'warning', icon: <IconReceipt size={16} /> },
           { id: 'pay', label: 'رواتب مصروفة', value: s.payroll_paid, format: 'money', icon: <IconBriefcase size={16} /> },
@@ -277,6 +282,16 @@ export function MonthLedgerPage() {
           sub: `${when(r.date)} · ${r.vehicle || r.method || ''}`,
         })} />
       </section>
+
+      {(data.client_payouts || []).length > 0 ? (
+        <section className="rpm-panel">
+          <div className="rpm-panel__head"><h3>مردودات عملاء (فائض / استرداد)</h3></div>
+          <MoneyRows rows={data.client_payouts} empty="لا مردودات عملاء هذا الشهر" render={(r) => ({
+            title: `${r.contract || 'رصيد عميل'} · ${r.customer || ''}`.trim(),
+            sub: `${when(r.date)} · ${r.method || ''}${r.notes ? ` · ${r.notes}` : ''}`,
+          })} />
+        </section>
+      ) : null}
 
       <section className="rpm-panel">
         <div className="rpm-panel__head"><h3>مخالفات للمتابعة</h3></div>
