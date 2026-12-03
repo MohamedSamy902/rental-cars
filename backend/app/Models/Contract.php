@@ -14,7 +14,8 @@ class Contract extends Model
 
     protected $fillable = [
         'number', 'customer_id', 'vehicle_id', 'guarantor_customer_id', 'status',
-        'starts_at', 'planned_ends_at', 'actual_ends_at', 'approved_days', 'rental_day_basis', 'min_days',
+        'starts_at', 'scheduled_starts_at', 'planned_ends_at', 'actual_ends_at', 'approved_days', 'booked_days',
+        'rental_day_basis', 'late_fee_amount', 'min_days',
         'frozen_daily_rate', 'rent_basis', 'frozen_half_monthly_rate', 'frozen_monthly_rate',
         'frozen_daily_km_allowance', 'frozen_excess_km_rate',
         'prepaid_excess_km', 'prepaid_excess_km_amount',
@@ -32,6 +33,7 @@ class Contract extends Model
     {
         return [
             'starts_at' => 'datetime',
+            'scheduled_starts_at' => 'datetime',
             'planned_ends_at' => 'datetime',
             'actual_ends_at' => 'datetime',
             'balance_due_on' => 'date',
@@ -41,6 +43,8 @@ class Contract extends Model
             'sales_user_id' => 'integer',
             'extended_from_contract_id' => 'integer',
             'approved_days' => 'integer',
+            'booked_days' => 'integer',
+            'late_fee_amount' => 'integer',
             'has_delivery_service' => 'boolean',
             'include_vehicle_value_obligation' => 'boolean',
             'delivery_service_fee' => 'integer',

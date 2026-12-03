@@ -18,6 +18,8 @@ export type ExcessPreviewInput = {
   kmBasis?: ReturnKmBasis | null
   /** وقت الاستلام الافتراضي = الآن */
   returnedAt?: Date | string | null
+  /** عقود «من لحظة التسليم»: عدد الأيام المحجوزة والنهاية المخططة */
+  handover?: { bookedDays: number; plannedEndsAt: string } | null
 }
 
 export type ExcessPreview = {
@@ -69,7 +71,15 @@ export function estimateReturnExcess(input: ExcessPreviewInput): ExcessPreview |
   const returnedAt = input.returnedAt
     ? (typeof input.returnedAt === 'string' ? new Date(input.returnedAt) : input.returnedAt)
     : new Date()
-  const daysRaw = countDaysBetween(input.startsAt, returnedAt.toISOString())
+  let daysRaw = countDaysBetween(input.startsAt, returnedAt.toISOString())
+  if (input.handover) {
+    const booked = Math.max(1, Math.floor(Number(input.handover.bookedDays) || 1))
+    const plannedEnd = new Date(input.handover.plannedEndsAt).getTime()
+    const elapsedMs = returnedAt.getTime() - new Date(input.startsAt).getTime()
+    daysRaw = returnedAt.getTime() > plannedEnd
+      ? booked
+      : Math.min(booked, Math.max(1, Math.ceil(elapsedMs / 86_400_000)))
+  }
   const minDays = Math.max(0, Math.floor(Number(input.minDays ?? 0)))
   const days = Math.max(daysRaw, minDays, 1)
 

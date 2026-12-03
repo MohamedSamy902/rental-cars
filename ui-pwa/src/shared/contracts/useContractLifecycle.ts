@@ -4,7 +4,7 @@ import { useToast } from '@/shared/ui'
 import { type ActionKind, type Contract, type VehicleOption } from './contractModel'
 
 const emptyForm = {
-  odometer_out: '', odometer_in: '', damage_fee: '', excess_km_amount: '', reason: '', planned_ends_at: '',
+  odometer_out: '', odometer_in: '', damage_fee: '', excess_km_amount: '', late_fee_amount: '', reason: '', planned_ends_at: '',
   extension_days: '', period_rent: '',
   replacement_vehicle_id: '', method: 'cash', receipt_number: '',
   notes: '', damage_position: '', damage_description: '',
@@ -179,6 +179,9 @@ export function useContractLifecycle(onMutated?: () => void) {
             damage_fee: form.damage_fee ? Number(form.damage_fee) : 0,
             excess_km_amount: form.excess_km_amount !== ''
               ? Math.max(0, Math.round(Number(form.excess_km_amount) || 0))
+              : undefined,
+            late_fee_amount: form.late_fee_amount !== ''
+              ? Math.max(0, Math.round(Number(form.late_fee_amount) || 0))
               : undefined,
             notes: form.notes || undefined,
             damages,

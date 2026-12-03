@@ -359,13 +359,14 @@ Query شائع: `?per_page=50&page=1&search=...`
 | POST | `/contracts/soft-purge-all` | مسح كل العقود ناعماً + أوامر الشغل المتبقية — جسم `{ "confirm": "حذف الكل" }` · سوبر أدمن فقط |
 
 ### POST /contracts
+المدة تُرسل بـ`duration_days` (١–٣٦٥٠) مع `starts_at` (تاريخ البداية) والخادم يحسب `planned_ends_at = starts_at + N يوم` ويثبّت `rental_day_basis=handover_24h` و`booked_days`. الساعة الفعلية وتاريخ الانتهاء النهائي يُثبَّتان عند `POST …/handover` (٢٤ ساعة لكل يوم؛ يُرفض التسليم إن تعارضت النافذة الجديدة مع حجز آخر). الإرسال القديم بـ`planned_ends_at` بلا `duration_days` يبقى مدعوماً بأساس `calendar_inclusive`.
 ```json
 {
   "customer_id": 1,
   "vehicle_id": 2,
   "guarantor_customer_id": null,
-  "starts_at": "2026-11-01T10:00:00",
-  "planned_ends_at": "2026-11-05T10:00:00",
+  "starts_at": "2026-11-01T00:00:00",
+  "duration_days": 5,
   "daily_rate": 1000,
   "daily_km_allowance": 200,
   "excess_km_rate": 5,
@@ -422,6 +423,7 @@ Query شائع: `?per_page=50&page=1&search=...`
   "returned_at": null,
   "damage_fee": 100,
   "excess_km_amount": 800,
+  "late_fee_amount": 1000,
   "notes": null,
   "signature_data": "...",
   "accessories": [],
@@ -433,7 +435,7 @@ Query شائع: `?per_page=50&page=1&search=...`
 
 **الإجمالي النهائي (Service):**  
 `إيجار المدة − خصم + (إن أُرسل excess_km_amount: إجمالي رسوم الزيادة المرسل وحده · إن غاب: مبلغ الباقة المدفوعة مقدماً + الزيادة الإضافية المحسوبة) + أضرار + رسوم تأمين تشغيل + رسوم أخرى + خدمة تسليم واستلام`  
-الوديعة **خارج** الإجمالي. لا فرق وقود ولا غرامة تأخير منفصلة (التأخير = أيام إيجار موسومة).
+الوديعة **خارج** الإجمالي. لا فرق وقود. عقود `handover_24h`: `late_fee_amount` اختياري (عند الاستلام بعد `planned_ends_at`) = رسوم التأخير النهائية؛ إن غاب يُحسب = أيام التأخير المبدوءة × `frozen_daily_rate`؛ يُضاف لـ`other_fees` ويُحفظ في `late_fee_amount` و`tagged_late_days`.
 
 ### POST …/correct-return
 تصحيح عقد **مكتمل** بعد غلط إدخال عداد العودة أو مبلغ كم الزيادة — **سوبر أدمن فقط** (`integrator`):

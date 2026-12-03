@@ -69,8 +69,15 @@ export type Contract = {
   min_days?: number | null
   excess_km?: number | null
   approved_days?: number
-  /** elapsed_24h = عقود قديمة · calendar_inclusive = عقود جديدة */
-  rental_day_basis?: 'elapsed_24h' | 'calendar_inclusive' | string | null
+  /** elapsed_24h / calendar_inclusive = عقود قديمة · handover_24h = المدة من لحظة التسليم */
+  rental_day_basis?: 'elapsed_24h' | 'calendar_inclusive' | 'handover_24h' | string | null
+  /** عدد الأيام المحجوزة عند الإنشاء (عقود handover_24h) */
+  booked_days?: number | null
+  /** بداية الحجز المجدولة قبل أن تُستبدل بلحظة التسليم الفعلية */
+  scheduled_starts_at?: string | null
+  /** رسوم التأخير المثبّتة عند الاستلام (ضمن رسوم أخرى) */
+  late_fee_amount?: number | null
+  tagged_late_days?: number | null
   odometer_out?: number
   odometer_in?: number
   final_total?: number

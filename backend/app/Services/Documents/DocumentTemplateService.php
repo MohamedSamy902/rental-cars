@@ -579,7 +579,10 @@ class DocumentTemplateService
         $issuedAt = now($tz);
 
         $durationDays = null;
-        if ($contract->starts_at && $contract->planned_ends_at) {
+        if ((string) $contract->rental_day_basis === \App\Services\Contracts\ContractPricingService::DAY_BASIS_HANDOVER_24H
+            && (int) ($contract->approved_days ?: $contract->booked_days) > 0) {
+            $durationDays = (int) ($contract->approved_days ?: $contract->booked_days);
+        } elseif ($contract->starts_at && $contract->planned_ends_at) {
             $durationDays = max(1, (int) $contract->starts_at->copy()->timezone($tz)->startOfDay()
                 ->diffInDays($contract->planned_ends_at->copy()->timezone($tz)->startOfDay()) ?: 1);
         }
@@ -600,6 +603,12 @@ class DocumentTemplateService
 
         $startsAt = $inTz($contract->starts_at);
         $endsAt = $inTz($contract->planned_ends_at);
+        $handoverClock = (string) $contract->rental_day_basis === \App\Services\Contracts\ContractPricingService::DAY_BASIS_HANDOVER_24H;
+        if ($handoverClock && in_array((string) $contract->status, ['pending', 'approved'], true)) {
+            // قبل التسليم الساعة غير مثبّتة — تُعرض ساعة الطباعة (وقت التسليم المتوقع).
+            $startsAt = $startsAt?->copy()->setTimeFrom($issuedAt);
+            $endsAt = $endsAt?->copy()->setTimeFrom($issuedAt);
+        }
         $actualEndsAt = $inTz($contract->actual_ends_at);
         $handoverAt = $inTz($handover?->inspected_at);
         $returnAt = $inTz($ret?->inspected_at) ?? $actualEndsAt;

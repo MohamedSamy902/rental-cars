@@ -192,11 +192,34 @@ class ContractPricingService
     /** عدّ تقويمي شامل الطرفين: ٢٩/١١→٥/١٢ = ٧ أيام (عقود جديدة). */
     public const DAY_BASIS_CALENDAR = 'calendar_inclusive';
 
+    /**
+     * مدة بالأيام تبدأ من لحظة التسليم، كل يوم = ٢٤ ساعة (عقود جديدة بحقل «عدد الأيام»).
+     */
+    public const DAY_BASIS_HANDOVER_24H = 'handover_24h';
+
+    /** سماح تقني ساعة واحدة لفرق التوقيت الصيفي عند عدّ مدة مخططة (N×٢٤ ساعة بالساعة الجدارية). */
+    private const HANDOVER_PLANNED_SPAN_TOLERANCE_SECONDS = 3600;
+
     public function normalizeDayBasis(?string $basis): string
     {
-        return $basis === self::DAY_BASIS_CALENDAR
-            ? self::DAY_BASIS_CALENDAR
-            : self::DAY_BASIS_ELAPSED_24H;
+        return match ($basis) {
+            self::DAY_BASIS_CALENDAR => self::DAY_BASIS_CALENDAR,
+            self::DAY_BASIS_HANDOVER_24H => self::DAY_BASIS_HANDOVER_24H,
+            default => self::DAY_BASIS_ELAPSED_24H,
+        };
+    }
+
+    /**
+     * أيام بدأت فعلاً من لحظة التسليم: كل ٢٤ ساعة (أو جزء منها) = يوم. تُستعمل للاستلام المبكر والتأخير.
+     */
+    public function countStartedDays(\DateTimeInterface $start, \DateTimeInterface $end): int
+    {
+        $seconds = $end->getTimestamp() - $start->getTimestamp();
+        if ($seconds <= 0) {
+            return 0;
+        }
+
+        return (int) ceil($seconds / 86400);
     }
 
     /**
@@ -220,6 +243,15 @@ class ContractPricingService
         ?string $dayBasis = null,
     ): int {
         $basis = $this->normalizeDayBasis($dayBasis);
+
+        if ($basis === self::DAY_BASIS_HANDOVER_24H) {
+            $seconds = $end->getTimestamp() - $start->getTimestamp();
+            if ($seconds <= 0) {
+                return 0;
+            }
+
+            return (int) max(1, ceil(($seconds - self::HANDOVER_PLANNED_SPAN_TOLERANCE_SECONDS) / 86400));
+        }
 
         if ($basis === self::DAY_BASIS_CALENDAR) {
             $startDay = \Carbon\Carbon::parse($start)->startOfDay();
@@ -259,6 +291,10 @@ class ContractPricingService
         ?string $dayBasis = null,
     ): int {
         $basis = $this->normalizeDayBasis($dayBasis);
+
+        if ($basis === self::DAY_BASIS_HANDOVER_24H) {
+            return $this->countStartedDays($plannedEnd, $actualEnd);
+        }
 
         if ($basis === self::DAY_BASIS_CALENDAR) {
             $plannedDay = \Carbon\Carbon::parse($plannedEnd)->startOfDay();
