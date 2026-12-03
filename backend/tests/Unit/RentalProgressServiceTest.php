@@ -22,6 +22,27 @@ class RentalProgressServiceTest extends TestCase
         $this->service = new RentalProgressService;
     }
 
+    public function test_remaining_label_uses_nearest_day_bucket(): void
+    {
+        $now = now();
+
+        $almostTwoDays = $this->makeContract([
+            'status' => 'active',
+            'starts_at' => $now->copy()->subMinutes(3),
+            'planned_ends_at' => $now->copy()->addHours(47)->addMinutes(57),
+        ]);
+        $p = $this->service->forContract($almostTwoDays, $now);
+        $this->assertSame('متبقي يومان تقريباً', $p['remaining_label']);
+
+        $aboutOneDay = $this->makeContract([
+            'status' => 'active',
+            'starts_at' => $now->copy()->subDays(1)->subHours(6),
+            'planned_ends_at' => $now->copy()->addHours(30),
+        ]);
+        $p = $this->service->forContract($aboutOneDay, $now);
+        $this->assertSame('متبقي يوم تقريباً', $p['remaining_label']);
+    }
+
     public function test_normal_progress_mid_rental(): void
     {
         $c = $this->makeContract([

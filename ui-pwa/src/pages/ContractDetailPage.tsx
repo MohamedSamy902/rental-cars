@@ -17,7 +17,7 @@ import { useContractLifecycle } from '@/shared/contracts/useContractLifecycle'
 import { useContractPrint } from '@/shared/contracts/ContractPrintSheet'
 import { shareContractInvoiceWhatsApp } from '@/shared/contracts/shareContractInvoice'
 import { estimateReturnExcess, excessPreviewHint } from '@/shared/contracts/returnExcessPreview'
-import { isHandoverBasis, returnTiming } from '@/shared/contracts/contractTiming'
+import { isHandoverBasis, returnTiming, startedUsageDays } from '@/shared/contracts/contractTiming'
 import './pages.css'
 import './ContractDetailPage.css'
 
@@ -254,6 +254,9 @@ export function ContractDetailPage() {
   }
 
   const balanceDue = Number(ledger?.balance ?? 0)
+  const actualUsageDays = handoverBasis && row.status === 'active'
+    ? startedUsageDays(row.starts_at, Math.max(1, row.approved_days ?? row.booked_days ?? 1), row.planned_ends_at)
+    : null
 
   return (
     <div className="cd">
@@ -500,7 +503,9 @@ export function ContractDetailPage() {
             handoverBasis
               ? {
                   label: 'أيام الاستخدام الفعلية',
-                  value: row.approved_days != null ? formatNumber(row.approved_days) : '—',
+                  value: row.status === 'active' && actualUsageDays != null
+                    ? formatNumber(actualUsageDays)
+                    : (row.approved_days != null ? formatNumber(row.approved_days) : '—'),
                 }
               : {
                   label: 'أيام معتمدة',

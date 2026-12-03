@@ -221,6 +221,9 @@ class RentalProgressService
 
             return "متبقي {$days} يوم";
         }
+        if ($hours >= 36) {
+            return 'متبقي يومان تقريباً';
+        }
         if ($hours >= 24) {
             return 'متبقي يوم تقريباً';
         }
