@@ -533,7 +533,7 @@ Query:
 |--------|------|
 | GET | `/petty-cash` |
 | GET | `/petty-cash/{account}` | ملف عهدة: `account` + `summary` (حد · تغذية · منصرف · مرتجع · رصيد) + `ledger[]` موحّد زمنياً (تغذية/مصروف/صيانة/تسوية) مع عربية وروابط وأرصدة بعد الحركة |
-| POST | `/petty-cash` | `{ employee_id, limit_amount, balance? }` |
+| POST | `/petty-cash` | `{ employee_id, balance?, topup_amount?, moved_on?, notes? }` — لا يوجد حد أقصى (`limit_amount` يقبل للتوافق لكنه بلا أثر) |
 | POST | `/petty-cash/{account}/move` | `{ type: topup\|spend\|adjust\|return, amount, notes? }` |
 
 `spend` و`return` يرفضان إن المبلغ > الرصيد (`422`). `return` = رد/تسوية نقدية تخصم من الرصيد.
