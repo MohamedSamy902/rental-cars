@@ -60,6 +60,11 @@ export function ContractActionSheet({ action, selected, vehicles, saving, form, 
     formRef.current = { ...formRef.current, ...partial }
     onChange(formRef.current)
   }
+  // «إيجار المدة النهائي»: التعبئة الأولى فقط عند فتح العقد — إن مسحها المستخدم لا تعود تلقائياً.
+  const returnRentTouched = useRef(false)
+  useEffect(() => {
+    returnRentTouched.current = false
+  }, [action, selected?.id])
   const estimatedTotal = selected
     ? Math.max(
         0,
@@ -156,6 +161,7 @@ export function ContractActionSheet({ action, selected, vehicles, saving, form, 
 
   useEffect(() => {
     if (action !== 'return' || !handoverContract) return
+    if (returnRentTouched.current) return
     if (form.period_rent_amount !== '' || frozenTotal <= 0) return
     patch({ period_rent_amount: String(frozenTotal) })
     // eslint-disable-next-line react-hooks/exhaustive-deps -- تعبئة أولية بإجمالي العقد
@@ -373,7 +379,10 @@ export function ContractActionSheet({ action, selected, vehicles, saving, form, 
           <MoneyField
             label="إيجار المدة النهائي"
             value={form.period_rent_amount}
-            onChange={(e) => patch({ period_rent_amount: e.target.value })}
+            onChange={(e) => {
+              returnRentTouched.current = true
+              patch({ period_rent_amount: e.target.value })
+            }}
             hint={`إجمالي مبلغ العقد (${formatNumber(bookedDays)} يوم): ${formatMoney(frozenTotal)} — أيام الاستخدام: ${formatNumber(usageDays)} يوم. الرقم هنا هو إجمالي إيجار المدة النهائي؛ خليه زي ما هو (الإجمالي الكامل) أو نزّله لما يقابل أيام الاستخدام أو أي مبلغ تريده — مش لازم يكون مقابل أيام كاملة.`}
           />
         ) : null}
