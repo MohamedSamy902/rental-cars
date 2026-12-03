@@ -409,6 +409,62 @@ export function ContractActionSheet({ action, selected, vehicles, saving, form, 
             hint={`إجمالي مبلغ العقد (${formatNumber(bookedDays)} يوم): ${formatMoney(frozenTotal)} — أيام الاستخدام: ${formatNumber(usageDays)} يوم. الرقم هنا هو إجمالي إيجار المدة النهائي؛ خليه زي ما هو (الإجمالي الكامل) أو نزّله لما يقابل أيام الاستخدام أو أي مبلغ تريده — مش لازم يكون مقابل أيام كاملة.`}
           />
         ) : null}
+        {action === 'return' && returnSurplus > 0 ? (
+          <div
+            className="rpm-due-banner"
+            role="status"
+            style={{
+              gridColumn: '1 / -1',
+              padding: '0.9rem 1rem',
+              borderRadius: 'var(--radius-sm, 12px)',
+              background: 'var(--warning-soft)',
+              color: 'var(--warning-ink)',
+              border: '1px solid color-mix(in srgb, var(--warning) 40%, var(--border))',
+              display: 'grid',
+              gap: '0.55rem',
+            }}
+          >
+            <strong>فائض للعميل {formatMoney(returnSurplus)} — كيف تم تسوية الفرق؟</strong>
+            <span className="muted" style={{ color: 'inherit', opacity: 0.9 }}>
+              العميل دفع {formatMoney(selected?.ledger?.paid || 0)} والإجمالي النهائي {formatMoney(returnExpectedTotal)} (فرق {formatMoney(returnSurplus)}).
+            </span>
+            <label style={{ display: 'flex', alignItems: 'center', gap: '0.5rem', fontWeight: 700, cursor: 'pointer' }}>
+              <input
+                type="radio"
+                name="surplus_action"
+                checked={form.surplus_action !== 'credit'}
+                onChange={() => patch({ surplus_action: 'refund' })}
+              />
+              رد الفائض للعميل الآن (يُسجَّل رد نقدي/تحويل على العقد ويُخصم من الحسابات)
+            </label>
+            <label style={{ display: 'flex', alignItems: 'center', gap: '0.5rem', fontWeight: 700, cursor: 'pointer' }}>
+              <input
+                type="radio"
+                name="surplus_action"
+                checked={form.surplus_action === 'credit'}
+                onChange={() => patch({ surplus_action: 'credit' })}
+              />
+              ترحيله رصيد دائن للعميل (يُخصم من عقد لاحق أو يُرد لاحقاً من العقد/ملف العميل)
+            </label>
+            {form.surplus_action !== 'credit' ? (
+              <SelectField
+                label="طريقة رد الفائض للعميل"
+                options={[
+                  { value: 'cash', label: 'نقدي' },
+                  { value: 'card', label: 'بطاقة' },
+                  { value: 'transfer', label: 'تحويل' },
+                ]}
+                value={form.surplus_payment_method}
+                onChange={(e) => patch({ surplus_payment_method: e.target.value })}
+              />
+            ) : null}
+            <span className="muted" style={{ color: 'inherit', opacity: 0.85, fontSize: '0.85rem' }}>
+              {form.surplus_action !== 'credit'
+                ? `النتيجة: صافي المدفوع على العقد = ${formatMoney(returnExpectedTotal)} · مردود للعميل ${formatMoney(returnSurplus)} · رصيد دائن 0 ج.م.`
+                : `النتيجة: المدفوع يبقى ${formatMoney(selected?.ledger?.paid || 0)} · يُضاف ${formatMoney(returnSurplus)} لرصيد العميل الدائن.`}
+            </span>
+          </div>
+        ) : null}
         {action === 'return' && handoverContract && timing?.state === 'late' ? (
           <MoneyField
             label="رسوم التأخير"
@@ -476,62 +532,6 @@ export function ContractActionSheet({ action, selected, vehicles, saving, form, 
               hint="اختياري — يُحفظ محلياً مع سجل الفحص"
             />
           </>
-        ) : null}
-        {action === 'return' && returnSurplus > 0 ? (
-          <div
-            className="rpm-due-banner"
-            role="status"
-            style={{
-              gridColumn: '1 / -1',
-              padding: '0.9rem 1rem',
-              borderRadius: 'var(--radius-sm, 12px)',
-              background: 'var(--warning-soft)',
-              color: 'var(--warning-ink)',
-              border: '1px solid color-mix(in srgb, var(--warning) 40%, var(--border))',
-              display: 'grid',
-              gap: '0.55rem',
-            }}
-          >
-            <strong>فائض للعميل {formatMoney(returnSurplus)} — كيف تم تسوية الفرق؟</strong>
-            <span className="muted" style={{ color: 'inherit', opacity: 0.9 }}>
-              العميل دفع {formatMoney(selected?.ledger?.paid || 0)} والإجمالي النهائي {formatMoney(returnExpectedTotal)} (فرق {formatMoney(returnSurplus)}).
-            </span>
-            <label style={{ display: 'flex', alignItems: 'center', gap: '0.5rem', fontWeight: 700, cursor: 'pointer' }}>
-              <input
-                type="radio"
-                name="surplus_action"
-                checked={form.surplus_action !== 'credit'}
-                onChange={() => patch({ surplus_action: 'refund' })}
-              />
-              رد الفائض للعميل الآن (يُسجَّل رد نقدي/تحويل على العقد ويُخصم من الحسابات)
-            </label>
-            <label style={{ display: 'flex', alignItems: 'center', gap: '0.5rem', fontWeight: 700, cursor: 'pointer' }}>
-              <input
-                type="radio"
-                name="surplus_action"
-                checked={form.surplus_action === 'credit'}
-                onChange={() => patch({ surplus_action: 'credit' })}
-              />
-              ترحيله رصيد دائن للعميل (يُخصم من عقد لاحق أو يُرد لاحقاً من العقد/ملف العميل)
-            </label>
-            {form.surplus_action !== 'credit' ? (
-              <SelectField
-                label="طريقة رد الفائض للعميل"
-                options={[
-                  { value: 'cash', label: 'نقدي' },
-                  { value: 'card', label: 'بطاقة' },
-                  { value: 'transfer', label: 'تحويل' },
-                ]}
-                value={form.surplus_payment_method}
-                onChange={(e) => patch({ surplus_payment_method: e.target.value })}
-              />
-            ) : null}
-            <span className="muted" style={{ color: 'inherit', opacity: 0.85, fontSize: '0.85rem' }}>
-              {form.surplus_action !== 'credit'
-                ? `النتيجة: صافي المدفوع على العقد = ${formatMoney(returnExpectedTotal)} · مردود للعميل ${formatMoney(returnSurplus)} · رصيد دائن 0 ج.م.`
-                : `النتيجة: المدفوع يبقى ${formatMoney(selected?.ledger?.paid || 0)} · يُضاف ${formatMoney(returnSurplus)} لرصيد العميل الدائن.`}
-            </span>
-          </div>
         ) : null}
         {action === 'return' && returnOwed > 0 ? (
           <div
