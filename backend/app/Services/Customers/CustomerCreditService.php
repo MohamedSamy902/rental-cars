@@ -2,6 +2,7 @@
 
 namespace App\Services\Customers;
 
+use App\Models\AuditLog;
 use App\Models\Contract;
 use App\Models\Customer;
 use App\Models\CustomerCreditMovement;
@@ -85,6 +86,101 @@ class CustomerCreditService
                 'recorded_by' => $userId,
                 'moved_at' => now(),
                 'notes' => 'خصم رصيد دائن لسداد عقد',
+            ]);
+
+            return [
+                'customer' => $locked->fresh(),
+                'movement' => $movement,
+                'payment' => $payment,
+            ];
+        });
+    }
+
+    /**
+     * Refund part or all of a customer's credit balance in cash/card/transfer.
+     * Records an outbound cash payment (so daily/monthly cash & AR balance) and debits credit_balance.
+     *
+     * @return array{customer: Customer, movement: CustomerCreditMovement, payment: \App\Models\Payment}
+     */
+    public function refund(
+        Customer $customer,
+        int $amount,
+        string $method,
+        ?int $contractId = null,
+        ?string $notes = null,
+        ?int $userId = null,
+    ): array {
+        if ($amount <= 0) {
+            throw new DomainException('مبلغ الرد يجب أن يكون أكبر من صفر.');
+        }
+        if (! in_array($method, ['cash', 'card', 'transfer'], true)) {
+            throw new DomainException('طريقة الرد يجب أن تكون نقدي أو بطاقة أو تحويل.');
+        }
+
+        return DB::transaction(function () use ($customer, $amount, $method, $contractId, $notes, $userId) {
+            $contract = null;
+            if ($contractId !== null) {
+                $contract = Contract::query()->findOrFail($contractId);
+                if ((int) $contract->customer_id !== (int) $customer->id) {
+                    throw new DomainException('العقد لا يخص هذا العميل.');
+                }
+            }
+
+            $locked = Customer::query()->whereKey($customer->id)->lockForUpdate()->firstOrFail();
+            if ($amount > (int) $locked->credit_balance) {
+                throw new DomainException(
+                    sprintf('مبلغ الرد يتجاوز الرصيد الدائن المتاح للعميل (%d ج.م).', (int) $locked->credit_balance)
+                );
+            }
+
+            $noteText = trim((string) ($notes ?? ''));
+            $defaultNote = $contract
+                ? 'رد فائض رصيد دائن للعميل عن العقد '.$contract->number
+                : 'رد رصيد دائن للعميل';
+            $finalNote = $noteText !== '' ? $noteText : $defaultNote;
+
+            $payment = $this->accounting->recordPayment([
+                'amount' => $amount,
+                'method' => $method,
+                'direction' => 'out',
+                'reference' => $contract
+                    ? 'REF-CR-'.$contract->number.'-'.now()->format('YmdHis')
+                    : 'REF-CR-'.$locked->id.'-'.now()->format('YmdHis'),
+                'link_type' => $contract ? 'contract' : 'customer',
+                'link_id' => $contract ? $contract->id : $locked->id,
+                'notes' => $finalNote,
+            ], $userId);
+
+            $beforeBalance = (int) $locked->credit_balance;
+            $locked->credit_balance = $beforeBalance - $amount;
+            $locked->save();
+
+            $movement = CustomerCreditMovement::query()->create([
+                'customer_id' => $locked->id,
+                'direction' => 'debit',
+                'amount' => $amount,
+                'reason' => 'refund',
+                'contract_id' => $contract?->id,
+                'payment_id' => $payment->id,
+                'recorded_by' => $userId,
+                'moved_at' => now(),
+                'notes' => $finalNote,
+            ]);
+
+            AuditLog::query()->create([
+                'user_id' => $userId,
+                'action' => 'credit_refunded',
+                'record_type' => $contract ? Contract::class : Customer::class,
+                'record_id' => $contract ? $contract->id : $locked->id,
+                'before' => ['credit_balance' => $beforeBalance],
+                'after' => [
+                    'amount' => $amount,
+                    'method' => $method,
+                    'credit_balance' => (int) $locked->credit_balance,
+                    'contract_number' => $contract?->number,
+                    'customer_id' => $locked->id,
+                    'payment_id' => $payment->id,
+                ],
             ]);
 
             return [

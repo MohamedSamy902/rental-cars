@@ -595,6 +595,8 @@ class ContractController extends Controller
             'remaining_collected' => ['nullable', 'boolean'],
             'remaining_payment_method' => ['nullable', 'in:cash,card,transfer'],
             'balance_due_on' => ['nullable', 'date'],
+            'surplus_action' => ['nullable', 'in:credit,refund'],
+            'surplus_payment_method' => ['nullable', 'in:cash,card,transfer'],
             'notes' => ['nullable', 'string'],
             'signature_data' => ['nullable', 'string'],
             'accessories' => ['nullable', 'array'],
@@ -612,6 +614,8 @@ class ContractController extends Controller
             'period_rent_amount' => 'إيجار المدة النهائي',
             'remaining_payment_method' => 'طريقة تحصيل المتبقي',
             'balance_due_on' => 'تاريخ تحصيل المتبقي',
+            'surplus_action' => 'مصير الفائض',
+            'surplus_payment_method' => 'طريقة رد الفائض',
         ]);
 
         $returnedAt = isset($data['returned_at']) ? new \DateTimeImmutable($data['returned_at']) : null;
@@ -632,6 +636,8 @@ class ContractController extends Controller
             : false;
         $remainingMethod = isset($data['remaining_payment_method']) ? (string) $data['remaining_payment_method'] : null;
         $remainingDueOn = $data['balance_due_on'] ?? null;
+        $surplusAction = isset($data['surplus_action']) ? (string) $data['surplus_action'] : 'credit';
+        $surplusMethod = isset($data['surplus_payment_method']) ? (string) $data['surplus_payment_method'] : null;
 
         try {
             $contract = $this->lifecycle->completeOnReturn(
@@ -647,6 +653,8 @@ class ContractController extends Controller
                 $remainingCollected,
                 $remainingMethod,
                 $remainingDueOn,
+                $surplusAction,
+                $surplusMethod,
             );
         } catch (DomainException $e) {
             return response()->json(['message' => $e->getMessage()], 422);

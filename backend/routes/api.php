@@ -195,6 +195,8 @@ Route::middleware(['auth:sanctum', 'active'])->group(function () {
     Route::get('/customers/{customer}', [CustomerController::class, 'show'])->middleware('permission:customers.view');
     Route::post('/customers/{customer}/apply-credit', [CustomerController::class, 'applyCredit'])
         ->middleware('permission:payments.create,contracts.update');
+    Route::post('/customers/{customer}/refund-credit', [CustomerController::class, 'refundCredit'])
+        ->middleware('permission:payments.create,contracts.update');
     Route::put('/customers/{customer}', [CustomerController::class, 'update'])
         ->middleware('permission:customers.update,blacklist.manage');
     Route::delete('/customers/{customer}', [CustomerController::class, 'destroy'])->middleware('permission:customers.update');

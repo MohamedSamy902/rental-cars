@@ -176,6 +176,39 @@ class CustomerController extends Controller
         ]);
     }
 
+    public function refundCredit(Request $request, Customer $customer): JsonResponse
+    {
+        $data = $request->validate([
+            'amount' => ['required', 'integer', 'min:1'],
+            'method' => ['required', 'in:cash,card,transfer'],
+            'contract_id' => ['nullable', 'integer', 'exists:contracts,id'],
+            'notes' => ['nullable', 'string', 'max:300'],
+        ], [], [
+            'amount' => 'المبلغ',
+            'method' => 'طريقة الرد',
+            'contract_id' => 'العقد',
+            'notes' => 'ملاحظات',
+        ]);
+
+        try {
+            $result = $this->credits->refund(
+                $customer,
+                (int) $data['amount'],
+                (string) $data['method'],
+                isset($data['contract_id']) ? (int) $data['contract_id'] : null,
+                $data['notes'] ?? null,
+                $request->user()?->id,
+            );
+        } catch (DomainException $e) {
+            return response()->json(['message' => $e->getMessage()], 422);
+        }
+
+        return response()->json([
+            'data' => $result,
+            'message' => 'تم رد الرصيد الدائن للعميل وتسجيل الحركة في الحسابات.',
+        ]);
+    }
+
     public function update(UpdateCustomerRequest $request, Customer $customer): JsonResponse
     {
         $data = $this->resolveMediaPaths($request->validated());

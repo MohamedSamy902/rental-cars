@@ -37,7 +37,8 @@ class AuditNarrator
             'created' => $this->createdSentence($who, $log, $after),
             'approved' => "قام {$who} باعتماد العقد".$this->contractRef($after),
             'handover' => "قام {$who} بتسليم العربية وتفعيل العقد".$this->contractRef($after),
-            'completed' => "قام {$who} باستلام العربية وإقفال العقد".$this->contractRef($after),
+            'completed' => $this->completedSentence($who, $before, $after),
+            'credit_refunded' => "قام {$who} برد رصيد دائن للعميل".$this->moneyRef($after),
             'return_corrected' => $this->returnCorrectedSentence($who, $before, $after),
             'cancelled' => "قام {$who} بإلغاء العقد".$this->contractRef($after),
             'price_override' => "قام {$who} بتعديل أسعار العقد".$this->contractRef($after),
@@ -160,8 +161,35 @@ class AuditNarrator
     }
 
     /**
+     * @param  array<string, mixed>  $before
      * @param  array<string, mixed>  $after
      */
+    private function completedSentence(string $who, array $before, array $after): string
+    {
+        $base = "قام {$who} باستلام العربية وإقفال العقد".$this->contractRef($after);
+        $parts = [];
+        $oldTotal = isset($before['total']) ? (int) $before['total'] : null;
+        $newTotal = isset($after['final_total']) ? (int) $after['final_total'] : null;
+        if ($oldTotal !== null && $newTotal !== null && $oldTotal !== $newTotal) {
+            $parts[] = 'تعديل الإجمالي من '.number_format($oldTotal).' إلى '.number_format($newTotal).' ج.م';
+        }
+        $surplus = (int) ($after['surplus'] ?? 0);
+        if ($surplus > 0) {
+            $how = ($after['surplus_action'] ?? null) === 'refund'
+                ? 'رُدَّ للعميل'
+                : 'رُحِّل رصيد دائن للعميل';
+            $parts[] = 'فائض '.number_format($surplus).' ج.م ('.$how.')';
+        }
+        $rem = (int) ($after['remaining_at_close'] ?? 0);
+        if ($rem > 0) {
+            $parts[] = ! empty($after['remaining_collected'])
+                ? 'تحصيل المتبقي '.number_format($rem).' ج.م'
+                : 'متبقي مؤجل '.number_format($rem).' ج.م';
+        }
+
+        return $parts === [] ? $base : $base.' — '.implode(' · ', $parts);
+    }
+
     /**
      * @param  array<string, mixed>  $before
      * @param  array<string, mixed>  $after

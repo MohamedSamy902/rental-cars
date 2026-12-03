@@ -14,7 +14,7 @@ class ContractLedgerMath
     public function __construct(private readonly ContractPricingService $pricing) {}
 
     /**
-     * @return array{total: int, paid: int, balance: int}
+     * @return array{total: int, paid: int, paid_in: int, paid_out: int, balance: int, surplus: int}
      */
     public function forContract(Contract $contract): array
     {
@@ -34,7 +34,10 @@ class ContractLedgerMath
         return [
             'total' => $total,
             'paid' => $paid,
+            'paid_in' => $paidIn,
+            'paid_out' => $paidOut,
             'balance' => max(0, $total - $paid),
+            'surplus' => max(0, $paid - $total),
         ];
     }
 

@@ -888,8 +888,10 @@ class ContractLifecycleService
         bool $remainingCollected = false,
         ?string $remainingMethod = null,
         ?string $balanceDueOn = null,
+        string $surplusAction = 'credit',
+        ?string $surplusMethod = null,
     ): Contract {
-        return DB::transaction(function () use ($contract, $odometerIn, $returnedAt, $userId, $damageFee, $inspection, $excessKmAmountOverride, $lateFeeOverride, $periodRentAmountOverride, $remainingCollected, $remainingMethod, $balanceDueOn) {
+        return DB::transaction(function () use ($contract, $odometerIn, $returnedAt, $userId, $damageFee, $inspection, $excessKmAmountOverride, $lateFeeOverride, $periodRentAmountOverride, $remainingCollected, $remainingMethod, $balanceDueOn, $surplusAction, $surplusMethod) {
             /** @var Contract $locked */
             $locked = Contract::query()->whereKey($contract->id)->lockForUpdate()->firstOrFail();
             if ($locked->status !== 'active') {
@@ -898,6 +900,10 @@ class ContractLifecycleService
             if ($odometerIn < (int) $locked->odometer_out) {
                 throw new DomainException('عداد العودة أقل من عداد الخروج.');
             }
+
+            $previousApprovedDays = (int) ($locked->approved_days ?: $locked->booked_days ?: 0);
+            $previousPeriodRent = $this->ledgerMath->livePeriodRent($locked);
+            $previousTotal = $this->ledgerMath->chargeTotal($locked);
 
             Vehicle::query()->whereKey($locked->vehicle_id)->lockForUpdate()->firstOrFail();
 
@@ -1032,10 +1038,25 @@ class ContractLifecycleService
                 ->sum('amount');
             $netPaid = max(0, $paidIn - $paidOut);
 
-            // Early termination surplus → client credit balance (P0 / 3.5 · 8.2).
-            if ($end < $plannedEnd) {
-                $surplus = $netPaid - $finalInt;
-                if ($surplus > 0) {
+            // فائض الدفع عند الإنهاء المبكر أو تخفيض الإجمالي: إما رد نقدي/تحويل فوري على العقد
+            // أو ترحيل لرصيد العميل الدائن (الافتراضي credit للتوافق مع مسارات API و٣٫٥).
+            $isEarlyReturn = $end < $plannedEnd;
+            $surplus = max(0, $netPaid - $finalInt);
+            $appliedSurplusAction = null;
+            if ($surplus > 0 && ($isEarlyReturn || $periodRentAmountOverride !== null || $surplusAction === 'refund')) {
+                if ($surplusAction === 'refund') {
+                    $appliedSurplusAction = 'refund';
+                    $this->accounting->recordPayment([
+                        'amount' => $surplus,
+                        'method' => $surplusMethod ?: 'cash',
+                        'direction' => 'out',
+                        'link_type' => 'contract',
+                        'link_id' => $locked->id,
+                        'reference' => 'REF-'.$locked->number,
+                        'notes' => 'رد فائض إنهاء مبكر للعقد '.$locked->number,
+                    ], $userId);
+                } else {
+                    $appliedSurplusAction = 'credit';
                     $customer = Customer::query()->findOrFail($locked->customer_id);
                     $this->credits->credit($customer, $surplus, [
                         'reason' => 'early_termination',
@@ -1070,12 +1091,22 @@ class ContractLifecycleService
                 'action' => 'completed',
                 'record_type' => Contract::class,
                 'record_id' => $locked->id,
+                'before' => [
+                    'approved_days' => $previousApprovedDays,
+                    'period_rent' => $previousPeriodRent,
+                    'total' => $previousTotal,
+                ],
                 'after' => [
                     'approved_days' => $billableDays,
                     'tagged_late_days' => $lateDays,
+                    'period_rent' => $periodRent,
                     'final_total' => $locked->final_total,
+                    'is_early_return' => $isEarlyReturn,
+                    'paid_at_close' => $netPaid,
                     'remaining_at_close' => $owedAtClose,
                     'remaining_collected' => $remainingCollected,
+                    'surplus' => $surplus,
+                    'surplus_action' => $appliedSurplusAction,
                 ],
             ]);
 

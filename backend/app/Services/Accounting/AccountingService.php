@@ -484,7 +484,8 @@ class AccountingService
         $adj = JournalEntry::query()->where('source', $adjSource)->lockForUpdate()->first();
         if (! $adj) {
             $adj = JournalEntry::query()->create([
-                'entry_date' => $primary->entry_date,
+                'entry_date' => $primary->entry_date?->toDateString()
+                    ?? CarbonImmutable::create($year, $month, 1, 0, 0, 0, config('app.timezone'))->endOfMonth()->toDateString(),
                 'narration' => sprintf('تصحيح زيادة إثبات إيجار عقد %s — %04d-%02d', $contract->number, $year, $month),
                 'source' => $adjSource,
                 'posted_by' => $userId,
@@ -906,7 +907,7 @@ class AccountingService
 
             // Credit-balance applications are memo allocations — not cash receipts.
             $methodKey = $this->methods->canonical((string) $payment->method);
-            if ($linkType === 'contract' && $linkId && ! in_array($methodKey, ['credit', 'deposit'], true)) {
+            if (in_array($linkType, ['contract', 'customer'], true) && $linkId && ! in_array($methodKey, ['credit', 'deposit'], true)) {
                 $this->postPaymentJournal($payment, $userId);
             }
 
@@ -1151,12 +1152,14 @@ class AccountingService
         $contract = $payment->link_type === 'contract' && $payment->link_id
             ? Contract::query()->find($payment->link_id)
             : null;
+        $customerId = $contract?->customer_id
+            ?? ($payment->link_type === 'customer' && $payment->link_id ? (int) $payment->link_id : null);
 
         $entry = JournalEntry::query()->create([
             'entry_date' => $date,
             'narration' => $payment->direction === 'in'
                 ? 'تحصيل دفعة'.($contract ? ' عقد '.$contract->number : '')
-                : 'صرف دفعة'.($contract ? ' عقد '.$contract->number : ''),
+                : 'صرف دفعة'.($contract ? ' عقد '.$contract->number : ($payment->notes ? ' — '.$payment->notes : '')),
             'source' => $source,
             'posted_by' => $userId,
         ]);
@@ -1168,7 +1171,7 @@ class AccountingService
                 'debit' => $amount,
                 'credit' => 0,
                 'vehicle_id' => $contract?->vehicle_id,
-                'customer_id' => $contract?->customer_id,
+                'customer_id' => $customerId,
             ]);
             JournalLine::query()->create([
                 'journal_entry_id' => $entry->id,
@@ -1176,7 +1179,7 @@ class AccountingService
                 'debit' => 0,
                 'credit' => $amount,
                 'vehicle_id' => $contract?->vehicle_id,
-                'customer_id' => $contract?->customer_id,
+                'customer_id' => $customerId,
             ]);
         } else {
             JournalLine::query()->create([
@@ -1185,7 +1188,7 @@ class AccountingService
                 'debit' => $amount,
                 'credit' => 0,
                 'vehicle_id' => $contract?->vehicle_id,
-                'customer_id' => $contract?->customer_id,
+                'customer_id' => $customerId,
             ]);
             JournalLine::query()->create([
                 'journal_entry_id' => $entry->id,
@@ -1193,7 +1196,7 @@ class AccountingService
                 'debit' => 0,
                 'credit' => $amount,
                 'vehicle_id' => $contract?->vehicle_id,
-                'customer_id' => $contract?->customer_id,
+                'customer_id' => $customerId,
             ]);
         }
 
@@ -1243,7 +1246,7 @@ class AccountingService
      * ملخص تشغيل شهري: الإيراد للاستحقاق، والمتأخر = فرق الإيراد عن المحصّل نقداً،
      * والصافي = المحصّل نقداً − المصروف (فلوس دخلت فعلاً).
      *
-     * @return array{uncollected: int, net_operating: int}
+     * @return array{uncollected: int, net_operating: int, net_collected: int}
      */
     public function monthCashOperatingNet(
         int $rentRevenue,
@@ -1252,13 +1255,16 @@ class AccountingService
         int $expenses,
         int $payrollPaid,
         int $ownersPaid,
+        int $clientPayouts = 0,
     ): array {
         $income = $rentRevenue + $feesRevenue;
-        $uncollected = max(0, $income - $paymentsIn);
+        $netCollected = $paymentsIn - $clientPayouts;
+        $uncollected = max(0, $income - $netCollected);
 
         return [
             'uncollected' => $uncollected,
-            'net_operating' => $paymentsIn - $expenses - $payrollPaid - $ownersPaid,
+            'net_collected' => $netCollected,
+            'net_operating' => $netCollected - $expenses - $payrollPaid - $ownersPaid,
         ];
     }
 
@@ -1346,18 +1352,23 @@ class AccountingService
         }
 
         $paymentsInByYm = [];
+        $paymentsOutByYm = [];
         foreach (
             Payment::query()
                 ->cashMovement()
-                ->where('direction', 'in')
+                ->whereIn('direction', ['in', 'out'])
                 ->whereBetween('paid_at', [
                     CarbonImmutable::parse($rangeStart, $tz)->startOfDay()->toDateTimeString(),
                     CarbonImmutable::parse($rangeEnd, $tz)->endOfDay()->toDateTimeString(),
                 ])
-                ->get(['paid_at', 'amount']) as $payment
+                ->get(['paid_at', 'amount', 'direction']) as $payment
         ) {
             $ym = CarbonImmutable::parse($payment->paid_at, $tz)->format('Y-m');
-            $paymentsInByYm[$ym] = ($paymentsInByYm[$ym] ?? 0) + (int) $payment->amount;
+            if ($payment->direction === 'out') {
+                $paymentsOutByYm[$ym] = ($paymentsOutByYm[$ym] ?? 0) + (int) $payment->amount;
+            } else {
+                $paymentsInByYm[$ym] = ($paymentsInByYm[$ym] ?? 0) + (int) $payment->amount;
+            }
         }
 
         $completedByYm = [];
@@ -1406,6 +1417,7 @@ class AccountingService
             $payrollPaid = (int) ($payrollByYm[$ym] ?? 0);
             $ownersPaid = (int) ($ownersByYm[$ym] ?? 0);
             $paymentsIn = (int) ($paymentsInByYm[$ym] ?? 0);
+            $clientPayouts = (int) ($paymentsOutByYm[$ym] ?? 0);
             $completed = (int) ($completedByYm[$ym] ?? 0);
             $cash = $this->monthCashOperatingNet(
                 $rentCredit,
@@ -1414,6 +1426,7 @@ class AccountingService
                 $expensesTotal,
                 $payrollPaid,
                 $ownersPaid,
+                $clientPayouts,
             );
 
             $isCurrent = $ym === $currentYm;
@@ -1425,12 +1438,13 @@ class AccountingService
                 || $payrollPaid !== 0
                 || $ownersPaid !== 0
                 || $paymentsIn !== 0
+                || $clientPayouts !== 0
                 || $completed > 0;
             // Always show current month; past/future only when they carry activity.
             if (! $isCurrent && ! $hasActivity) {
                 continue;
             }
-            if ($isFuture && $rentCredit === 0 && $feesCredit === 0 && $paymentsIn === 0 && ! $locked) {
+            if ($isFuture && $rentCredit === 0 && $feesCredit === 0 && $paymentsIn === 0 && $clientPayouts === 0 && ! $locked) {
                 continue;
             }
 
@@ -1442,11 +1456,13 @@ class AccountingService
                 'rent_revenue' => $rentCredit,
                 'fees_revenue' => $feesCredit,
                 'payments_in' => $paymentsIn,
+                'client_payouts' => $clientPayouts,
+                'net_collected' => $cash['net_collected'],
                 'uncollected' => $cash['uncollected'],
                 'expenses' => $expensesTotal,
                 'payroll_paid' => $payrollPaid,
                 'owners_paid' => $ownersPaid,
-                // صافي نقدي = محصّل نقداً − مصروفات − رواتب − صرف ملاك
+                // صافي نقدي = (محصّل نقداً − مردودات عملاء) − مصروفات − رواتب − صرف ملاك
                 'net_operating' => $cash['net_operating'],
                 'completed_contracts' => $completed,
             ];

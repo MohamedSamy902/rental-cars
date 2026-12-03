@@ -6,6 +6,7 @@ use App\Models\AuditLog;
 use App\Models\Contract;
 use App\Models\ContractVehicleSwap;
 use App\Models\Customer;
+use App\Models\CustomerCreditMovement;
 use App\Models\Inspection;
 use App\Models\MediaFile;
 use App\Models\Payment;
@@ -25,6 +26,7 @@ class ContractDossierService
     public function __construct(
         private readonly RentalProgressService $progress,
         private readonly ContractLedgerMath $ledgerMath,
+        private readonly ContractPricingService $pricing,
     ) {}
 
     /**
@@ -134,6 +136,21 @@ class ContractDossierService
         $ledgerTotals = $this->ledgerMath->forContract($contract);
         $total = $ledgerTotals['total'];
         $in = $ledgerTotals['paid'];
+        $creditMovements = CustomerCreditMovement::query()
+            ->where('contract_id', $contract->id)
+            ->orderBy('moved_at')
+            ->orderBy('id')
+            ->get();
+        $creditMovementsPayload = $creditMovements->map(fn (CustomerCreditMovement $m) => [
+            'id' => $m->id,
+            'direction' => $m->direction,
+            'amount' => (int) $m->amount,
+            'reason' => $m->reason,
+            'payment_id' => $m->payment_id,
+            'moved_at' => $m->moved_at?->toIso8601String(),
+            'notes' => $m->notes,
+        ])->values();
+        $settlement = $this->buildSettlementSummary($contract, $logs, $ledgerTotals, $creditMovements);
 
         $openViolations = Violation::query()
             ->with([
@@ -183,16 +200,132 @@ class ContractDossierService
             'open_violations' => $openViolations,
             'open_violations_total' => $openViolationsTotal,
             'return_km_basis' => $this->returnKmBasis($contract),
+            'credit_movements' => $creditMovementsPayload,
+            'settlement' => $settlement,
             'ledger' => [
                 'contract_total' => $total,
                 'paid' => $in,
+                'paid_in' => $ledgerTotals['paid_in'],
+                'paid_out' => $ledgerTotals['paid_out'],
                 'balance' => $ledgerTotals['balance'],
+                'surplus' => $ledgerTotals['surplus'],
                 'deposit_held' => $contract->deposit && in_array($contract->deposit->status, ['received', 'partial'], true)
                     ? $contract->deposit->remaining()
                     : 0,
                 // متابعة تشغيلية فقط — لا يدخل إجمالي العقد المحاسبي
                 'violations_due' => $openViolationsTotal,
             ],
+        ];
+    }
+
+    /**
+     * ملخص تسوية الاستلام المبكر/الفائض (يعمل للعقود الجديدة والمُقفلة سابقاً دون تعديل بيانات حية).
+     *
+     * @param  \Illuminate\Support\Collection<int, AuditLog>  $logs
+     * @param  array{total: int, paid: int, paid_in: int, paid_out: int, balance: int, surplus: int}  $ledgerTotals
+     * @param  \Illuminate\Support\Collection<int, CustomerCreditMovement>  $creditMovements
+     * @return array<string, mixed>|null
+     */
+    private function buildSettlementSummary(
+        Contract $contract,
+        $logs,
+        array $ledgerTotals,
+        $creditMovements,
+    ): ?array {
+        $isEarlyReturn = $contract->status === 'completed'
+            && $contract->actual_ends_at !== null
+            && $contract->planned_ends_at !== null
+            && $contract->actual_ends_at->lt($contract->planned_ends_at);
+
+        $creditedAmount = (int) $creditMovements->where('direction', 'credit')->sum('amount');
+        $creditRefundedAmount = (int) $creditMovements
+            ->where('direction', 'debit')
+            ->where('reason', 'refund')
+            ->sum('amount');
+        $customerCreditBalance = (int) ($contract->customer?->credit_balance ?? 0);
+
+        $completedLog = $logs->firstWhere('action', 'completed');
+        $before = is_array($completedLog?->before) ? $completedLog->before : [];
+        $after = is_array($completedLog?->after) ? $completedLog->after : [];
+
+        $finalPeriodRent = (int) ($contract->period_rent ?? 0);
+        $finalTotal = (int) $ledgerTotals['total'];
+
+        if (isset($before['period_rent']) && (int) $before['period_rent'] > 0) {
+            $originalPeriodRent = (int) $before['period_rent'];
+            $originalTotal = (int) ($before['total'] ?? $originalPeriodRent);
+        } elseif ($contract->status === 'completed') {
+            $extDays = 0;
+            if (is_array($contract->extension_history)) {
+                foreach ($contract->extension_history as $ext) {
+                    if (is_array($ext)) {
+                        $extDays += max(0, (int) ($ext['extension_days'] ?? $ext['days'] ?? 0));
+                    }
+                }
+            }
+            $plannedDays = (int) ($contract->booked_days ?? 0) + $extDays;
+            if ($plannedDays <= 0 && $contract->starts_at && $contract->planned_ends_at) {
+                $plannedDays = $this->pricing->countRentalDays(
+                    $contract->starts_at,
+                    $contract->planned_ends_at,
+                    null,
+                    (string) ($contract->rental_day_basis ?: ContractPricingService::DAY_BASIS_CALENDAR),
+                );
+            }
+            $basis = $this->pricing->resolveRentBasisFromDays(max(1, $plannedDays));
+            $originalPeriodRent = $plannedDays > 0
+                ? $this->pricing->periodRent(
+                    $plannedDays,
+                    $basis,
+                    (int) $contract->frozen_daily_rate,
+                    $contract->frozen_half_monthly_rate !== null ? (int) $contract->frozen_half_monthly_rate : null,
+                    $contract->frozen_monthly_rate !== null ? (int) $contract->frozen_monthly_rate : null,
+                )
+                : $finalPeriodRent;
+            $baseOtherFees = max(0, (int) $contract->other_fees - (int) ($contract->late_fee_amount ?? 0));
+            $originalTotal = max(
+                0,
+                $originalPeriodRent
+                    + (int) ($contract->prepaid_excess_km_amount ?? 0)
+                    + (int) ($contract->frozen_operating_insurance_fee ?? 0)
+                    + $baseOtherFees
+                    + (int) ($contract->delivery_service_fee ?? 0)
+                    - (int) $contract->discount
+            );
+        } else {
+            $originalPeriodRent = $finalPeriodRent;
+            $originalTotal = $finalTotal;
+        }
+
+        $rentReduction = max(0, $originalPeriodRent - $finalPeriodRent);
+        $hasSettlementStory = $isEarlyReturn
+            || $rentReduction > 0
+            || $ledgerTotals['surplus'] > 0
+            || $ledgerTotals['paid_out'] > 0
+            || $creditedAmount > 0;
+
+        if (! $hasSettlementStory) {
+            return null;
+        }
+
+        $unrefundedContractCredit = max(0, $creditedAmount - $creditRefundedAmount);
+
+        return [
+            'is_early_return' => $isEarlyReturn,
+            'original_period_rent' => $originalPeriodRent,
+            'original_total' => $originalTotal,
+            'final_period_rent' => $finalPeriodRent,
+            'final_total' => $finalTotal,
+            'rent_reduction' => $rentReduction,
+            'paid_in' => $ledgerTotals['paid_in'],
+            'paid_out' => $ledgerTotals['paid_out'],
+            'net_paid' => $ledgerTotals['paid'],
+            'surplus' => $ledgerTotals['surplus'],
+            'surplus_action' => $after['surplus_action'] ?? ($creditedAmount > 0 ? 'credit' : ($ledgerTotals['paid_out'] > 0 ? 'refund' : null)),
+            'credited_amount' => $creditedAmount,
+            'credit_refunded_amount' => $creditRefundedAmount,
+            'refundable_credit' => min($unrefundedContractCredit, $customerCreditBalance),
+            'customer_credit_balance' => $customerCreditBalance,
         ];
     }
 
