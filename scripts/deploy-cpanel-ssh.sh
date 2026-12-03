@@ -109,6 +109,16 @@ scp "${SCP_OPTS[@]}" \
   "${REMOTE}:${CPANEL_PUBLIC_DIR}/.htaccess"
 ssh "${SSH_OPTS[@]}" "$REMOTE" "rm -rf \"\$HOME/${CPANEL_PUBLIC_DIR}/api\""
 
+# index.php في public_html هو نقطة الدخول الفعلية، فـ PHP يقرأ .user.ini من هنا لا من ~/rpm/public.
+# الـ rsync أعلاه يتجاهل .user.ini عمداً (حماية إعدادات المضيف)، فنضيف بلوك RPM فقط دون استبدال الملف.
+echo "==> تثبيت حدود الرفع (٤٠٠ ميجا) في ${CPANEL_PUBLIC_DIR}/.user.ini"
+scp "${SCP_OPTS[@]}" \
+  "$ROOT/scripts/cpanel-install-user-ini.sh" \
+  "$ROOT/backend/public/.user.ini" \
+  "${REMOTE}:${CPANEL_APP_DIR}/"
+ssh "${SSH_OPTS[@]}" "$REMOTE" \
+  "bash \"\$HOME/${CPANEL_APP_DIR}/cpanel-install-user-ini.sh\" \"\$HOME/${CPANEL_PUBLIC_DIR}/.user.ini\" \"\$HOME/${CPANEL_APP_DIR}/.user.ini\" && rm -f \"\$HOME/${CPANEL_APP_DIR}/.user.ini\""
+
 echo "==> post-deploy على السيرفر"
 scp "${SCP_OPTS[@]}" \
   "$ROOT/scripts/cpanel-post-deploy.sh" \
