@@ -658,6 +658,12 @@ HTML,
         $named = 'لا يتعدي ( {{daily_km}} ) كيلو';
         $this->assertSame('لا يتعدي ( 250 ) كيلو', $service->render($named, 'html', $vars));
 
+        $dotted = 'معدل أستخدام السيارة لا يتعدي ( {{........................}} ) كيلو متر';
+        $this->assertSame(
+            'معدل أستخدام السيارة لا يتعدي ( 250 ) كيلو متر',
+            $service->render($dotted, 'html', $vars),
+        );
+
         $unrelated = 'تأمين ( {{    }} ) جنيه';
         $this->assertSame($unrelated, $service->render($unrelated, 'html', $vars));
     }

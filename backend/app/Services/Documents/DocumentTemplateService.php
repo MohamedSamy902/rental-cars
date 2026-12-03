@@ -754,7 +754,8 @@ class DocumentTemplateService
     public function repairBlankDailyKmPlaceholder(string $content): string
     {
         $gap = '(?:\s|&nbsp;|\x{00A0})';
-        $pattern = '/(لا'.$gap.'+يتعد[يى]'.$gap.'*\('.$gap.'*(?:<[^>]+>'.$gap.'*)*)\{\{'.$gap.'*\}\}/u';
+        $blank = '(?:\s|&nbsp;|\x{00A0}|\.|_|-|·|…)*';
+        $pattern = '/(لا'.$gap.'+يتعد[يى]'.$gap.'*\('.$gap.'*(?:<[^>]+>'.$gap.'*)*)\{\{'.$blank.'\}\}/u';
 
         return (string) preg_replace($pattern, '$1{{daily_km}}', $content);
     }

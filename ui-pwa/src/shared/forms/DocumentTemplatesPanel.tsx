@@ -100,7 +100,7 @@ function shellPreview(type: TemplateType, title: string, body: string) {
 }
 
 /** نفس إصلاح السيرفر: `{{ }}` فارغة في بند «لا يتعدى ( … ) كيلو متر» = بدل الكيلومتر اليومي. */
-const BLANK_DAILY_KM_CLAUSE = /(لا(?:\s|&nbsp;|\u00A0)+يتعد[يى](?:\s|&nbsp;|\u00A0)*\((?:\s|&nbsp;|\u00A0)*(?:<[^>]+>(?:\s|&nbsp;|\u00A0)*)*)\{\{(?:\s|&nbsp;|\u00A0)*\}\}/g
+const BLANK_DAILY_KM_CLAUSE = /(لا(?:\s|&nbsp;|\u00A0)+يتعد[يى](?:\s|&nbsp;|\u00A0)*\((?:\s|&nbsp;|\u00A0)*(?:<[^>]+>(?:\s|&nbsp;|\u00A0)*)*)\{\{(?:\s|&nbsp;|\u00A0|\.|_|-|·|…)*\}\}/g
 
 function fillSamplePlaceholders(rawContent: string, placeholders: Placeholder[]): string {
   const content = rawContent.replace(BLANK_DAILY_KM_CLAUSE, '$1{{daily_km}}')
