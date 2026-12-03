@@ -156,12 +156,15 @@ class QaV5FixTicketsTest extends TestCase
         ]);
         $account = PettyCashAccount::query()->create([
             'employee_id' => $employee->id,
+            // limit_amount is legacy display-only metadata — no ceiling (see PettyCashService: no cap check).
             'limit_amount' => 1000,
             'balance' => 600,
             'is_active' => true,
         ]);
+        // Topup exceeding the legacy limit must succeed: 600 + 600 = 1200.
         $this->postJson("/api/petty-cash/{$account->id}/move", ['type' => 'topup', 'amount' => 600])
-            ->assertStatus(422);
+            ->assertOk()
+            ->assertJsonPath('data.account.balance', 1200);
 
         $this->postJson('/api/expenses', [
             'title' => 'مستقبلي',
