@@ -29,18 +29,26 @@ class RentalProgressServiceTest extends TestCase
         $almostTwoDays = $this->makeContract([
             'status' => 'active',
             'starts_at' => $now->copy()->subMinutes(3),
-            'planned_ends_at' => $now->copy()->addHours(47)->addMinutes(57),
+            'planned_ends_at' => $now->copy()->addHours(47)->addMinutes(59),
         ]);
         $p = $this->service->forContract($almostTwoDays, $now);
-        $this->assertSame('متبقي يومان تقريباً', $p['remaining_label']);
+        $this->assertSame('متبقي يوم و23 ساعة', $p['remaining_label']);
 
         $aboutOneDay = $this->makeContract([
             'status' => 'active',
             'starts_at' => $now->copy()->subDays(1)->subHours(6),
-            'planned_ends_at' => $now->copy()->addHours(30),
+            'planned_ends_at' => $now->copy()->addHours(30)->addMinutes(1),
         ]);
         $p = $this->service->forContract($aboutOneDay, $now);
-        $this->assertSame('متبقي يوم تقريباً', $p['remaining_label']);
+        $this->assertSame('متبقي يوم و6 ساعات', $p['remaining_label']);
+
+        $fiveDaysThreeHours = $this->makeContract([
+            'status' => 'active',
+            'starts_at' => $now->copy()->subMinutes(20),
+            'planned_ends_at' => $now->copy()->addDays(5)->addHours(3)->addMinutes(1),
+        ]);
+        $p = $this->service->forContract($fiveDaysThreeHours, $now);
+        $this->assertSame('متبقي 5 أيام و3 ساعات', $p['remaining_label']);
     }
 
     public function test_normal_progress_mid_rental(): void
