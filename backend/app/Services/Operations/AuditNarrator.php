@@ -7,6 +7,7 @@ use App\Models\Contract;
 use App\Models\Customer;
 use App\Models\Deposit;
 use App\Models\Employee;
+use App\Models\Expense;
 use App\Models\MonthLock;
 use App\Models\PayrollLine;
 use App\Models\PettyCashAccount;
@@ -51,7 +52,14 @@ class AuditNarrator
             'salary_advance_recorded' => "قام {$who} بتسجيل سلفة للموظف".$this->employeeRef($after),
             'salary_advance_deleted' => "قام {$who} بحذف سلفة موظف".$this->employeeRef($before ?: $after),
             'payroll_payout' => "قام {$who} بصرف راتب جزئي أو كامل".$this->moneyRef($after),
-            'petty_cash_opened', 'petty_cash_topup' => "قام {$who} بتسجيل عهدة للموظف".$this->employeeRef($after),
+            'petty_cash_opened', 'petty_cash_topup' => "قام {$who} بتسجيل عهدة للموظف".$this->employeeRef($after).$this->moneyRef($after).$this->balanceChangeRef($before, $after),
+            'petty_cash_self_topup' => "قام {$who} بإضافة عهدة لنفسه".$this->employeeRef($after).$this->moneyRef($after).$this->balanceChangeRef($before, $after),
+            'petty_cash_spend' => "قام {$who} بالصرف من عهدة الموظف".$this->employeeRef($after).$this->moneyRef($after).$this->balanceChangeRef($before, $after),
+            'petty_cash_return' => "قام {$who} برد مبلغ من عهدة الموظف".$this->employeeRef($after).$this->moneyRef($after).$this->balanceChangeRef($before, $after),
+            'petty_cash_adjust' => "قام {$who} بتسوية رصيد عهدة الموظف".$this->employeeRef($after).$this->balanceChangeRef($before, $after),
+            'petty_cash_reversal' => "قام {$who} بعكس حركة مصروف على عهدة الموظف".$this->employeeRef($after).$this->moneyRef($after).$this->balanceChangeRef($before, $after),
+            'expense_created' => "قام {$who} بتسجيل مصروف".$this->expenseTitleRef($after).$this->moneyRef($after),
+            'expense_updated' => "قام {$who} بتعديل مصروف".$this->expenseTitleRef($after ?: $before).$this->moneyRef($after),
             'work_order_opened' => "قام {$who} بفتح أمر شغل صيانة".$this->vehicleRef($after),
             'work_order_closed' => "قام {$who} بإغلاق أمر شغل صيانة".$this->vehicleRef($after),
             'vehicle_updated' => "قام {$who} بتعديل بيانات السيارة".$this->vehicleRef($after),
@@ -201,6 +209,7 @@ class AuditNarrator
             Customer::class => 'عميل',
             WorkOrder::class => 'أمر شغل',
             PettyCashAccount::class => 'عهدة',
+            Expense::class => 'مصروف',
             Deposit::class => 'تأمين',
             MonthLock::class => 'شهر محاسبي',
             SalaryAdvance::class => 'سلفة',
@@ -282,6 +291,29 @@ class AuditNarrator
     }
 
     /**
+     * @param  array<string, mixed>  $before
+     * @param  array<string, mixed>  $after
+     */
+    private function balanceChangeRef(array $before, array $after): string
+    {
+        if (array_key_exists('balance', $before) && array_key_exists('balance', $after)) {
+            return ' (الرصيد: '.(int) $before['balance'].' ← '.(int) $after['balance'].' ج.م)';
+        }
+
+        return '';
+    }
+
+    /**
+     * @param  array<string, mixed>  $data
+     */
+    private function expenseTitleRef(array $data): string
+    {
+        $title = $data['title'] ?? null;
+
+        return is_string($title) && trim($title) !== '' ? ' «'.trim($title).'»' : '';
+    }
+
+    /**
      * @param  array<string, mixed>  $data
      */
     private function monthRef(array $data): string
@@ -341,6 +373,13 @@ class AuditNarrator
             'payroll_payout' => 'صرف راتب',
             'petty_cash_opened' => 'فتح عهدة',
             'petty_cash_topup' => 'تغذية عهدة',
+            'petty_cash_self_topup' => 'إضافة عهدة ذاتية',
+            'petty_cash_spend' => 'صرف من عهدة',
+            'petty_cash_return' => 'رد عهدة',
+            'petty_cash_adjust' => 'تسوية عهدة',
+            'petty_cash_reversal' => 'عكس تعديل مصروف',
+            'expense_created' => 'تسجيل مصروف',
+            'expense_updated' => 'تعديل مصروف',
             'work_order_opened' => 'فتح أمر شغل',
             'work_order_closed' => 'إغلاق أمر شغل',
             'vehicle_updated' => 'تعديل عربية',

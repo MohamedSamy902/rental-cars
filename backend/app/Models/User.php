@@ -5,6 +5,7 @@ namespace App\Models;
 use Database\Factories\UserFactory;
 use Illuminate\Database\Eloquent\Factories\HasFactory;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
+use Illuminate\Database\Eloquent\Relations\BelongsToMany;
 use Illuminate\Foundation\Auth\User as Authenticatable;
 use Illuminate\Notifications\Notifiable;
 use Laravel\Sanctum\HasApiTokens;
@@ -41,14 +42,36 @@ class User extends Authenticatable
         return $this->belongsTo(Employee::class);
     }
 
+    public function directPermissions(): BelongsToMany
+    {
+        return $this->belongsToMany(Permission::class, 'permission_user');
+    }
+
+    /**
+     * All effective permission keys (role + direct per-user grants).
+     *
+     * @return list<string>
+     */
+    public function allPermissionKeys(): array
+    {
+        $this->loadMissing(['role.permissions', 'directPermissions']);
+        $roleKeys = $this->role?->permissions?->pluck('key')->all() ?? [];
+        $directKeys = $this->directPermissions?->pluck('key')->all() ?? [];
+
+        return array_values(array_unique(array_merge($roleKeys, $directKeys)));
+    }
+
     public function hasPermission(string $key): bool
     {
-        $this->loadMissing('role.permissions');
+        $this->loadMissing(['role.permissions', 'directPermissions']);
         if ($this->role?->name === 'super_admin') {
             return true;
         }
 
-        return (bool) $this->role?->permissions?->contains('key', $key);
+        return (bool) (
+            $this->role?->permissions?->contains('key', $key)
+            || $this->directPermissions?->contains('key', $key)
+        );
     }
 
     /**

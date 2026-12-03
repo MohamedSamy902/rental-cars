@@ -5,15 +5,13 @@ namespace App\Services\Maintenance;
 use App\Models\InventoryBatch;
 use App\Models\JournalEntry;
 use App\Models\JournalLine;
-use App\Models\PettyCashAccount;
-use App\Models\PettyCashMovement;
 use App\Models\Vehicle;
 use App\Models\WorkOrder;
 use App\Models\WorkOrderLine;
 use App\Services\Accounting\AccountingService;
 use App\Services\Fleet\VehicleAvailabilityService;
 use App\Services\Inventory\FifoConsumptionService;
-use App\Support\PettyCashSpendGuard;
+use App\Services\Operations\PettyCashService;
 use Carbon\Carbon;
 use DomainException;
 use Illuminate\Support\Facades\DB;
@@ -24,6 +22,7 @@ class WorkOrderService
         private readonly FifoConsumptionService $fifo,
         private readonly VehicleAvailabilityService $availability,
         private readonly AccountingService $accounting,
+        private readonly PettyCashService $pettyCash,
     ) {}
 
     /**
@@ -247,30 +246,17 @@ class WorkOrderService
         if ($amount <= 0) {
             throw new DomainException('مبلغ العهدة غير صالح.');
         }
-        PettyCashSpendGuard::assertMayChargeByUserId($userId, (int) $employeeId);
 
-        $account = PettyCashAccount::query()
-            ->where('employee_id', $employeeId)
-            ->where('is_active', true)
-            ->lockForUpdate()
-            ->first();
-        if (! $account) {
-            throw new DomainException('لا توجد عهدة نشطة لهذا الموظف.');
-        }
-        if ($amount > (int) $account->balance) {
-            throw new DomainException('رصيد العهدة غير كافٍ.');
-        }
-
-        $account->update(['balance' => (int) $account->balance - $amount]);
-        $movement = PettyCashMovement::query()->create([
-            'petty_cash_account_id' => $account->id,
-            'type' => 'spend',
-            'amount' => $amount,
-            'moved_on' => $date,
-            'work_order_id' => $workOrderId,
-            'performed_by' => $userId,
-            'notes' => $notes,
-        ]);
+        $movement = $this->pettyCash->debit(
+            (int) $employeeId,
+            $amount,
+            $date,
+            $notes,
+            $userId,
+            'work_order',
+            null,
+            $workOrderId,
+        );
 
         $this->accounting->postCustodySpend(
             $amount,

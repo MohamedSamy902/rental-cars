@@ -6,7 +6,6 @@ use App\Http\Controllers\Api\AuthController;
 use App\Http\Controllers\Api\CollaborationController;
 use App\Http\Controllers\Api\ContractController;
 use App\Http\Controllers\Api\ContractInvoiceShareController;
-use App\Http\Controllers\Api\VehicleShareController;
 use App\Http\Controllers\Api\CustomerController;
 use App\Http\Controllers\Api\DashboardController;
 use App\Http\Controllers\Api\DocumentTemplateController;
@@ -27,6 +26,7 @@ use App\Http\Controllers\Api\VehicleAssetController;
 use App\Http\Controllers\Api\VehicleController;
 use App\Http\Controllers\Api\VehicleCustodyAgreementController;
 use App\Http\Controllers\Api\VehicleOwnerController;
+use App\Http\Controllers\Api\VehicleShareController;
 use App\Http\Controllers\Api\ViolationController;
 use App\Http\Controllers\Api\ViolationInquiryController;
 use App\Http\Controllers\Api\ViolationShareController;
@@ -72,10 +72,10 @@ Route::middleware(['auth:sanctum', 'active'])->group(function () {
     Route::get('/media/{medium}/file', [MediaController::class, 'file'])->middleware('permission:media.view|customers.view|customers.create|vehicles.view|vehicles.create|contracts.view|contracts.create');
     Route::delete('/media/{medium}', [MediaController::class, 'destroy'])->middleware('permission:media.delete|customers.update|vehicles.update|settings.update');
 
-    // Operational defaults needed while creating contracts/vehicles without settings.view.
+    // Operational defaults needed while creating contracts/vehicles/expenses without settings.view.
     Route::get('/settings/tenant', function () {
         return response()->json(['data' => TenantSetting::query()->first()]);
-    })->middleware('permission:settings.view|contracts.create|vehicles.create|customers.create');
+    })->middleware('permission:settings.view|contracts.create|vehicles.create|customers.create|expenses.create|expenses.view|expenses.update|hr.expenses');
 
     Route::put('/settings/operational', [OperationsController::class, 'updateOperational'])
         ->middleware('permission:settings.update');
@@ -105,7 +105,7 @@ Route::middleware(['auth:sanctum', 'active'])->group(function () {
     });
 
     Route::get('/employees/lookup', [OperationsController::class, 'employeesLookup'])
-        ->middleware('permission:hr.view,hr.salaries,hr.custody,hr.advances,petty_cash.view,petty_cash.manage,maintenance.view');
+        ->middleware('permission:hr.view,hr.salaries,hr.custody,hr.advances,petty_cash.view,petty_cash.manage,maintenance.view,expenses.view,reports.view,accounting.view');
     Route::middleware('permission:hr.view,hr.salaries,hr.custody,hr.advances,hr.expenses,staff.view')->group(function () {
         Route::get('/employees', [EmployeeController::class, 'index']);
         Route::get('/employees/{employee}', [EmployeeController::class, 'show']);
@@ -141,7 +141,7 @@ Route::middleware(['auth:sanctum', 'active'])->group(function () {
     });
 
     // List/picker: view OR create flows that need a vehicle without granting full fleet view elsewhere.
-    Route::get('/vehicles', [VehicleController::class, 'index'])->middleware('permission:vehicles.view|maintenance.create|contracts.create');
+    Route::get('/vehicles', [VehicleController::class, 'index'])->middleware('permission:vehicles.view|maintenance.create|contracts.create|expenses.create|expenses.update|hr.expenses');
     Route::get('/vehicles/catalogs', [VehicleController::class, 'catalogs'])->middleware('permission:vehicles.view,vehicles.create,vehicles.update');
     Route::post('/vehicles/brands', [VehicleController::class, 'storeBrand'])->middleware('permission:vehicles.create,vehicles.update');
     Route::get('/vehicles/recommend', [VehicleController::class, 'recommend'])->middleware('permission:vehicles.view,contracts.create,maintenance.create');
@@ -230,9 +230,12 @@ Route::middleware(['auth:sanctum', 'active'])->group(function () {
     Route::post('/print-snapshots', [OperationsController::class, 'storePrintSnapshot'])
         ->middleware('permission:contracts.print,department_notice.print');
 
-    Route::middleware(['feature:petty_cash', 'permission:petty_cash.view,hr.custody'])->group(function () {
+    Route::middleware(['feature:petty_cash', 'permission:petty_cash.view,petty_cash.manage,petty_cash.self_topup,hr.custody'])->group(function () {
         Route::get('/petty-cash', [OperationsController::class, 'pettyCashIndex']);
         Route::get('/petty-cash/{account}', [OperationsController::class, 'pettyCashShow']);
+    });
+    Route::middleware(['feature:petty_cash', 'permission:petty_cash.self_topup,petty_cash.manage,hr.custody'])->group(function () {
+        Route::post('/petty-cash/self-topup', [OperationsController::class, 'pettyCashSelfTopup']);
     });
     Route::middleware(['feature:petty_cash', 'permission:petty_cash.manage,hr.custody'])->group(function () {
         Route::post('/petty-cash', [OperationsController::class, 'pettyCashStore']);
@@ -286,6 +289,8 @@ Route::middleware(['auth:sanctum', 'active'])->group(function () {
         Route::get('/reports/petty-cash-balances', [ReportController::class, 'pettyCashBalances']);
         Route::get('/reports/customers/{customer}/statement', [ReportController::class, 'customerStatement']);
     });
+    Route::get('/reports/employee-expenses', [ReportController::class, 'employeeExpenses'])
+        ->middleware('permission:reports.view,accounting.view,expenses.view,petty_cash.view');
 
     Route::get('/work-orders', [WorkOrderController::class, 'index'])->middleware('permission:maintenance.view');
     Route::post('/work-orders', [WorkOrderController::class, 'store'])->middleware('permission:maintenance.create');

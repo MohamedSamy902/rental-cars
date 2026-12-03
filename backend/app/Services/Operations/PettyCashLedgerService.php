@@ -12,22 +12,40 @@ use App\Support\MaintenanceContractLabel;
 class PettyCashLedgerService
 {
     /**
-     * Full custody dossier: KPIs + chronological ledger with running balance.
+     * Full custody dossier: KPIs + chronological ledger with running balance,
+     * actor attribution, source tracing, and optional date range filter.
      *
      * @return array<string, mixed>
      */
-    public function dossier(PettyCashAccount $account, bool $canSeeContracts = true): array
-    {
+    public function dossier(
+        PettyCashAccount $account,
+        bool $canSeeContracts = true,
+        ?string $from = null,
+        ?string $to = null,
+    ): array {
         $account->load('employee:id,name,job_title,status');
 
         $movements = PettyCashMovement::query()
+            ->with([
+                'performer:id,name,phone,email,role_id,employee_id',
+                'performer.role:id,name,label',
+                'performer.employee:id,name',
+                'expense:id,title,category,amount,spent_on,vehicle_id,work_order_id,notes',
+                'expense.vehicle:id,brand,model,plate',
+            ])
             ->where('petty_cash_account_id', $account->id)
             ->orderBy('moved_on')
             ->orderBy('id')
             ->get();
 
         $expenses = Expense::query()
-            ->with(['vehicle:id,brand,model,plate', 'workOrder:id,workshop,status,opened_on,vehicle_id'])
+            ->with([
+                'vehicle:id,brand,model,plate',
+                'workOrder:id,workshop,status,opened_on,vehicle_id',
+                'recorder:id,name,phone,email,role_id,employee_id',
+                'recorder.role:id,name,label',
+                'recorder.employee:id,name',
+            ])
             ->where('from_petty_cash', true)
             ->where('employee_id', $account->employee_id)
             ->orderBy('spent_on')
@@ -44,6 +62,7 @@ class PettyCashLedgerService
             ->orderBy('id')
             ->get();
 
+        $expensesById = $expenses->keyBy('id');
         $expensesByKey = [];
         foreach ($expenses as $expense) {
             $day = $expense->spent_on?->toDateString() ?? '';
@@ -58,21 +77,30 @@ class PettyCashLedgerService
             }
         }
 
+        $workOrderIds = $movements->pluck('work_order_id')->filter()->unique()->values()->all();
+        $workOrdersById = $workOrderIds !== []
+            ? WorkOrder::query()->with('vehicle:id,brand,model,plate')->whereIn('id', $workOrderIds)->get()->keyBy('id')
+            : collect();
+
         $usedExpenseIds = [];
-        $usedLineIds = [];
+        foreach ($movements as $m) {
+            if ($m->expense_id) {
+                $usedExpenseIds[(int) $m->expense_id] = true;
+            }
+        }
+
         $ledger = [];
-        $running = 0;
-        $totalTopup = 0;
-        $totalSpent = 0;
-        $totalReturned = 0;
+        $running = (int) ($account->opening_balance ?? 0);
 
         foreach ($movements as $movement) {
             $type = (string) $movement->type;
+            $sourceType = (string) ($movement->source_type ?? '');
             $amount = (int) $movement->amount;
             $day = $movement->moved_on?->toDateString() ?? now()->toDateString();
             $direction = 'in';
             $category = 'topup';
             $label = 'إيداع / تغذية عهدة';
+            $sourceLabel = $this->resolveSourceLabel($type, $sourceType, $movement);
             $delta = $amount;
 
             $expense = null;
@@ -81,27 +109,34 @@ class PettyCashLedgerService
             $parts = [];
 
             if ($type === 'topup') {
-                $totalTopup += $amount;
                 $direction = 'in';
                 $category = 'topup';
-                $label = 'إيداع / تغذية عهدة';
+                $label = $sourceType === 'self_topup' ? 'إضافة عهدة ذاتية' : 'إيداع / تغذية عهدة';
                 $delta = $amount;
+            } elseif ($type === 'reversal') {
+                $direction = 'in';
+                $category = 'reversal';
+                $label = 'عكس تعديل مصروف';
+                $delta = $amount;
+                if ($movement->expense_id) {
+                    $expense = $expensesById->get($movement->expense_id) ?? $movement->expense;
+                    if ($expense) {
+                        $label = 'عكس تعديل مصروف · '.$expense->title;
+                        $vehicle = $expense->vehicle;
+                    }
+                }
             } elseif ($type === 'return') {
-                $totalReturned += $amount;
                 $direction = 'out';
                 $category = 'settlement';
                 $label = 'رد عهدة / تسوية';
                 $delta = -$amount;
             } elseif ($type === 'adjust') {
-                // Absolute balance set — treat delta vs running as settlement/adjust.
                 $delta = $amount - $running;
                 if ($delta >= 0) {
-                    $totalTopup += $delta;
                     $direction = 'in';
                     $category = 'topup';
                     $label = 'تعديل رصيد (زيادة)';
                 } else {
-                    $totalReturned += abs($delta);
                     $direction = 'out';
                     $category = 'settlement';
                     $label = 'تسوية / رد مبلغ';
@@ -109,17 +144,15 @@ class PettyCashLedgerService
             } else { // spend
                 $direction = 'out';
                 $delta = -$amount;
-                $totalSpent += $amount;
 
                 $woId = (int) ($movement->work_order_id ?? 0);
                 if ($woId > 0) {
                     $category = 'maintenance';
                     $label = 'أمر شغل صيانة';
                     $lines = $woById[$woId] ?? [];
-                    $workOrder = WorkOrder::query()->with('vehicle:id,brand,model,plate')->find($woId);
+                    $workOrder = $workOrdersById->get($woId);
                     $vehicle = $workOrder?->vehicle;
                     foreach ($lines as $line) {
-                        $usedLineIds[$line->id] = true;
                         $parts[] = [
                             'id' => $line->id,
                             'description' => MaintenanceContractLabel::present($line->description, $canSeeContracts),
@@ -131,20 +164,29 @@ class PettyCashLedgerService
                     if ($workOrder?->workshop) {
                         $label = 'أمر شغل صيانة · '.MaintenanceContractLabel::present($workOrder->workshop, $canSeeContracts);
                     }
+                    $sourceLabel = 'أمر شغل #'.$woId;
+                } elseif ($sourceType === 'inventory_batch' || str_starts_with((string) ($movement->notes ?? ''), 'شراء مخزون')) {
+                    $category = 'inventory';
+                    $label = $movement->notes ?: 'شراء مخزون من العهدة';
+                    $sourceLabel = 'شراء مخزون';
                 } else {
                     $category = 'expense';
                     $label = 'مصروف من العهدة';
-                    $bucket = $expensesByKey[$day.'|'.$amount] ?? [];
-                    foreach ($bucket as $candidate) {
-                        if (isset($usedExpenseIds[$candidate->id])) {
-                            continue;
-                        }
-                        $usedExpenseIds[$candidate->id] = true;
-                        $expense = $candidate;
-                        break;
+                    if ($movement->expense_id) {
+                        $expense = $expensesById->get($movement->expense_id) ?? $movement->expense;
                     }
                     if (! $expense) {
-                        // Fallback: notes "مصروف: TITLE"
+                        $bucket = $expensesByKey[$day.'|'.$amount] ?? [];
+                        foreach ($bucket as $candidate) {
+                            if (isset($usedExpenseIds[$candidate->id])) {
+                                continue;
+                            }
+                            $usedExpenseIds[$candidate->id] = true;
+                            $expense = $candidate;
+                            break;
+                        }
+                    }
+                    if (! $expense) {
                         $notes = (string) ($movement->notes ?? '');
                         if (str_starts_with($notes, 'مصروف:')) {
                             $title = trim(mb_substr($notes, strlen('مصروف:')));
@@ -159,26 +201,35 @@ class PettyCashLedgerService
                     if ($expense) {
                         $label = 'مصروف · '.$expense->title;
                         $vehicle = $expense->vehicle;
+                        $sourceLabel = 'مصروف #'.$expense->id.($expense->category ? ' · '.$expense->category : '');
                     }
                 }
             }
 
-            if ($type === 'adjust') {
-                $running = $amount;
-            } else {
-                $running += $delta;
-            }
+            $beforeRow = $running;
+            $running = ($type === 'adjust') ? $amount : ($running + $delta);
+            $performedByName = $movement->performer?->displayName();
 
             $ledger[] = [
                 'id' => 'm-'.$movement->id,
+                'sort_kind' => 1,
+                'sort_num' => (int) $movement->id,
                 'movement_id' => $movement->id,
                 'occurred_on' => $day,
+                'created_at' => $movement->created_at?->toIso8601String(),
+                'type' => $type,
+                'source_type' => $sourceType !== '' ? $sourceType : $category,
+                'source_label' => $sourceLabel,
                 'category' => $category,
                 'direction' => $direction,
                 'label' => $label,
                 'amount' => abs($type === 'adjust' ? $delta : $amount),
                 'signed_amount' => $type === 'adjust' ? $delta : ($direction === 'in' ? $amount : -$amount),
+                'balance_before' => $beforeRow,
+                'balance_after' => $running,
                 'running_balance' => $running,
+                'performed_by_id' => $movement->performed_by,
+                'performed_by_name' => $performedByName,
                 'notes' => $movement->notes,
                 'expense' => $expense ? [
                     'id' => $expense->id,
@@ -207,27 +258,34 @@ class PettyCashLedgerService
             ];
         }
 
-        // Orphan expenses (no matching movement) — append chronologically at end of day merge would be complex;
-        // attach as synthetic outs with running left unchanged visually by recomputing if any remain.
+        // Historical orphan expenses without a matching movement row
         foreach ($expenses as $expense) {
             if (isset($usedExpenseIds[$expense->id])) {
                 continue;
             }
             $amount = (int) $expense->amount;
-            $totalSpent += $amount;
-            $running -= $amount;
             $day = $expense->spent_on?->toDateString() ?? now()->toDateString();
             $vehicle = $expense->vehicle;
             $ledger[] = [
                 'id' => 'e-'.$expense->id,
+                'sort_kind' => 2,
+                'sort_num' => (int) $expense->id,
                 'movement_id' => null,
                 'occurred_on' => $day,
+                'created_at' => $expense->created_at?->toIso8601String(),
+                'type' => 'spend',
+                'source_type' => 'expense',
+                'source_label' => 'مصروف #'.$expense->id.($expense->category ? ' · '.$expense->category : ''),
                 'category' => 'expense',
                 'direction' => 'out',
                 'label' => 'مصروف · '.$expense->title,
                 'amount' => $amount,
                 'signed_amount' => -$amount,
-                'running_balance' => $running,
+                'balance_before' => 0,
+                'balance_after' => 0,
+                'running_balance' => 0,
+                'performed_by_id' => $expense->recorded_by,
+                'performed_by_name' => $expense->recorder?->displayName(),
                 'notes' => $expense->notes,
                 'expense' => [
                     'id' => $expense->id,
@@ -250,34 +308,51 @@ class PettyCashLedgerService
             ];
         }
 
-        usort($ledger, function (array $a, array $b) {
+        // Strict numeric chronological sort (fixes strcmp 'm-10' < 'm-2' bug)
+        usort($ledger, static function (array $a, array $b): int {
             $cmp = strcmp((string) $a['occurred_on'], (string) $b['occurred_on']);
             if ($cmp !== 0) {
                 return $cmp;
             }
+            if ($a['sort_kind'] !== $b['sort_kind']) {
+                return $a['sort_kind'] <=> $b['sort_kind'];
+            }
 
-            return strcmp((string) $a['id'], (string) $b['id']);
+            return $a['sort_num'] <=> $b['sort_num'];
         });
 
         $movementNet = 0;
         foreach ($ledger as $row) {
             $movementNet += (int) $row['signed_amount'];
         }
+
         $storedBalance = (int) $account->balance;
-        $opening = $storedBalance - $movementNet;
+        $explicitOpening = (int) ($account->opening_balance ?? 0);
+        $opening = $explicitOpening !== 0 ? $explicitOpening : ($storedBalance - $movementNet);
+
         if ($opening !== 0) {
             $openingDay = $ledger[0]['occurred_on'] ?? $account->created_at?->toDateString() ?? now()->toDateString();
             array_unshift($ledger, [
                 'id' => 'opening',
+                'sort_kind' => 0,
+                'sort_num' => 0,
                 'movement_id' => null,
                 'occurred_on' => $openingDay,
+                'created_at' => $account->created_at?->toIso8601String(),
+                'type' => 'opening',
+                'source_type' => 'opening',
+                'source_label' => 'رصيد افتتاحي',
                 'category' => 'opening',
                 'direction' => $opening >= 0 ? 'in' : 'out',
                 'label' => 'رصيد افتتاحي (فرق غير مُسجَّل كحركة)',
                 'amount' => abs($opening),
                 'signed_amount' => $opening,
-                'running_balance' => 0,
+                'balance_before' => 0,
+                'balance_after' => $opening,
+                'running_balance' => $opening,
                 'is_computed' => true,
+                'performed_by_id' => null,
+                'performed_by_name' => null,
                 'notes' => 'يوضّح الفرق بين رصيد الحساب ومجموع الحركات دون إنشاء حركة أو تعديل الرصيد.',
                 'expense' => null,
                 'work_order' => null,
@@ -286,13 +361,60 @@ class PettyCashLedgerService
             ]);
         }
 
-        // Recompute running balance after full chronological sort.
+        // Recompute exact running balance after chronological sort.
         $running = 0;
         foreach ($ledger as &$row) {
+            $row['balance_before'] = $running;
             $running += (int) $row['signed_amount'];
+            $row['balance_after'] = $running;
             $row['running_balance'] = $running;
+            unset($row['sort_kind'], $row['sort_num']);
         }
         unset($row);
+
+        $currentBalance = $running;
+
+        // Optional period filter — preserve opening balance strictly before $from
+        $openingBeforePeriod = 0;
+        $visibleLedger = [];
+        foreach ($ledger as $row) {
+            $day = (string) $row['occurred_on'];
+            if ($from !== null && $from !== '' && $day < $from) {
+                $openingBeforePeriod += (int) $row['signed_amount'];
+
+                continue;
+            }
+            if ($to !== null && $to !== '' && $day > $to) {
+                continue;
+            }
+            $visibleLedger[] = $row;
+        }
+
+        // Compute KPI totals strictly from the returned ledger rows so summary === sum(rows)
+        $totalTopup = 0;
+        $totalSpent = 0;
+        $totalReturned = 0;
+        $openingInPeriod = 0;
+        foreach ($visibleLedger as $row) {
+            $cat = (string) $row['category'];
+            $signed = (int) $row['signed_amount'];
+            if ($cat === 'opening') {
+                $openingInPeriod += $signed;
+            } elseif ($cat === 'topup') {
+                $totalTopup += abs($signed);
+            } elseif ($cat === 'reversal') {
+                $totalSpent -= abs($signed);
+            } elseif ($cat === 'settlement') {
+                $totalReturned += abs($signed);
+            } else {
+                $totalSpent += abs($signed);
+            }
+        }
+        $totalSpent = max(0, $totalSpent);
+
+        $periodRemaining = ($from !== null && $from !== '')
+            ? ($openingBeforePeriod + $openingInPeriod + $totalTopup - $totalSpent - $totalReturned)
+            : ($opening + $totalTopup - $totalSpent - $totalReturned);
 
         return [
             'account' => $account,
@@ -300,18 +422,40 @@ class PettyCashLedgerService
                 'employee_name' => $account->employee?->name,
                 'employee_role' => $account->employee?->job_title,
                 'limit_amount' => (int) $account->limit_amount,
-                'opening_balance' => $opening,
+                'opening_balance' => ($from !== null && $from !== '') ? ($openingBeforePeriod + $openingInPeriod) : $opening,
                 'total_topup' => $totalTopup,
                 'total_spent' => $totalSpent,
                 'total_returned' => $totalReturned,
-                'balance' => $storedBalance,
+                'balance' => ($from !== null || $to !== null) ? $periodRemaining : $currentBalance,
+                'current_balance' => $currentBalance,
                 'is_active' => (bool) $account->is_active,
-                'ledger_count' => count($ledger),
+                'ledger_count' => count($visibleLedger),
             ],
-            'ledger' => array_reverse($ledger), // newest first for UI
+            'ledger' => array_reverse($visibleLedger), // newest first while preserving exact chronological running balance
             'movements' => $movements->sortByDesc('id')->values(),
             'linked_expenses' => $expenses->sortByDesc('id')->values(),
             'linked_work_orders' => $workOrderLines->sortByDesc('id')->values(),
         ];
+    }
+
+    private function resolveSourceLabel(string $type, string $sourceType, PettyCashMovement $movement): string
+    {
+        return match ($sourceType) {
+            'self_topup' => 'إضافة عهدة ذاتية',
+            'manual_topup' => 'تغذية إدارية',
+            'expense' => $movement->expense_id ? 'مصروف #'.$movement->expense_id : 'مصروف من العهدة',
+            'expense_reversal' => $movement->expense_id ? 'عكس تعديل مصروف #'.$movement->expense_id : 'عكس مصروف',
+            'work_order' => $movement->work_order_id ? 'أمر شغل #'.$movement->work_order_id : 'أمر شغل صيانة',
+            'inventory_batch' => 'شراء مخزون',
+            'return' => 'رد / استرداد عهدة',
+            'adjust' => 'تسوية رصيد',
+            default => match ($type) {
+                'topup' => 'تغذية عهدة',
+                'reversal' => 'عكس تعديل مصروف',
+                'return' => 'رد عهدة',
+                'adjust' => 'تسوية رصيد',
+                default => $movement->work_order_id ? 'أمر شغل #'.$movement->work_order_id : 'صرف عهدة',
+            },
+        };
     }
 }

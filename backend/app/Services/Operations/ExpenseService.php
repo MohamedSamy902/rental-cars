@@ -3,16 +3,16 @@
 namespace App\Services\Operations;
 
 use App\Models\Account;
+use App\Models\AuditLog;
 use App\Models\Expense;
 use App\Models\JournalEntry;
 use App\Models\JournalLine;
-use App\Models\PettyCashAccount;
-use App\Models\PettyCashMovement;
+use App\Models\TenantSetting;
+use App\Models\User;
 use App\Models\WorkOrder;
 use App\Services\Accounting\AccountingService;
 use App\Services\Accounting\PaymentMethodNormalizer;
 use App\Support\CivilDate;
-use App\Support\PettyCashSpendGuard;
 use DomainException;
 use Illuminate\Support\Facades\DB;
 
@@ -21,49 +21,90 @@ class ExpenseService
     public function __construct(
         private readonly AccountingService $accounting,
         private readonly PaymentMethodNormalizer $methods,
+        private readonly PettyCashService $pettyCash,
     ) {}
+
+    public function shouldAskPettyCashSource(): bool
+    {
+        $ops = TenantSetting::query()->value('operational');
+        if (! is_array($ops) || ! array_key_exists('expense_ask_petty_cash_source', $ops)) {
+            return true;
+        }
+
+        return (bool) $ops['expense_ask_petty_cash_source'];
+    }
 
     /**
      * @param  array<string, mixed>  $data
      */
     public function create(array $data, ?int $userId = null): Expense
     {
+        $actor = $this->pettyCash->assertKnownActor($userId);
         $spentOn = CivilDate::toDateString($data['spent_on'] ?? null);
         $this->assertSpentOnNotFuture($spentOn);
         [$year, $month] = CivilDate::yearAndMonth($spentOn);
         $this->accounting->assertMonthOpen($year, $month);
         $this->accounting->ensureChartOfAccounts();
 
-        return DB::transaction(function () use ($data, $userId, $spentOn) {
-            $fromPetty = ! empty($data['from_petty_cash']);
-            $amount = (int) $data['amount'];
-            $this->assertCategoryLinks($data);
+        $normalized = $this->normalizeScopeAndLinks($data);
+        $this->assertCategoryLinks($normalized);
 
-            if ($fromPetty) {
-                $this->debitPettyCash(
-                    (int) ($data['employee_id'] ?? 0),
-                    $amount,
-                    (string) $spentOn,
-                    'مصروف: '.($data['title'] ?? ''),
-                    $userId,
-                );
+        [$fromPetty, $employeeId] = $this->resolvePettyCashPolicy($normalized, $actor);
+
+        return DB::transaction(function () use ($normalized, $actor, $spentOn, $fromPetty, $employeeId) {
+            $amount = (int) $normalized['amount'];
+            if ($amount < 1) {
+                throw new DomainException('مبلغ المصروف يجب أن يكون أكبر من صفر.');
             }
 
             $expense = Expense::query()->create([
-                'title' => $data['title'],
-                'category' => (string) ($data['category'] ?? 'تشغيل'),
+                'title' => $normalized['title'],
+                'category' => (string) ($normalized['category'] ?? 'تشغيل'),
                 'amount' => $amount,
                 'spent_on' => $spentOn,
-                'payment_method' => $fromPetty ? 'petty_cash' : ($data['payment_method'] ?? 'cash'),
-                'vehicle_id' => isset($data['vehicle_id']) && $data['vehicle_id'] ? (int) $data['vehicle_id'] : null,
-                'work_order_id' => isset($data['work_order_id']) && $data['work_order_id'] ? (int) $data['work_order_id'] : null,
-                'employee_id' => $fromPetty ? ($data['employee_id'] ?? null) : ($data['employee_id'] ?? null),
+                'payment_method' => $fromPetty ? 'petty_cash' : ($normalized['payment_method'] ?? 'cash'),
+                'vehicle_id' => $normalized['vehicle_id'],
+                'work_order_id' => $normalized['work_order_id'],
+                'employee_id' => $fromPetty ? $employeeId : ($normalized['employee_id'] ?? null),
                 'from_petty_cash' => $fromPetty,
-                'recorded_by' => $userId,
-                'notes' => $data['notes'] ?? null,
+                'recorded_by' => $actor->id,
+                'notes' => $normalized['notes'] ?? null,
             ]);
 
-            $this->postExpenseAccounting($expense, $userId);
+            if ($fromPetty) {
+                $this->pettyCash->debit(
+                    (int) $employeeId,
+                    $amount,
+                    (string) $spentOn,
+                    'مصروف: '.($expense->title ?? ''),
+                    $actor->id,
+                    'expense',
+                    $expense->id,
+                );
+            }
+
+            $this->postExpenseAccounting($expense, $actor->id);
+
+            AuditLog::query()->create([
+                'user_id' => $actor->id,
+                'action' => 'expense_created',
+                'record_type' => Expense::class,
+                'record_id' => $expense->id,
+                'before' => null,
+                'after' => [
+                    'expense_id' => $expense->id,
+                    'title' => $expense->title,
+                    'category' => $expense->category,
+                    'amount' => $amount,
+                    'spent_on' => $spentOn,
+                    'scope' => $expense->vehicle_id ? 'vehicle' : 'general',
+                    'vehicle_id' => $expense->vehicle_id,
+                    'from_petty_cash' => $fromPetty,
+                    'employee_id' => $expense->employee_id,
+                    'payment_method' => $expense->payment_method,
+                    'notes' => $expense->notes,
+                ],
+            ]);
 
             return $expense->load([
                 'vehicle',
@@ -81,6 +122,7 @@ class ExpenseService
      */
     public function update(Expense $expense, array $data, ?int $userId = null): Expense
     {
+        $actor = $this->pettyCash->assertKnownActor($userId);
         $spentOn = CivilDate::toDateString($data['spent_on'] ?? $expense->spent_on?->toDateString());
         $this->assertSpentOnNotFuture($spentOn);
         $oldSpentOn = CivilDate::toDateString($expense->spent_on?->toDateString() ?? $spentOn);
@@ -90,41 +132,84 @@ class ExpenseService
         }
         $this->accounting->ensureChartOfAccounts();
 
-        return DB::transaction(function () use ($expense, $data, $userId, $spentOn) {
+        $normalized = $this->normalizeScopeAndLinks($data);
+        $this->assertCategoryLinks($normalized);
+
+        [$fromPetty, $employeeId] = $this->resolvePettyCashPolicy($normalized, $actor);
+
+        return DB::transaction(function () use ($expense, $normalized, $actor, $spentOn, $fromPetty, $employeeId) {
             $locked = Expense::query()->whereKey($expense->id)->lockForUpdate()->firstOrFail();
-            $this->assertCategoryLinks($data);
 
-            $fromPetty = ! empty($data['from_petty_cash']);
-            $amount = (int) $data['amount'];
+            $before = [
+                'title' => $locked->title,
+                'category' => $locked->category,
+                'amount' => (int) $locked->amount,
+                'spent_on' => $locked->spent_on?->toDateString(),
+                'scope' => $locked->vehicle_id ? 'vehicle' : 'general',
+                'vehicle_id' => $locked->vehicle_id,
+                'from_petty_cash' => (bool) $locked->from_petty_cash,
+                'employee_id' => $locked->employee_id,
+                'payment_method' => $locked->payment_method,
+                'notes' => $locked->notes,
+            ];
 
-            $this->voidExpenseSideEffects($locked);
+            $amount = (int) $normalized['amount'];
+            if ($amount < 1) {
+                throw new DomainException('مبلغ المصروف يجب أن يكون أكبر من صفر.');
+            }
+
+            $this->voidExpenseSideEffects($locked, $actor->id);
+
+            $locked->update([
+                'title' => $normalized['title'],
+                'category' => (string) ($normalized['category'] ?? 'تشغيل'),
+                'amount' => $amount,
+                'spent_on' => $spentOn,
+                'payment_method' => $fromPetty ? 'petty_cash' : ($normalized['payment_method'] ?? 'cash'),
+                'vehicle_id' => $normalized['vehicle_id'],
+                'work_order_id' => $normalized['work_order_id'],
+                'employee_id' => $fromPetty ? $employeeId : null,
+                'from_petty_cash' => $fromPetty,
+                'notes' => $normalized['notes'] ?? null,
+            ]);
 
             if ($fromPetty) {
-                $this->debitPettyCash(
-                    (int) ($data['employee_id'] ?? 0),
+                $this->pettyCash->debit(
+                    (int) $employeeId,
                     $amount,
                     $spentOn,
-                    'مصروف: '.($data['title'] ?? $locked->title),
-                    $userId,
+                    'مصروف: '.($normalized['title'] ?? $locked->title),
+                    $actor->id,
+                    'expense',
+                    $locked->id,
                 );
             }
 
-            $locked->update([
-                'title' => $data['title'],
-                'category' => (string) ($data['category'] ?? 'تشغيل'),
-                'amount' => $amount,
-                'spent_on' => $spentOn,
-                'payment_method' => $fromPetty ? 'petty_cash' : ($data['payment_method'] ?? 'cash'),
-                'vehicle_id' => isset($data['vehicle_id']) && $data['vehicle_id'] ? (int) $data['vehicle_id'] : null,
-                'work_order_id' => isset($data['work_order_id']) && $data['work_order_id'] ? (int) $data['work_order_id'] : null,
-                'employee_id' => $fromPetty ? ($data['employee_id'] ?? null) : null,
-                'from_petty_cash' => $fromPetty,
-                'notes' => $data['notes'] ?? null,
+            $fresh = $locked->fresh() ?? $locked;
+            $this->postExpenseAccounting($fresh, $actor->id);
+
+            AuditLog::query()->create([
+                'user_id' => $actor->id,
+                'action' => 'expense_updated',
+                'record_type' => Expense::class,
+                'record_id' => $fresh->id,
+                'before' => $before,
+                'after' => [
+                    'expense_id' => $fresh->id,
+                    'title' => $fresh->title,
+                    'category' => $fresh->category,
+                    'amount' => (int) $fresh->amount,
+                    'spent_on' => $fresh->spent_on?->toDateString(),
+                    'scope' => $fresh->vehicle_id ? 'vehicle' : 'general',
+                    'vehicle_id' => $fresh->vehicle_id,
+                    'from_petty_cash' => (bool) $fresh->from_petty_cash,
+                    'employee_id' => $fresh->employee_id,
+                    'payment_method' => $fresh->payment_method,
+                    'notes' => $fresh->notes,
+                ],
             ]);
 
-            $this->postExpenseAccounting($locked->fresh() ?? $locked, $userId);
-
-            return ($locked->fresh() ?? $locked)->load([
+            return $fresh->load([
                 'vehicle',
                 'employee',
                 'workOrder',
@@ -137,7 +222,56 @@ class ExpenseService
 
     /**
      * @param  array<string, mixed>  $data
+     * @return array<string, mixed>
      */
+    private function normalizeScopeAndLinks(array $data): array
+    {
+        $scope = isset($data['scope']) && is_string($data['scope']) ? trim($data['scope']) : null;
+        $vehicleId = isset($data['vehicle_id']) && $data['vehicle_id'] ? (int) $data['vehicle_id'] : null;
+        $workOrderId = isset($data['work_order_id']) && $data['work_order_id'] ? (int) $data['work_order_id'] : null;
+
+        if ($scope === 'general') {
+            $vehicleId = null;
+            $workOrderId = null;
+        } elseif ($scope === 'vehicle' && ! $vehicleId) {
+            throw new DomainException('اختر العربية عند تسجيل مصروف عربيات.');
+        }
+
+        $data['vehicle_id'] = $vehicleId;
+        $data['work_order_id'] = $workOrderId;
+
+        return $data;
+    }
+
+    /**
+     * @param  array<string, mixed>  $data
+     * @return array{0: bool, 1: int|null}
+     */
+    private function resolvePettyCashPolicy(array $data, User $actor): array
+    {
+        $askSource = $this->shouldAskPettyCashSource();
+        $fromPetty = $askSource ? ! empty($data['from_petty_cash']) : true;
+
+        if (! $fromPetty) {
+            return [false, isset($data['employee_id']) && $data['employee_id'] ? (int) $data['employee_id'] : null];
+        }
+
+        $requestedEmployeeId = isset($data['employee_id']) && $data['employee_id']
+            ? (int) $data['employee_id']
+            : 0;
+        $ownEmployeeId = (int) ($actor->employee_id ?? 0);
+
+        if ($requestedEmployeeId < 1) {
+            if ($ownEmployeeId > 0) {
+                $requestedEmployeeId = $ownEmployeeId;
+            } elseif (! $askSource) {
+                throw new DomainException('اختر موظف العهدة أو اربط حسابك بموظف — الإعداد يُلزم تسجيل كل المصروفات على العهدة.');
+            }
+        }
+
+        return [true, $requestedEmployeeId > 0 ? $requestedEmployeeId : null];
+    }
+
     private function assertSpentOnNotFuture(string $spentOn): void
     {
         $today = now()->timezone(config('app.timezone', 'Africa/Cairo'))->toDateString();
@@ -146,6 +280,9 @@ class ExpenseService
         }
     }
 
+    /**
+     * @param  array<string, mixed>  $data
+     */
     private function assertCategoryLinks(array $data): void
     {
         $category = (string) ($data['category'] ?? 'تشغيل');
@@ -165,32 +302,7 @@ class ExpenseService
         }
     }
 
-    private function debitPettyCash(int $employeeId, int $amount, string $spentOn, string $notes, ?int $userId): void
-    {
-        PettyCashSpendGuard::assertMayChargeByUserId($userId, $employeeId);
-        $account = PettyCashAccount::query()
-            ->where('employee_id', $employeeId)
-            ->where('is_active', true)
-            ->lockForUpdate()
-            ->first();
-        if (! $account) {
-            throw new DomainException('لا توجد عهدة نشطة لهذا الموظف.');
-        }
-        if ($amount > (int) $account->balance) {
-            throw new DomainException('رصيد العهدة غير كافٍ.');
-        }
-        $account->update(['balance' => (int) $account->balance - $amount]);
-        PettyCashMovement::query()->create([
-            'petty_cash_account_id' => $account->id,
-            'type' => 'spend',
-            'amount' => $amount,
-            'moved_on' => $spentOn,
-            'performed_by' => $userId,
-            'notes' => $notes,
-        ]);
-    }
-
-    private function voidExpenseSideEffects(Expense $expense): void
+    private function voidExpenseSideEffects(Expense $expense, int $userId): void
     {
         $sources = [
             'expense:'.$expense->id,
@@ -201,23 +313,7 @@ class ExpenseService
             $entry->softDeleteReleasingSource();
         }
 
-        if ($expense->from_petty_cash && $expense->employee_id) {
-            $account = PettyCashAccount::query()
-                ->where('employee_id', $expense->employee_id)
-                ->lockForUpdate()
-                ->first();
-            if ($account) {
-                $account->update(['balance' => (int) $account->balance + (int) $expense->amount]);
-                PettyCashMovement::query()->create([
-                    'petty_cash_account_id' => $account->id,
-                    'type' => 'topup',
-                    'amount' => (int) $expense->amount,
-                    'moved_on' => $expense->spent_on?->toDateString() ?? now()->toDateString(),
-                    'performed_by' => null,
-                    'notes' => 'عكس تعديل مصروف #'.$expense->id,
-                ]);
-            }
-        }
+        $this->pettyCash->reverseExpenseDebit($expense, $userId);
     }
 
     private function postExpenseAccounting(Expense $expense, ?int $userId): void

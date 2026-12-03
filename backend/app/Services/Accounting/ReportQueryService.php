@@ -9,6 +9,7 @@ use App\Models\Payment;
 use App\Models\PettyCashAccount;
 use App\Services\Contracts\ContractLedgerMath;
 use App\Services\Customers\CustomerCreditService;
+use App\Services\Operations\PettyCashService;
 use Carbon\Carbon;
 
 class ReportQueryService
@@ -18,6 +19,7 @@ class ReportQueryService
         private readonly CustomerCreditService $credit,
         private readonly PaymentMethodNormalizer $methods,
         private readonly ContractLedgerMath $ledgerMath,
+        private readonly PettyCashService $pettyCash,
     ) {}
 
     /**
@@ -247,12 +249,23 @@ class ReportQueryService
      */
     public function pettyCashBalances(): array
     {
-        return PettyCashAccount::query()->with('employee:id,name')->get()->map(fn ($a) => [
-            'id' => $a->id,
-            'employee' => $a->employee?->name,
-            'limit_amount' => (int) $a->limit_amount,
-            'balance' => (int) $a->balance,
-            'is_active' => (bool) $a->is_active,
-        ])->all();
+        $accounts = PettyCashAccount::query()->with('employee:id,name')->get()->all();
+        $summaries = $this->pettyCash->summarizeAccountsFromDb($accounts);
+
+        return array_map(function (PettyCashAccount $a) use ($summaries) {
+            $sum = $summaries[(int) $a->id] ?? null;
+
+            return [
+                'id' => $a->id,
+                'employee_id' => $a->employee_id,
+                'employee' => $a->employee?->name,
+                'limit_amount' => (int) $a->limit_amount,
+                'total_topup' => (int) ($sum['total_topup'] ?? 0),
+                'total_spent' => (int) ($sum['total_spent'] ?? 0),
+                'total_returned' => (int) ($sum['total_returned'] ?? 0),
+                'balance' => (int) ($sum['balance'] ?? $a->balance),
+                'is_active' => (bool) $a->is_active,
+            ];
+        }, $accounts);
     }
 }

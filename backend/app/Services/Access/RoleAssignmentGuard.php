@@ -52,6 +52,18 @@ final class RoleAssignmentGuard
         $this->assertKeysSubset($actor, $keys);
     }
 
+    /**
+     * @param  list<string>  $keys
+     */
+    public function assertCanGrantDirectKeys(User $actor, array $keys): void
+    {
+        if ($keys === [] || $this->isSuperAdmin($actor)) {
+            return;
+        }
+
+        $this->assertKeysSubset($actor, $keys);
+    }
+
     private function assertNotEscalatingToSuperAdmin(User $actor, Role $role): void
     {
         if ($role->name === 'super_admin' && ! $this->isSuperAdmin($actor)) {
@@ -64,8 +76,7 @@ final class RoleAssignmentGuard
      */
     private function assertKeysSubset(User $actor, array $keys): void
     {
-        $actor->loadMissing('role.permissions');
-        $owned = $actor->role?->permissions?->pluck('key')->all() ?? [];
+        $owned = $actor->allPermissionKeys();
         $extra = array_values(array_diff($keys, $owned));
         if ($extra !== []) {
             throw new DomainException('لا يمكن منح صلاحية لا تملكها.');

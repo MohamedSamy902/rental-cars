@@ -190,10 +190,13 @@ class AuthController extends Controller
      */
     private function presentUser(User $user): array
     {
-        $user->loadMissing('role.permissions');
-        $permissions = $user->role?->permissions?->pluck('key')->values()->all() ?? [];
+        $user->loadMissing(['role.permissions', 'directPermissions']);
+        $permissions = $user->allPermissionKeys();
+        $directPermissions = $user->directPermissions?->pluck('key')->values()->all() ?? [];
         $roleName = $user->role?->name;
-        $flags = TenantSetting::query()->value('feature_flags') ?? [];
+        $setting = TenantSetting::query()->first(['feature_flags', 'operational']);
+        $flags = $setting?->feature_flags ?? [];
+        $ops = is_array($setting?->operational) ? $setting->operational : [];
 
         return [
             'id' => $user->id,
@@ -205,8 +208,14 @@ class AuthController extends Controller
             'role' => $user->role?->label,
             'role_name' => $roleName,
             'permissions' => $permissions,
+            'direct_permissions' => $directPermissions,
             'is_integrator' => $roleName === 'super_admin',
             'feature_flags' => is_array($flags) ? $flags : [],
+            'operational_flags' => [
+                'expense_ask_petty_cash_source' => array_key_exists('expense_ask_petty_cash_source', $ops)
+                    ? (bool) $ops['expense_ask_petty_cash_source']
+                    : true,
+            ],
         ];
     }
 

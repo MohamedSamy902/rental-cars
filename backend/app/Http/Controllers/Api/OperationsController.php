@@ -8,23 +8,24 @@ use App\Models\Contract;
 use App\Models\Customer;
 use App\Models\Employee;
 use App\Models\PettyCashAccount;
-use App\Models\PettyCashMovement;
 use App\Models\PrintSnapshot;
 use App\Models\TenantSetting;
 use App\Models\User;
 use App\Models\Vehicle;
 use App\Models\VehicleDocumentHistory;
 use App\Models\WorkOrder;
-use App\Services\Accounting\AccountingService;
+use App\Services\Contracts\ContractPricingService;
 use App\Services\Fleet\VehicleAvailabilityService;
 use App\Services\Fleet\VehicleQrVisitorService;
 use App\Services\Fleet\VehicleService;
 use App\Services\Operations\AuditNarrator;
 use App\Services\Operations\PettyCashLedgerService;
+use App\Services\Operations\PettyCashService;
 use App\Support\PaginationInput;
 use App\Support\PublicAppUrl;
 use App\Support\VehiclePrimaryPhoto;
 use Carbon\Carbon;
+use DomainException;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
@@ -34,6 +35,7 @@ class OperationsController extends Controller
     public function __construct(
         private readonly VehicleAvailabilityService $availability,
         private readonly PettyCashLedgerService $pettyCashLedger,
+        private readonly PettyCashService $pettyCash,
         private readonly VehicleQrVisitorService $qrVisitor,
     ) {}
 
@@ -52,10 +54,10 @@ class OperationsController extends Controller
             ? (float) $ops['showroom_half_monthly_factor']
             : (is_numeric($ops['showroom_weekly_factor'] ?? null)
                 ? (float) $ops['showroom_weekly_factor'] // توافق إعداد قديم
-                : \App\Services\Contracts\ContractPricingService::DEFAULT_HALF_MONTHLY_FACTOR);
+                : ContractPricingService::DEFAULT_HALF_MONTHLY_FACTOR);
         $monthlyFactor = is_numeric($ops['showroom_monthly_factor'] ?? null)
             ? (float) $ops['showroom_monthly_factor']
-            : \App\Services\Contracts\ContractPricingService::DEFAULT_MONTHLY_FACTOR;
+            : ContractPricingService::DEFAULT_MONTHLY_FACTOR;
         $phone = is_string($ops['print_phone'] ?? null) && trim((string) $ops['print_phone']) !== ''
             ? trim((string) $ops['print_phone'])
             : (string) config('rpm.center_public_phone', '01125253888');
@@ -519,12 +521,40 @@ class OperationsController extends Controller
 
     public function pettyCashIndex(Request $request): JsonResponse
     {
+        $user = $request->user();
+        $canViewAll = (bool) (
+            $user?->hasPermission('petty_cash.view')
+            || $user?->hasPermission('petty_cash.manage')
+            || $user?->hasPermission('hr.custody')
+        );
+
+        $q = PettyCashAccount::query()->with('employee')->orderByDesc('id');
+        if (! $canViewAll) {
+            $ownEmpId = (int) ($user?->employee_id ?? 0);
+            $q->where('employee_id', $ownEmpId > 0 ? $ownEmpId : 0);
+        }
+
         $perPage = PaginationInput::perPage($request, 50, PaginationInput::MAX_PER_PAGE);
         $page = PaginationInput::page($request);
-        $rows = PettyCashAccount::query()->with('employee')->orderByDesc('id')->paginate($perPage, ['*'], 'page', $page);
+        $rows = $q->paginate($perPage, ['*'], 'page', $page);
+        $items = $rows->items();
+        $summaries = $this->pettyCash->summarizeAccountsFromDb($items);
+
+        $data = collect($items)->map(function (PettyCashAccount $a) use ($summaries) {
+            $arr = $a->toArray();
+            $sum = $summaries[(int) $a->id] ?? null;
+            if ($sum) {
+                $arr['balance'] = $sum['balance'];
+                $arr['total_topup'] = $sum['total_topup'];
+                $arr['total_spent'] = $sum['total_spent'];
+                $arr['total_returned'] = $sum['total_returned'];
+            }
+
+            return $arr;
+        })->values();
 
         return response()->json([
-            'data' => $rows->items(),
+            'data' => $data,
             'meta' => [
                 'current_page' => $rows->currentPage(),
                 'last_page' => $rows->lastPage(),
@@ -535,10 +565,26 @@ class OperationsController extends Controller
 
     public function pettyCashShow(Request $request, PettyCashAccount $account): JsonResponse
     {
+        $user = $request->user();
+        $canViewAll = (bool) (
+            $user?->hasPermission('petty_cash.view')
+            || $user?->hasPermission('petty_cash.manage')
+            || $user?->hasPermission('hr.custody')
+        );
+        if (! $canViewAll) {
+            $ownEmpId = (int) ($user?->employee_id ?? 0);
+            abort_unless($ownEmpId > 0 && $ownEmpId === (int) $account->employee_id, 403, 'يمكنك عرض عهدتك فقط.');
+        }
+
+        $from = trim($request->string('from')->toString()) ?: null;
+        $to = trim($request->string('to')->toString()) ?: null;
+
         return response()->json([
             'data' => $this->pettyCashLedger->dossier(
                 $account,
-                (bool) $request->user()?->hasPermission('contracts.view'),
+                (bool) $user?->hasPermission('contracts.view'),
+                $from,
+                $to,
             ),
         ]);
     }
@@ -550,85 +596,63 @@ class OperationsController extends Controller
             'limit_amount' => ['nullable', 'integer', 'min:0'],
             'balance' => ['nullable', 'integer', 'min:0'],
             'topup_amount' => ['nullable', 'integer', 'min:0'],
+            'moved_on' => ['nullable', 'date'],
+            'notes' => ['nullable', 'string', 'max:500'],
         ], [], [
             'employee_id' => 'الموظف',
             'limit_amount' => 'حد العهدة',
             'balance' => 'المبلغ',
             'topup_amount' => 'مبلغ التغذية',
+            'moved_on' => 'تاريخ الحركة',
         ]);
 
-        $row = DB::transaction(function () use ($data, $request) {
-            $existing = PettyCashAccount::query()
-                ->where('employee_id', $data['employee_id'])
-                ->lockForUpdate()
-                ->first();
+        $topup = (int) ($data['topup_amount'] ?? $data['balance'] ?? 0);
+        $limit = array_key_exists('limit_amount', $data) ? (int) ($data['limit_amount'] ?? 0) : null;
 
-            $topup = (int) ($data['topup_amount'] ?? $data['balance'] ?? 0);
-            if ($topup < 0) {
-                $topup = 0;
-            }
-
-            if ($existing) {
-                // Cumulative top-up — never overwrite the live balance.
-                $newBalance = (int) $existing->balance + $topup;
-                $existing->update([
-                    'limit_amount' => array_key_exists('limit_amount', $data)
-                        ? (int) ($data['limit_amount'] ?? 0)
-                        : (int) $existing->limit_amount,
-                    'balance' => $newBalance,
-                    'is_active' => true,
-                ]);
-
-                if ($topup > 0) {
-                    $movement = PettyCashMovement::query()->create([
-                        'petty_cash_account_id' => $existing->id,
-                        'type' => 'topup',
-                        'amount' => $topup,
-                        'moved_on' => now()->toDateString(),
-                        'performed_by' => $request->user()?->id,
-                        'notes' => 'تغذية عهدة',
-                    ]);
-                    app(AccountingService::class)->postCustodyMovement(
-                        'petty_topup:'.$movement->id,
-                        'in',
-                        $topup,
-                        $movement->moved_on->toDateString(),
-                        $request->user()?->id,
-                    );
-                }
-
-                return $existing->fresh('employee');
-            }
-
-            $created = PettyCashAccount::query()->create([
-                'employee_id' => $data['employee_id'],
-                'limit_amount' => (int) ($data['limit_amount'] ?? 0),
-                'balance' => $topup,
-                'is_active' => true,
-            ]);
-
-            if ($topup > 0) {
-                $movement = PettyCashMovement::query()->create([
-                    'petty_cash_account_id' => $created->id,
-                    'type' => 'topup',
-                    'amount' => $topup,
-                    'moved_on' => now()->toDateString(),
-                    'performed_by' => $request->user()?->id,
-                    'notes' => 'تغذية عهدة',
-                ]);
-                app(AccountingService::class)->postCustodyMovement(
-                    'petty_topup:'.$movement->id,
-                    'in',
-                    $topup,
-                    $movement->moved_on->toDateString(),
-                    $request->user()?->id,
-                );
-            }
-
-            return $created->load('employee');
-        });
+        try {
+            $row = $this->pettyCash->openOrTopup(
+                (int) $data['employee_id'],
+                $topup,
+                $limit,
+                $request->user()?->id,
+                $data['moved_on'] ?? null,
+                $data['notes'] ?? null,
+                'manual_topup',
+            );
+        } catch (DomainException $e) {
+            return response()->json(['message' => $e->getMessage()], 422);
+        }
 
         return response()->json(['data' => $row, 'message' => 'تم حفظ العهدة.'], 201);
+    }
+
+    public function pettyCashSelfTopup(Request $request): JsonResponse
+    {
+        $data = $request->validate([
+            'amount' => ['required', 'integer', 'min:1'],
+            'moved_on' => ['nullable', 'date'],
+            'notes' => ['nullable', 'string', 'max:500'],
+        ], [], [
+            'amount' => 'المبلغ',
+            'moved_on' => 'تاريخ الاستلام',
+            'notes' => 'ملاحظات',
+        ]);
+
+        try {
+            $result = $this->pettyCash->selfTopup(
+                $request->user(),
+                (int) $data['amount'],
+                $data['moved_on'] ?? null,
+                $data['notes'] ?? null,
+            );
+        } catch (DomainException $e) {
+            return response()->json(['message' => $e->getMessage()], 422);
+        }
+
+        return response()->json([
+            'data' => $result,
+            'message' => 'تمت إضافة المبلغ إلى عهدتك بنجاح.',
+        ], 201);
     }
 
     public function pettyCashMove(Request $request, PettyCashAccount $account): JsonResponse
@@ -636,68 +660,24 @@ class OperationsController extends Controller
         $data = $request->validate([
             'type' => ['required', 'in:topup,spend,adjust,return'],
             'amount' => ['required', 'integer', 'min:1'],
-            'notes' => ['nullable', 'string'],
-        ], [], ['type' => 'نوع الحركة', 'amount' => 'المبلغ']);
+            'moved_on' => ['nullable', 'date'],
+            'notes' => ['nullable', 'string', 'max:500'],
+        ], [], ['type' => 'نوع الحركة', 'amount' => 'المبلغ', 'moved_on' => 'تاريخ الحركة']);
 
-        $row = DB::transaction(function () use ($account, $data, $request) {
-            $amount = (int) $data['amount'];
-            $priorBalance = (int) $account->balance;
-            $type = (string) $data['type'];
-            $accounting = app(AccountingService::class);
+        try {
+            $result = $this->pettyCash->move(
+                $account,
+                (string) $data['type'],
+                (int) $data['amount'],
+                $request->user()?->id,
+                $data['moved_on'] ?? null,
+                $data['notes'] ?? null,
+            );
+        } catch (DomainException $e) {
+            return response()->json(['message' => $e->getMessage()], 422);
+        }
 
-            // صرف العهدة يمر عبر مصروف/صيانة فقط حتى لا تتحرك العهدة بلا قيد.
-            if ($type === 'spend') {
-                abort(422, 'صرف العهدة يتم عبر تسجيل مصروف أو أمر صيانة من العهدة — وليس من حركة مباشرة.');
-            }
-
-            $newBalance = $priorBalance;
-            if ($type === 'topup') {
-                $limit = (int) $account->limit_amount;
-                if ($limit > 0 && $priorBalance + $amount > $limit) {
-                    abort(422, 'التغذية تتجاوز حد العهدة ('.$limit.')');
-                }
-                $newBalance = $priorBalance + $amount;
-            } elseif ($type === 'return') {
-                if ($amount > $priorBalance) {
-                    abort(422, 'رصيد العهدة غير كافٍ.');
-                }
-                $newBalance = $priorBalance - $amount;
-            } else {
-                // adjust: amount is the absolute target balance.
-                $newBalance = $amount;
-            }
-
-            $account->update(['balance' => $newBalance]);
-
-            $movement = PettyCashMovement::query()->create([
-                'petty_cash_account_id' => $account->id,
-                'type' => $type,
-                'amount' => $amount,
-                'moved_on' => now()->toDateString(),
-                'performed_by' => $request->user()?->id,
-                'notes' => $data['notes'] ?? null,
-            ]);
-
-            $movedOn = $movement->moved_on->toDateString();
-            $userId = $request->user()?->id;
-
-            if ($type === 'topup') {
-                $accounting->postCustodyMovement('petty_topup:'.$movement->id, 'in', $amount, $movedOn, $userId);
-            } elseif ($type === 'return') {
-                $accounting->postCustodyMovement('petty_return:'.$movement->id, 'out', $amount, $movedOn, $userId);
-            } elseif ($type === 'adjust') {
-                $delta = $newBalance - $priorBalance;
-                if ($delta > 0) {
-                    $accounting->postCustodyMovement('petty_adjust_in:'.$movement->id, 'in', $delta, $movedOn, $userId);
-                } elseif ($delta < 0) {
-                    $accounting->postCustodyMovement('petty_adjust_out:'.$movement->id, 'out', abs($delta), $movedOn, $userId);
-                }
-            }
-
-            return $movement;
-        });
-
-        return response()->json(['data' => ['movement' => $row, 'account' => $account->fresh('employee')], 'message' => 'تم تسجيل حركة العهدة.']);
+        return response()->json(['data' => $result, 'message' => 'تم تسجيل حركة العهدة.']);
     }
 
     public function storeVehicleDocument(Request $request, Vehicle $vehicle): JsonResponse

@@ -14,6 +14,7 @@ use App\Services\Accounting\ProfitabilityService;
 use App\Services\Accounting\ReportQueryService;
 use App\Services\Fleet\OccupancyService;
 use App\Services\Fleet\VehicleAvailabilityService;
+use App\Services\Operations\EmployeeExpenseReportService;
 use Carbon\Carbon;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
@@ -25,6 +26,7 @@ class ReportController extends Controller
         private readonly ProfitabilityService $profitability,
         private readonly ReportQueryService $reports,
         private readonly VehicleAvailabilityService $availability,
+        private readonly EmployeeExpenseReportService $employeeExpenses,
     ) {}
 
     public function summary(): JsonResponse
@@ -161,6 +163,28 @@ class ReportController extends Controller
     public function pettyCashBalances(): JsonResponse
     {
         return response()->json(['data' => $this->reports->pettyCashBalances()]);
+    }
+
+    public function employeeExpenses(Request $request): JsonResponse
+    {
+        $validated = $request->validate([
+            'employee_id' => ['nullable', 'integer', 'exists:employees,id'],
+            'from' => ['nullable', 'date'],
+            'to' => ['nullable', 'date', 'after_or_equal:from'],
+        ], [], [
+            'employee_id' => 'الموظف',
+            'from' => 'من تاريخ',
+            'to' => 'إلى تاريخ',
+        ]);
+
+        return response()->json([
+            'data' => $this->employeeExpenses->report(
+                isset($validated['employee_id']) ? (int) $validated['employee_id'] : null,
+                $validated['from'] ?? null,
+                $validated['to'] ?? null,
+                (bool) $request->user()?->hasPermission('contracts.view'),
+            ),
+        ]);
     }
 
     /**

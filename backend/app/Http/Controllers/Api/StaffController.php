@@ -4,10 +4,14 @@ namespace App\Http\Controllers\Api;
 
 use App\Http\Controllers\Controller;
 use App\Models\Employee;
+use App\Models\Permission;
+use App\Models\Role;
 use App\Models\User;
 use App\Services\Access\RoleAssignmentGuard;
 use App\Support\AuthSession;
 use App\Support\PaginationInput;
+use App\Support\PermissionCatalog;
+use App\Support\SmartSearch;
 use DomainException;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
@@ -21,10 +25,10 @@ class StaffController extends Controller
         // المديرون الأعلى لا يظهرون أبداً في قائمة الموظفين (حسابات نظام بلا employee_id).
         $staffScope = fn ($q) => $q->whereDoesntHave('role', fn ($r) => $r->where('name', 'super_admin'));
 
-        $q = User::query()->with(['role:id,name,label'])->tap($staffScope)->latest('id');
+        $q = User::query()->with(['role:id,name,label', 'directPermissions:id,key'])->tap($staffScope)->latest('id');
 
         if ($search = $request->string('search')->toString()) {
-            \App\Support\SmartSearch::constrain($q, ['name', 'email', 'phone'], $search);
+            SmartSearch::constrain($q, ['name', 'email', 'phone'], $search);
         }
 
         if ($request->filled('active')) {
@@ -70,6 +74,8 @@ class StaffController extends Controller
             'job_title' => ['nullable', 'string', 'max:120'],
             'hired_on' => ['nullable', 'date'],
             'base_salary' => ['nullable', 'integer', 'min:0'],
+            'direct_permission_keys' => ['sometimes', 'array'],
+            'direct_permission_keys.*' => ['string', 'max:120'],
         ], [
             'phone.required' => 'رقم الموبايل مطلوب.',
             'phone.unique' => 'رقم الموبايل مستخدم مسبقاً.',
@@ -88,14 +94,21 @@ class StaffController extends Controller
             'base_salary' => 'الراتب الأساسي',
         ]);
 
+        PermissionCatalog::ensureSeeded();
+        $directKeys = isset($data['direct_permission_keys']) && is_array($data['direct_permission_keys'])
+            ? array_values(array_unique(array_filter($data['direct_permission_keys'], 'is_string')))
+            : [];
+
         try {
-            app(RoleAssignmentGuard::class)->assertCanAssignRole($request->user(), (int) $data['role_id']);
+            $guard = app(RoleAssignmentGuard::class);
+            $guard->assertCanAssignRole($request->user(), (int) $data['role_id']);
             $this->assertNotSuperAdminRoleId((int) $data['role_id']);
+            $guard->assertCanGrantDirectKeys($request->user(), $directKeys);
         } catch (DomainException $e) {
             return response()->json(['message' => $e->getMessage()], 403);
         }
 
-        $user = DB::transaction(function () use ($data) {
+        $user = DB::transaction(function () use ($data, $directKeys) {
             $employeeId = $data['employee_id'] ?? null;
 
             if (! empty($data['create_employee']) && ! $employeeId) {
@@ -113,7 +126,7 @@ class StaffController extends Controller
                 ? trim($data['email'])
                 : null;
 
-            return User::query()->create([
+            $created = User::query()->create([
                 'name' => $data['name'],
                 'email' => $email,
                 'phone' => trim((string) $data['phone']),
@@ -122,7 +135,14 @@ class StaffController extends Controller
                 'employee_id' => $employeeId,
                 'is_active' => $data['is_active'] ?? true,
                 'session_minutes' => $data['session_minutes'] ?? null,
-            ])->load('role:id,name,label');
+            ]);
+
+            if ($directKeys !== []) {
+                $permIds = Permission::query()->whereIn('key', $directKeys)->pluck('id')->all();
+                $created->directPermissions()->sync($permIds);
+            }
+
+            return $created->load(['role:id,name,label', 'directPermissions:id,key']);
         });
 
         return response()->json([
@@ -146,6 +166,8 @@ class StaffController extends Controller
             'employee_id' => ['nullable', 'exists:employees,id'],
             'is_active' => ['sometimes', 'boolean'],
             'session_minutes' => ['nullable', 'integer', 'min:'.AuthSession::MIN_MINUTES, 'max:'.AuthSession::MAX_MINUTES],
+            'direct_permission_keys' => ['sometimes', 'array'],
+            'direct_permission_keys.*' => ['string', 'max:120'],
         ], [
             'phone.required' => 'رقم الموبايل مطلوب.',
             'phone.unique' => 'رقم الموبايل مستخدم مسبقاً.',
@@ -174,6 +196,16 @@ class StaffController extends Controller
             $data['phone'] = trim((string) $data['phone']);
         }
 
+        $hasDirectPerms = array_key_exists('direct_permission_keys', $data);
+        $directKeys = $hasDirectPerms && is_array($data['direct_permission_keys'])
+            ? array_values(array_unique(array_filter($data['direct_permission_keys'], 'is_string')))
+            : [];
+        unset($data['direct_permission_keys']);
+
+        if ($hasDirectPerms) {
+            PermissionCatalog::ensureSeeded();
+        }
+
         try {
             $this->assertCanMutateStaffUser($actor, $user, $data);
             $guard = app(RoleAssignmentGuard::class);
@@ -182,19 +214,28 @@ class StaffController extends Controller
                 $guard->assertCanAssignRole($actor, (int) $data['role_id']);
                 $this->assertNotSuperAdminRoleId((int) $data['role_id']);
             }
+            if ($hasDirectPerms) {
+                $guard->assertCanGrantDirectKeys($actor, $directKeys);
+            }
         } catch (DomainException $e) {
             return response()->json(['message' => $e->getMessage()], 403);
         }
 
         $wasActive = (bool) $user->is_active;
         $user->update($data);
+        if ($hasDirectPerms) {
+            $permIds = $directKeys !== []
+                ? Permission::query()->whereIn('key', $directKeys)->pluck('id')->all()
+                : [];
+            $user->directPermissions()->sync($permIds);
+        }
         $user->refresh();
         if ($wasActive && ! $user->is_active) {
             $user->tokens()->delete();
         }
 
         return response()->json([
-            'data' => $this->present($user->fresh()->load('role:id,name,label')),
+            'data' => $this->present($user->fresh()->load(['role:id,name,label', 'directPermissions:id,key'])),
             'message' => array_key_exists('password', $data) && count($data) === 1
                 ? 'تم تحديث كلمة المرور.'
                 : 'تم تحديث الموظف.',
@@ -263,7 +304,7 @@ class StaffController extends Controller
 
     private function assertNotSuperAdminRoleId(int $roleId): void
     {
-        $role = \App\Models\Role::query()->find($roleId);
+        $role = Role::query()->find($roleId);
         if ($role?->name === 'super_admin') {
             throw new DomainException('لا يُنشأ ولا يُمنح دور المدير الأعلى من شاشة الموظفين.');
         }
@@ -271,6 +312,8 @@ class StaffController extends Controller
 
     private function present(User $user): array
     {
+        $user->loadMissing('directPermissions:id,key');
+
         return [
             'id' => $user->id,
             'name' => $user->name,
@@ -282,6 +325,7 @@ class StaffController extends Controller
                 'name' => $user->role->name,
                 'label' => $user->role->label,
             ] : null,
+            'direct_permission_keys' => $user->directPermissions->pluck('key')->values()->all(),
             'employee_id' => $user->employee_id,
             'is_active' => (bool) $user->is_active,
             'session_minutes' => $user->session_minutes,

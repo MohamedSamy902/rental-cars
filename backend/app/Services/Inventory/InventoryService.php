@@ -4,17 +4,19 @@ namespace App\Services\Inventory;
 
 use App\Models\InventoryBatch;
 use App\Models\InventoryItem;
-use App\Models\PettyCashAccount;
-use App\Models\PettyCashMovement;
 use App\Services\Accounting\AccountingService;
-use App\Support\PettyCashSpendGuard;
+use App\Services\Operations\PettyCashService;
+use App\Support\SmartSearch;
 use DomainException;
 use Illuminate\Contracts\Pagination\LengthAwarePaginator;
 use Illuminate\Support\Facades\DB;
 
 class InventoryService
 {
-    public function __construct(private readonly AccountingService $accounting) {}
+    public function __construct(
+        private readonly AccountingService $accounting,
+        private readonly PettyCashService $pettyCash,
+    ) {}
 
     /**
      * إنشاء صنف؛ إن وُجدت كمية افتتاحية تُنشأ دفعة إدخال في نفس المعاملة.
@@ -144,9 +146,6 @@ class InventoryService
             if ($fromPetty && $employeeId < 1) {
                 throw new DomainException('شراء المخزون من العهدة يتطلب تحديد الموظف صاحب العهدة.');
             }
-            if ($fromPetty) {
-                PettyCashSpendGuard::assertMayChargeByUserId($userId, $employeeId);
-            }
 
             $batch = InventoryBatch::query()->create([
                 ...$data,
@@ -159,25 +158,17 @@ class InventoryService
             if ($total > 0) {
                 $day = $batch->received_on?->toDateString() ?? now()->toDateString();
                 if ($fromPetty) {
-                    $account = PettyCashAccount::query()
-                        ->where('employee_id', $employeeId)
-                        ->lockForUpdate()
-                        ->first();
-                    if (! $account) {
-                        throw new DomainException('لا توجد عهدة نشطة لهذا الموظف.');
-                    }
-                    if ((int) $account->balance < $total) {
-                        throw new DomainException('رصيد العهدة غير كافٍ لشراء المخزون.');
-                    }
-                    $account->update(['balance' => (int) $account->balance - $total]);
-                    PettyCashMovement::query()->create([
-                        'petty_cash_account_id' => $account->id,
-                        'type' => 'spend',
-                        'amount' => $total,
-                        'moved_on' => $day,
-                        'performed_by' => $userId,
-                        'notes' => 'شراء مخزون دفعة #'.$batch->id,
-                    ]);
+                    $this->pettyCash->debit(
+                        $employeeId,
+                        $total,
+                        $day,
+                        'شراء مخزون دفعة #'.$batch->id,
+                        $userId,
+                        'inventory_batch',
+                        null,
+                        null,
+                        'رصيد العهدة غير كافٍ لشراء المخزون.',
+                    );
                 }
                 $this->accounting->postInventoryReceipt(
                     'inventory_receipt:'.$batch->id,
@@ -204,7 +195,7 @@ class InventoryService
     {
         $q = InventoryItem::query()->with('batches')->latest('id');
         if ($search !== null && trim($search) !== '') {
-            \App\Support\SmartSearch::constrain($q, ['name', 'code', 'category'], $search);
+            SmartSearch::constrain($q, ['name', 'code', 'category'], $search);
         }
         $rows = $q->paginate($perPage, ['*'], 'page', $page);
         $rows->setCollection($rows->getCollection()->map(fn (InventoryItem $item) => $this->presentItem($item)));

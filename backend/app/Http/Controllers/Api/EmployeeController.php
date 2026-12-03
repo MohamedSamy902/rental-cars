@@ -10,6 +10,7 @@ use App\Models\PettyCashAccount;
 use App\Models\SalaryAdvance;
 use App\Models\User;
 use App\Support\PaginationInput;
+use App\Support\SmartSearch;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 
@@ -20,7 +21,7 @@ class EmployeeController extends Controller
         $q = Employee::query()->latest('id');
 
         if ($search = $request->string('search')->toString()) {
-            \App\Support\SmartSearch::constrain($q, ['name', 'job_title'], $search);
+            SmartSearch::constrain($q, ['name', 'job_title'], $search);
         }
 
         if ($status = $request->string('status')->toString()) {
@@ -52,7 +53,7 @@ class EmployeeController extends Controller
     public function show(Request $request, Employee $employee): JsonResponse
     {
         $user = User::query()
-            ->with(['role:id,name,label', 'role.permissions:id,key,label,module'])
+            ->with(['role:id,name,label', 'role.permissions:id,key,label,module', 'directPermissions:id,key,label,module'])
             ->where('employee_id', $employee->id)
             ->first();
 
@@ -121,6 +122,7 @@ class EmployeeController extends Controller
                     'email' => $user->email,
                     'phone' => $user->phone,
                     'is_active' => $user->is_active,
+                    'direct_permission_keys' => $user->directPermissions->pluck('key')->values()->all(),
                     'role' => $user->role ? [
                         'id' => $user->role->id,
                         'name' => $user->role->name,
