@@ -306,8 +306,8 @@ export function ContractActionSheet({ action, selected, vehicles, saving, form, 
           >
             <strong>
               {timing.state === 'late'
-                ? `استلام متأخر — بعد النهاية المخططة بـ ${timing.label}`
-                : `استلام مبكر — قبل النهاية المخططة بـ ${timing.label}`}
+                ? `استلام متأخر — مدة التأخير ${timing.label}`
+                : `استلام مبكر — قبل النهاية المخططة (المتبقي ${timing.label})`}
             </strong>
             <span className="muted">
               النهاية المخططة {selected ? formatDateTime(selected.planned_ends_at) : ''} · وقت الاستلام الآن {formatDateTime(new Date().toISOString())}

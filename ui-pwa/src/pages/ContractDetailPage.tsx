@@ -135,10 +135,10 @@ export function ContractDetailPage() {
       }
       const base = `النهاية المخططة ${formatDateTime(row.planned_ends_at)} · وقت الاستلام الفعلي ${formatDateTime(row.actual_ends_at)}`
       return t.state === 'early'
-        ? { tone: 'ok', title: `استلام مبكر — قبل الموعد بـ ${t.label}`, detail: base }
+        ? { tone: 'ok', title: `استلام مبكر — قبل الموعد المخطط (المتبقي ${t.label})`, detail: base }
         : {
             tone: 'late',
-            title: `استلام متأخر — بعد الموعد بـ ${t.label}`,
+            title: `استلام متأخر — مدة التأخير ${t.label}`,
             detail: `${base}${(row.late_fee_amount ?? 0) > 0 ? ` · رسوم التأخير المعتمدة ${formatMoney(row.late_fee_amount || 0)}` : ''}`,
           }
     }
@@ -147,7 +147,7 @@ export function ContractDetailPage() {
       if (t?.state === 'late') {
         return {
           tone: 'late',
-          title: `متأخر عن موعد التسليم بـ ${t.label}`,
+          title: `متأخر عن موعد الاستلام — مدة التأخير ${t.label}`,
           detail: `النهاية المخططة ${formatDateTime(row.planned_ends_at)} — عند الاستلام تُحدَّد رسوم التأخير يدوياً.`,
         }
       }
