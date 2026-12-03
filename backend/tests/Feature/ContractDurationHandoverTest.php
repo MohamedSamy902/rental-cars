@@ -174,6 +174,71 @@ class ContractDurationHandoverTest extends TestCase
         $this->assertSame(3000, (int) $contract->final_total);
     }
 
+    public function test_early_return_rent_override_partial_amount(): void
+    {
+        Carbon::setTestNow('2026-12-01 09:00:00');
+        $id = $this->createByDuration(30, '2026-12-01');
+        Carbon::setTestNow('2026-12-01 10:00:00');
+        $this->handover($id);
+
+        // استلام بعد 26 يوماً بالضبط — مبلغ يدوي جزئي بين إجمالي الحجز وإيجار الاستخدام
+        Carbon::setTestNow('2026-12-27 10:00:00');
+        $this->postJson("/api/contracts/{$id}/return", [
+            'odometer_in' => 1100,
+            'period_rent_amount' => 28500,
+        ])->assertOk();
+
+        $contract = Contract::query()->findOrFail($id);
+        $this->assertSame(26, (int) $contract->approved_days);
+        $this->assertSame(28500, (int) $contract->period_rent);
+        $this->assertSame(28500, (int) $contract->final_total);
+        $this->assertSame(0, (int) $contract->tagged_late_days);
+    }
+
+    public function test_early_return_rent_override_full_total(): void
+    {
+        Carbon::setTestNow('2026-12-01 09:00:00');
+        $id = $this->createByDuration(30, '2026-12-01');
+        Carbon::setTestNow('2026-12-01 10:00:00');
+        $this->handover($id);
+
+        // حساب إجمالي الحجز الكامل كما يحسبه السيرفس (شريحة حسب المدة)
+        $total = app(ContractPricingService::class)->periodRent(
+            30,
+            app(ContractPricingService::class)->resolveRentBasisFromDays(30),
+            1000,
+        );
+
+        Carbon::setTestNow('2026-12-16 10:00:00');
+        $this->postJson("/api/contracts/{$id}/return", [
+            'odometer_in' => 1100,
+            'period_rent_amount' => $total,
+        ])->assertOk();
+
+        $contract = Contract::query()->findOrFail($id);
+        $this->assertSame(15, (int) $contract->approved_days);
+        $this->assertSame($total, (int) $contract->period_rent);
+        $this->assertSame($total, (int) $contract->final_total);
+    }
+
+    public function test_early_return_rent_override_zero(): void
+    {
+        Carbon::setTestNow('2026-12-01 09:00:00');
+        $id = $this->createByDuration(5, '2026-12-01');
+        Carbon::setTestNow('2026-12-01 10:00:00');
+        $this->handover($id);
+
+        Carbon::setTestNow('2026-12-03 10:00:00');
+        $this->postJson("/api/contracts/{$id}/return", [
+            'odometer_in' => 1100,
+            'period_rent_amount' => 0,
+        ])->assertOk();
+
+        $contract = Contract::query()->findOrFail($id);
+        $this->assertSame(0, (int) $contract->period_rent);
+        $this->assertSame(0, (int) $contract->final_total);
+    }
+
     public function test_late_return_default_late_fee_is_late_days_times_rate(): void
     {
         Carbon::setTestNow('2026-12-01 09:00:00');

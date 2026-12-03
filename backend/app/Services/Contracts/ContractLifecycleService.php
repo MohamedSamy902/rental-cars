@@ -884,8 +884,9 @@ class ContractLifecycleService
         array $inspection = [],
         ?int $excessKmAmountOverride = null,
         ?int $lateFeeOverride = null,
+        ?int $periodRentAmountOverride = null,
     ): Contract {
-        return DB::transaction(function () use ($contract, $odometerIn, $returnedAt, $userId, $damageFee, $inspection, $excessKmAmountOverride, $lateFeeOverride) {
+        return DB::transaction(function () use ($contract, $odometerIn, $returnedAt, $userId, $damageFee, $inspection, $excessKmAmountOverride, $lateFeeOverride, $periodRentAmountOverride) {
             /** @var Contract $locked */
             $locked = Contract::query()->whereKey($contract->id)->lockForUpdate()->firstOrFail();
             if ($locked->status !== 'active') {
@@ -945,6 +946,12 @@ class ContractLifecycleService
                 $locked->frozen_half_monthly_rate !== null ? (int) $locked->frozen_half_monthly_rate : null,
                 $locked->frozen_monthly_rate !== null ? (int) $locked->frozen_monthly_rate : null,
             );
+            // عقود المدة من التسليم: «إيجار المدة النهائي» يدوي بالكامل — يقبل الإجمالي المثبّت
+            // (عدد أيام الحجز) أو ما يقابل أيام الاستخدام أو أي مبلغ بينهما/خارجها بلا تقييد بأيام كاملة.
+            // أيام الإغلاق والكيلومترات المسموحة تظل على أيام الاستخدام الفعلية.
+            if ($dayBasis === ContractPricingService::DAY_BASIS_HANDOVER_24H && $periodRentAmountOverride !== null) {
+                $periodRent = max(0, $periodRentAmountOverride);
+            }
             $locked->rent_basis = $rentBasis;
             $allowed = $this->pricing->allowedKilometers((int) $locked->frozen_daily_km_allowance, $billableDays);
             $driven = $this->accumulatedDrivenKm($locked, $odometerIn);

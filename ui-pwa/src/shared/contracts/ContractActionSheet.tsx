@@ -1,4 +1,4 @@
-import { useEffect, useMemo } from 'react'
+import { useEffect, useMemo, useRef } from 'react'
 import {
   Button, Sheet, TextField, SelectField, NumberField, MoneyField, TextAreaField, MediaUpload, DateField,
 } from '@/shared/ui'
@@ -14,7 +14,7 @@ import {
   unitRateForBasis,
 } from './extendPricing'
 import { estimateReturnExcess, excessPreviewHint } from './returnExcessPreview'
-import { isHandoverBasis, returnTiming } from './contractTiming'
+import { isHandoverBasis, returnTiming, startedUsageDays } from './contractTiming'
 
 type Form = {
   odometer_out: string
@@ -22,6 +22,7 @@ type Form = {
   damage_fee: string
   excess_km_amount: string
   late_fee_amount: string
+  period_rent_amount: string
   reason: string
   planned_ends_at: string
   extension_days: string
@@ -52,7 +53,13 @@ type Props = {
 }
 
 export function ContractActionSheet({ action, selected, vehicles, saving, form, onChange, onConfirm, onClose }: Props) {
-  const patch = (partial: Partial<Form>) => onChange({ ...form, ...partial })
+  const formRef = useRef(form)
+  formRef.current = form
+  // يقرأ من أحدث form حتى لا تمحو تعبئة تأثير لاحقاً قيمة كتبها تأثير سابق في نفس الدفعة
+  const patch = (partial: Partial<Form>) => {
+    formRef.current = { ...formRef.current, ...partial }
+    onChange(formRef.current)
+  }
   const estimatedTotal = selected
     ? Math.max(
         0,
@@ -122,6 +129,19 @@ export function ContractActionSheet({ action, selected, vehicles, saving, form, 
     return returnTiming(selected.planned_ends_at, null)
   }, [action, selected])
   const handoverContract = isHandoverBasis(selected?.rental_day_basis)
+  const bookedDays = Math.max(1, Math.floor(Number(selected?.booked_days || selected?.approved_days || 1)))
+  const usageDays = handoverContract && selected ? startedUsageDays(selected.starts_at, bookedDays, selected.planned_ends_at) : 0
+  const frozenTotal = Math.max(0, Math.round(Number(selected?.period_rent || 0))) || (handoverContract && selected
+    ? estimatePeriodRentWithBasis(
+        bookedDays,
+        selected.rent_basis === 'half_monthly' || selected.rent_basis === 'monthly'
+          ? selected.rent_basis
+          : resolveBasisAfterExtension(selected.rent_basis, bookedDays, bookedDays),
+        selected.frozen_daily_rate || 0,
+        selected.frozen_half_monthly_rate,
+        selected.frozen_monthly_rate,
+      )
+    : 0)
   const suggestedLateFee = timing?.state === 'late' && handoverContract
     ? timing.lateStartedDays * Math.max(0, Math.floor(Number(selected?.frozen_daily_rate || 0)))
     : 0
@@ -132,6 +152,13 @@ export function ContractActionSheet({ action, selected, vehicles, saving, form, 
     patch({ late_fee_amount: String(suggestedLateFee) })
     // eslint-disable-next-line react-hooks/exhaustive-deps -- تعبئة أولية فقط عند فراغ الحقل
   }, [action, timing, handoverContract, suggestedLateFee, form.late_fee_amount])
+
+  useEffect(() => {
+    if (action !== 'return' || !handoverContract) return
+    if (form.period_rent_amount !== '' || frozenTotal <= 0) return
+    patch({ period_rent_amount: String(frozenTotal) })
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- تعبئة أولية بإجمالي العقد
+  }, [action, handoverContract, frozenTotal, form.period_rent_amount])
 
   // أول تقدير يملأ الحقل إن كان فارغاً؛ تعديل العداد لاحقاً يحدّثه عبر onChange العداد.
   useEffect(() => {
@@ -311,9 +338,17 @@ export function ContractActionSheet({ action, selected, vehicles, saving, form, 
             </strong>
             <span className="muted">
               النهاية المخططة {selected ? formatDateTime(selected.planned_ends_at) : ''} · وقت الاستلام الآن {formatDateTime(new Date().toISOString())}
-              {timing.state === 'early' && handoverContract ? ' — يُحاسب كل ٢٤ ساعة مبدوءة يوماً فقط.' : ''}
+              {timing.state === 'early' && handoverContract ? ' — إيجار المدة في الخانة التالية قابل للتعديل.' : ''}
             </span>
           </div>
+        ) : null}
+        {action === 'return' && handoverContract ? (
+          <MoneyField
+            label="إيجار المدة النهائي"
+            value={form.period_rent_amount}
+            onChange={(e) => patch({ period_rent_amount: e.target.value })}
+            hint={`إجمالي مبلغ العقد (${formatNumber(bookedDays)} يوم): ${formatMoney(frozenTotal)} — أيام الاستخدام: ${formatNumber(usageDays)} يوم. الرقم هنا هو إجمالي إيجار المدة النهائي؛ خليه زي ما هو (الإجمالي الكامل) أو نزّله لما يقابل أيام الاستخدام أو أي مبلغ تريده — مش لازم يكون مقابل أيام كاملة.`}
+          />
         ) : null}
         {action === 'return' && handoverContract && timing?.state === 'late' ? (
           <MoneyField

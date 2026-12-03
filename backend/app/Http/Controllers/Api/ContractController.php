@@ -591,6 +591,7 @@ class ContractController extends Controller
             'damage_fee' => ['nullable', 'integer', 'min:0'],
             'excess_km_amount' => ['nullable', 'integer', 'min:0'],
             'late_fee_amount' => ['nullable', 'integer', 'min:0'],
+            'period_rent_amount' => ['nullable', 'integer', 'min:0'],
             'notes' => ['nullable', 'string'],
             'signature_data' => ['nullable', 'string'],
             'accessories' => ['nullable', 'array'],
@@ -605,6 +606,7 @@ class ContractController extends Controller
             'odometer_in' => 'عداد العودة',
             'excess_km_amount' => 'رسوم كيلو الزيادة',
             'late_fee_amount' => 'رسوم التأخير',
+            'period_rent_amount' => 'إيجار المدة النهائي',
         ]);
 
         $returnedAt = isset($data['returned_at']) ? new \DateTimeImmutable($data['returned_at']) : null;
@@ -614,6 +616,10 @@ class ContractController extends Controller
 
         $lateFeeOverride = array_key_exists('late_fee_amount', $data) && $data['late_fee_amount'] !== null
             ? (int) $data['late_fee_amount']
+            : null;
+
+        $periodRentOverride = array_key_exists('period_rent_amount', $data) && $data['period_rent_amount'] !== null
+            ? (int) $data['period_rent_amount']
             : null;
 
         try {
@@ -626,6 +632,7 @@ class ContractController extends Controller
                 $data,
                 $excessOverride,
                 $lateFeeOverride,
+                $periodRentOverride,
             );
         } catch (DomainException $e) {
             return response()->json(['message' => $e->getMessage()], 422);

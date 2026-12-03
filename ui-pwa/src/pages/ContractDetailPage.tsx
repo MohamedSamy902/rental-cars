@@ -375,10 +375,15 @@ export function ContractDetailPage() {
             ...(handoverBasis && (row.booked_days ?? 0) > 0
               ? [{ label: 'أيام الحجز (٢٤ ساعة لكل يوم)', value: formatNumber(row.booked_days || 0) }]
               : []),
-            {
-              label: 'أيام معتمدة',
-              value: row.approved_days != null ? formatNumber(row.approved_days) : '—',
-            },
+            handoverBasis
+              ? {
+                  label: 'أيام الاستخدام الفعلية',
+                  value: row.approved_days != null ? formatNumber(row.approved_days) : '—',
+                }
+              : {
+                  label: 'أيام معتمدة',
+                  value: row.approved_days != null ? formatNumber(row.approved_days) : '—',
+                },
             {
               label: 'تمديدات',
               value: extensions.length > 0 ? `${formatNumber(extensions.length)} تمديد` : 'لا يوجد',

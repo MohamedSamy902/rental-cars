@@ -12,6 +12,24 @@ export type ReturnTiming = {
   label: string
 }
 
+/** أيام الاستخدام المبدوءة (كل ٢٤ ساعة يوم) من البداية حتى الآن/وقت الاستلام — سقفها أيام الحجز. */
+export function startedUsageDays(
+  startsAt: string,
+  bookedDays: number,
+  plannedEndsAt?: string | null,
+  returnedAt: string | Date | null | undefined = null,
+): number {
+  const booked = Math.max(1, Math.floor(Number(bookedDays) || 1))
+  const start = new Date(startsAt).getTime()
+  const at = (returnedAt ? new Date(returnedAt) : new Date()).getTime()
+  if (!Number.isFinite(start) || !Number.isFinite(at) || at <= start) return Math.min(booked, 1)
+  if (plannedEndsAt) {
+    const planned = new Date(plannedEndsAt).getTime()
+    if (Number.isFinite(planned) && at > planned) return booked
+  }
+  return Math.min(booked, Math.max(1, Math.ceil((at - start) / 86_400_000)))
+}
+
 export function isHandoverBasis(basis?: string | null): boolean {
   return basis === HANDOVER_BASIS
 }
