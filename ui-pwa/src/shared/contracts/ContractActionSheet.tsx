@@ -346,6 +346,29 @@ export function ContractActionSheet({ action, selected, vehicles, saving, form, 
             </span>
           </div>
         ) : null}
+        {action === 'return' && selected?.ledger ? (
+          <div
+            className="rpm-due-banner"
+            role="status"
+            style={{
+              gridColumn: '1 / -1',
+              padding: '0.85rem 1rem',
+              borderRadius: 'var(--radius-sm, 12px)',
+              border: '1px solid var(--border)',
+              display: 'grid',
+              gap: '0.25rem',
+            }}
+          >
+            <strong>
+              مدفوع سابقاً {formatMoney(selected.ledger.paid)} · متبقي {formatMoney(selected.ledger.balance)} · إجمالي العقد {formatMoney(selected.ledger.contract_total)}
+            </strong>
+            <span className="muted">
+              {selected.ledger.balance > 0
+                ? `يوجد مبلغ متبقي على العميل${selected.balance_due_on ? ` · استحقاق ${formatDate(selected.balance_due_on)}` : ''} — إن ثبّتَّ إيجار المدة النهائي كما هو يظل المتبقي مطلوباً بعد الاستلام (يُحصَّل من «تحصيل»). نزّل الخانة بما يقابل أيام الاستخدام إن أردت تثبيت الإجمالي النهائي على الفعلي.`
+                : 'مسدد بالكامل — لا يوجد متبقي على العميل.'}
+            </span>
+          </div>
+        ) : null}
         {action === 'return' && handoverContract ? (
           <MoneyField
             label="إيجار المدة النهائي"
