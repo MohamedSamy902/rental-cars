@@ -371,6 +371,11 @@ export function ContractActionSheet({ action, selected, vehicles, saving, form, 
               النهاية المخططة {selected ? formatDateTime(selected.planned_ends_at) : ''} · وقت الاستلام الآن {formatDateTime(new Date().toISOString())}
               {timing.state === 'early' && handoverContract ? ' — إيجار المدة في الخانة التالية قابل للتعديل.' : ''}
             </span>
+            {timing.state === 'late' && !handoverContract ? (
+              <span className="muted">
+                أيام التأخير تُضاف إلى مدة الإيجار فيُعاد حساب إجمالي العقد عند التأكيد — الأرقام بالأسفل قبل احتساب أيام التأخير.
+              </span>
+            ) : null}
           </div>
         ) : null}
         {action === 'return' && selected?.ledger ? (
