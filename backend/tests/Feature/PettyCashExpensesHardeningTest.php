@@ -524,4 +524,32 @@ class PettyCashExpensesHardeningTest extends TestCase
         $expList->assertJsonPath('summary.total', 110)
             ->assertJsonPath('summary.count', 2);
     }
+
+    public function test_7_petty_cash_has_no_ceiling_even_with_legacy_limit_amount(): void
+    {
+        $legacyAccount = PettyCashAccount::query()->create([
+            'employee_id' => $this->haitham->id,
+            'limit_amount' => 4000,
+            'balance' => 1900,
+            'is_active' => true,
+        ]);
+
+        // Admin topup exceeding legacy limit_amount succeeds cleanly (1900 + 13000 = 14900)
+        Sanctum::actingAs($this->admin);
+        $this->postJson("/api/petty-cash/{$legacyAccount->id}/move", [
+            'type' => 'topup',
+            'amount' => 13000,
+            'notes' => 'تغذية بلا حد',
+        ])->assertOk()
+            ->assertJsonPath('data.account.balance', 14900);
+
+        // Employee self-topup also succeeds without any limit ceiling (14900 + 10000 = 24900)
+        $haithamUser = $this->makeUser('هيثم', $this->haitham->id, [], ['petty_cash.self_topup']);
+        Sanctum::actingAs($haithamUser);
+        $this->postJson('/api/petty-cash/self-topup', [
+            'amount' => 10000,
+            'notes' => 'عهدة إضافية بلا حد',
+        ])->assertCreated()
+            ->assertJsonPath('data.account.balance', 24900);
+    }
 }

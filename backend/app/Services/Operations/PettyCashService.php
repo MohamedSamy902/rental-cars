@@ -169,9 +169,6 @@ class PettyCashService
                 $opening = $this->resolveOpeningBalanceForWrite($existing);
                 $beforeBalance = $this->calculateBalanceFromDb($existing->id, $opening);
                 $nextLimit = $limitAmount !== null ? $limitAmount : (int) $existing->limit_amount;
-                if ($amount > 0 && $nextLimit > 0 && $beforeBalance + $amount > $nextLimit) {
-                    throw new DomainException('التغذية تتجاوز حد العهدة ('.$nextLimit.')');
-                }
 
                 $movement = null;
                 if ($amount > 0) {
@@ -363,10 +360,6 @@ class PettyCashService
 
             $expectedAfter = $beforeBalance;
             if ($type === 'topup') {
-                $limit = (int) $locked->limit_amount;
-                if ($limit > 0 && $beforeBalance + $amount > $limit) {
-                    throw new DomainException('التغذية تتجاوز حد العهدة ('.$limit.')');
-                }
                 $expectedAfter = $beforeBalance + $amount;
             } elseif ($type === 'return') {
                 if ($amount > $beforeBalance) {
