@@ -61,6 +61,25 @@ class ContractLifecycleService
         return $this->pricing->normalizeDayBasis($contract?->rental_day_basis);
     }
 
+    private function normalizeBookedDays(mixed $value): ?int
+    {
+        if ($value === null || $value === '') {
+            return null;
+        }
+        $days = (int) $value;
+        if ($days < 1 || $days > 3650) {
+            throw new DomainException('عدد الأيام يجب أن يكون بين ١ و ٣٦٥٠.');
+        }
+
+        return $days;
+    }
+
+    /** نهاية متوقعة = البداية + عدد الأيام (نفس الساعة الجدارية، ٢٤ ساعة لكل يوم). */
+    private function plannedEndFromDuration(mixed $startsAt, int $days): Carbon
+    {
+        return Carbon::parse($startsAt)->addDays($days);
+    }
+
     /**
      * @param  array<string, mixed>  $data
      */
@@ -70,6 +89,11 @@ class ContractLifecycleService
         unset($allowPriceOverride);
 
         return DB::transaction(function () use ($data, $userId) {
+            $bookedDays = $this->normalizeBookedDays($data['duration_days'] ?? null);
+            if ($bookedDays !== null) {
+                $data['planned_ends_at'] = $this->plannedEndFromDuration($data['starts_at'], $bookedDays);
+            }
+
             /** @var Vehicle $vehicle */
             $vehicle = Vehicle::query()->whereKey($data['vehicle_id'])->lockForUpdate()->firstOrFail();
             if (! $vehicle->is_active) {
@@ -127,8 +151,10 @@ class ContractLifecycleService
                 : ($vehicle->monthly_rate !== null
                     ? (int) $vehicle->monthly_rate
                     : (int) round($dailyRate * $monthlyFactor));
-            $dayBasis = ContractPricingService::DAY_BASIS_CALENDAR;
-            $plannedDays = $this->pricing->countRentalDays(
+            $dayBasis = $bookedDays !== null
+                ? ContractPricingService::DAY_BASIS_HANDOVER_24H
+                : ContractPricingService::DAY_BASIS_CALENDAR;
+            $plannedDays = $bookedDays ?? $this->pricing->countRentalDays(
                 Carbon::parse($data['starts_at']),
                 Carbon::parse($data['planned_ends_at']),
                 $this->fractionDayThreshold(),
@@ -178,6 +204,7 @@ class ContractLifecycleService
                 'planned_ends_at' => $data['planned_ends_at'],
                 'min_days' => $data['min_days'] ?? null,
                 'rental_day_basis' => $dayBasis,
+                'booked_days' => $bookedDays,
                 'frozen_daily_rate' => $dailyRate,
                 'rent_basis' => $rentBasis,
                 'frozen_half_monthly_rate' => $halfMonthlyRate,
@@ -397,6 +424,15 @@ class ContractLifecycleService
             $vehicleId = (int) ($data['vehicle_id'] ?? $locked->vehicle_id);
             $startsAt = (string) ($data['starts_at'] ?? $locked->starts_at);
             $endsAt = (string) ($data['planned_ends_at'] ?? $locked->planned_ends_at);
+            $isHandoverBasis = $this->dayBasisFor($locked) === ContractPricingService::DAY_BASIS_HANDOVER_24H;
+            $bookedDays = $isHandoverBasis
+                ? ($this->normalizeBookedDays($data['duration_days'] ?? null) ?? (int) ($locked->booked_days ?? 0))
+                : null;
+            if ($isHandoverBasis && $bookedDays !== null && $bookedDays > 0) {
+                $endsAt = (string) $this->plannedEndFromDuration($startsAt, $bookedDays);
+            } else {
+                $bookedDays = null;
+            }
 
             /** @var Vehicle $vehicle */
             $vehicle = Vehicle::query()->whereKey($vehicleId)->lockForUpdate()->firstOrFail();
@@ -492,6 +528,7 @@ class ContractLifecycleService
                     : $locked->guarantor_customer_id,
                 'starts_at' => $startsAt,
                 'planned_ends_at' => $endsAt,
+                'booked_days' => $bookedDays ?? $locked->booked_days,
                 'min_days' => array_key_exists('min_days', $data) ? $data['min_days'] : $locked->min_days,
                 'frozen_daily_rate' => $dailyRate,
                 'rent_basis' => $rentBasis,
@@ -713,13 +750,41 @@ class ContractLifecycleService
                 throw new DomainException('لا يمكن التسليم: توجد حيازة نشطة أخرى على نفس العربية.');
             }
 
-            $this->assertNoOverlap(
-                (int) $locked->vehicle_id,
-                $locked->starts_at,
-                $locked->planned_ends_at,
-                $locked->id,
-                $sourceId,
-            );
+            $handoverAt = now();
+            $startsFromHandover = $sourceId === null
+                && $this->dayBasisFor($locked) === ContractPricingService::DAY_BASIS_HANDOVER_24H;
+
+            if ($startsFromHandover) {
+                $handoverDays = max(1, (int) ($locked->approved_days ?: $locked->booked_days ?: 1));
+                $handoverEnd = $handoverAt->copy()->addDays($handoverDays);
+                $this->assertOwnerAgreementCoversRental($vehicle, $handoverEnd);
+                try {
+                    $this->assertNoOverlap(
+                        (int) $locked->vehicle_id,
+                        $handoverAt,
+                        $handoverEnd,
+                        $locked->id,
+                    );
+                } catch (DomainException $e) {
+                    throw new DomainException(
+                        'لا يمكن التسليم الآن: المدة تُحسب من لحظة التسليم وتنتهي '.$handoverEnd->format('d/m/Y H:i').' وتتعارض مع حجز آخر. '.$e->getMessage()
+                    );
+                }
+                $locked->scheduled_starts_at = $locked->scheduled_starts_at ?? $locked->starts_at;
+                $locked->starts_at = $handoverAt;
+                $locked->planned_ends_at = $handoverEnd;
+            } else {
+                $this->assertNoOverlap(
+                    (int) $locked->vehicle_id,
+                    $locked->starts_at,
+                    $locked->planned_ends_at,
+                    $locked->id,
+                    $sourceId,
+                );
+                if ($locked->starts_at && $handoverAt->lt($locked->starts_at)) {
+                    $locked->starts_at = $handoverAt;
+                }
+            }
 
             if ($odometerOut < (int) $vehicle->odometer) {
                 throw new DomainException('عداد الخروج أقل من عداد العربية المسجّل.');
@@ -734,11 +799,6 @@ class ContractLifecycleService
                     'ok' => true,
                     'accessory_id' => $a['id'] ?? null,
                 ])->all();
-            }
-
-            $handoverAt = now();
-            if ($locked->starts_at && $handoverAt->lt($locked->starts_at)) {
-                $locked->starts_at = $handoverAt;
             }
 
             $this->inspections->record($locked->id, [
@@ -793,6 +853,8 @@ class ContractLifecycleService
                     'status' => 'active',
                     'odometer_out' => $odometerOut,
                     'plate' => $vehicle->plate,
+                    'handover_at' => $handoverAt->toIso8601String(),
+                    'planned_ends_at' => $locked->planned_ends_at?->toIso8601String(),
                 ],
             ]);
 
@@ -821,8 +883,9 @@ class ContractLifecycleService
         int $damageFee = 0,
         array $inspection = [],
         ?int $excessKmAmountOverride = null,
+        ?int $lateFeeOverride = null,
     ): Contract {
-        return DB::transaction(function () use ($contract, $odometerIn, $returnedAt, $userId, $damageFee, $inspection, $excessKmAmountOverride) {
+        return DB::transaction(function () use ($contract, $odometerIn, $returnedAt, $userId, $damageFee, $inspection, $excessKmAmountOverride, $lateFeeOverride) {
             /** @var Contract $locked */
             $locked = Contract::query()->whereKey($contract->id)->lockForUpdate()->firstOrFail();
             if ($locked->status !== 'active') {
@@ -847,15 +910,32 @@ class ContractLifecycleService
             $threshold = $this->fractionDayThreshold();
             $dayBasis = $this->dayBasisFor($locked);
             $end = $returnedAt ?? now();
-            $days = $this->pricing->countRentalDays($locked->starts_at, $end, $threshold, $dayBasis);
-            $minDays = (int) ($locked->frozen_min_days ?? $locked->min_days ?? 0);
-            $billableDays = max($days, $minDays);
-
             $plannedEnd = $locked->planned_ends_at;
-            $lateDays = 0;
-            if ($end > $plannedEnd) {
-                $lateDays = $this->pricing->countLateDays($plannedEnd, $end, $threshold, $dayBasis);
+            $minDays = (int) ($locked->frozen_min_days ?? $locked->min_days ?? 0);
+            $lateFeeAmount = 0;
+            $lateFeeApplied = false;
+
+            if ($dayBasis === ContractPricingService::DAY_BASIS_HANDOVER_24H) {
+                // مدة من لحظة التسليم: كل ٢٤ ساعة يوم. التأخير يُعرض بوضوح ورسومه تُحدَّد عند الاستلام.
+                $bookedDays = max(1, (int) ($locked->approved_days ?: $locked->booked_days ?: 1));
+                $lateDays = 0;
+                if ($end > $plannedEnd) {
+                    $days = $bookedDays;
+                    $lateDays = $this->pricing->countStartedDays($plannedEnd, $end);
+                    $suggestedLateFee = $lateDays * max(0, (int) $locked->frozen_daily_rate);
+                    $lateFeeAmount = $lateFeeOverride !== null ? max(0, $lateFeeOverride) : $suggestedLateFee;
+                    $lateFeeApplied = true;
+                } else {
+                    $days = min($bookedDays, max(1, $this->pricing->countStartedDays($locked->starts_at, $end)));
+                }
+            } else {
+                $days = $this->pricing->countRentalDays($locked->starts_at, $end, $threshold, $dayBasis);
+                $lateDays = 0;
+                if ($end > $plannedEnd) {
+                    $lateDays = $this->pricing->countLateDays($plannedEnd, $end, $threshold, $dayBasis);
+                }
             }
+            $billableDays = max($days, $minDays);
 
             $rentBasis = $this->pricing->resolveRentBasisFromDays($billableDays);
             $periodRent = $this->pricing->periodRent(
@@ -889,12 +969,21 @@ class ContractLifecycleService
                 'excess_km_fee' => $excessAmount,
                 'damage_fee' => $damageFee,
                 'operating_insurance_fee' => (int) ($locked->frozen_operating_insurance_fee ?? 0),
-                'other_fees' => (int) $locked->other_fees,
+                'other_fees' => (int) $locked->other_fees + $lateFeeAmount,
                 'delivery_service_fee' => (int) ($locked->delivery_service_fee ?? 0),
             ]);
             $finalInt = (int) round($final);
             if ($finalInt < 0) {
                 throw new DomainException('الخصم أكبر من إجمالي العقد.');
+            }
+
+            if ($lateFeeApplied) {
+                // رسوم التأخير تُثبَّت ضمن رسوم أخرى (حساب 4300) فتنعكس على الإجمالي والمحاسبة والفاتورة.
+                $note = 'رسوم تأخير '.$lateDays.' يوم';
+                $existingNote = trim((string) ($locked->other_fees_description ?? ''));
+                $locked->other_fees = (int) $locked->other_fees + $lateFeeAmount;
+                $locked->other_fees_description = $existingNote === '' ? $note : $existingNote.' · '.$note;
+                $locked->late_fee_amount = $lateFeeAmount;
             }
 
             $locked->fill([
@@ -1673,8 +1762,8 @@ class ContractLifecycleService
         // يُرفض فقط عند تداخل: بداية أو نهاية العقد الجديد داخل الحجر، أو الحجر بالكامل داخل النافذة الجديدة.
         // حجز يبدأ عند/بعد planned_ends_at مقبول — العربية ليست محجورة بعد النهاية المخططة.
         $q->whereIn('status', ['pending', 'approved', 'active'])
-            ->where('starts_at', '<', $endsAt)
-            ->where('planned_ends_at', '>', $startsAt);
+            ->where('starts_at', '<', Carbon::parse($endsAt)->toDateTimeString())
+            ->where('planned_ends_at', '>', Carbon::parse($startsAt)->toDateTimeString());
 
         $conflict = $q->first(['id', 'number']);
         if ($conflict) {

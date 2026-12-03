@@ -5,6 +5,7 @@ namespace App\Http\Requests;
 use App\Http\Requests\Concerns\NormalizesDigits;
 use App\Models\TenantSetting;
 use App\Models\Vehicle;
+use App\Support\DigitNormalizer;
 use App\Services\Contracts\ContractPricingService;
 use Carbon\Carbon;
 use Illuminate\Foundation\Http\FormRequest;
@@ -31,6 +32,7 @@ class StoreContractRequest extends FormRequest
             'guarantor_customer_id',
             'starts_at',
             'planned_ends_at',
+            'duration_days',
             'daily_rate',
             'daily_km_allowance',
             'excess_km_rate',
@@ -45,6 +47,24 @@ class StoreContractRequest extends FormRequest
             'extended_from_contract_id',
             'swapped_from_contract_id',
         ];
+    }
+
+    protected function prepareForValidation(): void
+    {
+        $this->merge(DigitNormalizer::fields($this->all(), $this->digitKeys()));
+
+        // عدد الأيام يحدد النهاية تلقائياً (البداية + N يوم، ٢٤ ساعة لكل يوم).
+        $days = $this->input('duration_days');
+        $starts = $this->input('starts_at');
+        if (is_numeric($days) && (int) $days >= 1 && (int) $days <= 3650 && is_string($starts) && $starts !== '') {
+            try {
+                $this->merge([
+                    'planned_ends_at' => Carbon::parse($starts)->addDays((int) $days)->format('Y-m-d H:i:s'),
+                ]);
+            } catch (\Throwable) {
+                // يُرفض starts_at بقاعدة date
+            }
+        }
     }
 
     /**
@@ -66,6 +86,7 @@ class StoreContractRequest extends FormRequest
                 Rule::exists('customers', 'id')->whereNull('deleted_at'),
             ],
             'starts_at' => ['required', 'date'],
+            'duration_days' => ['nullable', 'integer', 'min:1', 'max:3650'],
             'planned_ends_at' => ['required', 'date', 'after:starts_at', 'before:2100-01-01'],
             'daily_rate' => ['nullable', 'integer', 'min:0'],
             'half_monthly_rate' => ['nullable', 'integer', 'min:0'],
@@ -151,12 +172,15 @@ class StoreContractRequest extends FormRequest
             }
             // عقود جديدة = calendar_inclusive (مثل الواجهة وContractLifecycleService) — مش ceil(ثواني/٨٦٤٠٠).
             $pricing = app(ContractPricingService::class);
-            $days = $pricing->countRentalDays(
-                $a,
-                $b,
-                null,
-                ContractPricingService::DAY_BASIS_CALENDAR,
-            );
+            $durationDays = (int) $this->input('duration_days', 0);
+            $days = $durationDays >= 1
+                ? $durationDays
+                : $pricing->countRentalDays(
+                    $a,
+                    $b,
+                    null,
+                    ContractPricingService::DAY_BASIS_CALENDAR,
+                );
             if ($days < 1) {
                 return;
             }

@@ -141,7 +141,8 @@ class ContractController extends Controller
         $page = PaginationInput::page($request);
         $rows = $q->paginate($perPage, [
             'id', 'number', 'status', 'customer_id', 'vehicle_id', 'sales_user_id',
-            'starts_at', 'planned_ends_at', 'actual_ends_at', 'balance_due_on',
+            'starts_at', 'scheduled_starts_at', 'planned_ends_at', 'actual_ends_at', 'balance_due_on',
+            'rental_day_basis', 'booked_days', 'late_fee_amount', 'tagged_late_days',
             'frozen_daily_rate', 'frozen_half_monthly_rate', 'frozen_monthly_rate',
             'frozen_agreed_deposit', 'frozen_deposit_currency', 'rent_basis',
             'period_rent', 'final_total', 'approved_days',
@@ -187,8 +188,13 @@ class ContractController extends Controller
                 'number' => $c->number,
                 'status' => $c->status,
                 'starts_at' => $c->starts_at?->toIso8601String(),
+                'scheduled_starts_at' => $c->scheduled_starts_at?->toIso8601String(),
                 'planned_ends_at' => $c->planned_ends_at?->toIso8601String(),
                 'actual_ends_at' => $c->actual_ends_at?->toIso8601String(),
+                'rental_day_basis' => $c->rental_day_basis,
+                'booked_days' => $c->booked_days !== null ? (int) $c->booked_days : null,
+                'late_fee_amount' => $c->late_fee_amount !== null ? (int) $c->late_fee_amount : null,
+                'tagged_late_days' => $c->tagged_late_days !== null ? (int) $c->tagged_late_days : null,
                 'balance_due_on' => $c->balance_due_on?->toDateString(),
                 'frozen_daily_rate' => (int) $c->frozen_daily_rate,
                 'frozen_half_monthly_rate' => $c->frozen_half_monthly_rate !== null ? (int) $c->frozen_half_monthly_rate : null,
@@ -584,6 +590,7 @@ class ContractController extends Controller
             'returned_at' => ['nullable', 'date'],
             'damage_fee' => ['nullable', 'integer', 'min:0'],
             'excess_km_amount' => ['nullable', 'integer', 'min:0'],
+            'late_fee_amount' => ['nullable', 'integer', 'min:0'],
             'notes' => ['nullable', 'string'],
             'signature_data' => ['nullable', 'string'],
             'accessories' => ['nullable', 'array'],
@@ -597,11 +604,16 @@ class ContractController extends Controller
         ], [], [
             'odometer_in' => 'عداد العودة',
             'excess_km_amount' => 'رسوم كيلو الزيادة',
+            'late_fee_amount' => 'رسوم التأخير',
         ]);
 
         $returnedAt = isset($data['returned_at']) ? new \DateTimeImmutable($data['returned_at']) : null;
         $excessOverride = array_key_exists('excess_km_amount', $data)
             ? (int) $data['excess_km_amount']
+            : null;
+
+        $lateFeeOverride = array_key_exists('late_fee_amount', $data) && $data['late_fee_amount'] !== null
+            ? (int) $data['late_fee_amount']
             : null;
 
         try {
@@ -613,6 +625,7 @@ class ContractController extends Controller
                 (int) ($data['damage_fee'] ?? 0),
                 $data,
                 $excessOverride,
+                $lateFeeOverride,
             );
         } catch (DomainException $e) {
             return response()->json(['message' => $e->getMessage()], 422);
