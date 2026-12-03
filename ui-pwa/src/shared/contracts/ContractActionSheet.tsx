@@ -129,7 +129,8 @@ export function ContractActionSheet({ action, selected, vehicles, saving, form, 
     return returnTiming(selected.planned_ends_at, null)
   }, [action, selected])
   const handoverContract = isHandoverBasis(selected?.rental_day_basis)
-  const bookedDays = Math.max(1, Math.floor(Number(selected?.booked_days || selected?.approved_days || 1)))
+  // إجمالي أيام العقد *بعد* التمديد: approved_days يشمل التمديد وbooked_days الأصلي وحده.
+  const bookedDays = Math.max(1, Math.floor(Number(selected?.approved_days || selected?.booked_days || 1)))
   const usageDays = handoverContract && selected ? startedUsageDays(selected.starts_at, bookedDays, selected.planned_ends_at) : 0
   const frozenTotal = Math.max(0, Math.round(Number(selected?.period_rent || 0))) || (handoverContract && selected
     ? estimatePeriodRentWithBasis(
