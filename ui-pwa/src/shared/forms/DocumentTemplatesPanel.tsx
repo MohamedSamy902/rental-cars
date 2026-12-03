@@ -99,7 +99,11 @@ function shellPreview(type: TemplateType, title: string, body: string) {
 </style></head><body><div class="rpm-preview-root">${body}</div></body></html>`
 }
 
-function fillSamplePlaceholders(content: string, placeholders: Placeholder[]): string {
+/** نفس إصلاح السيرفر: `{{ }}` فارغة في بند «لا يتعدى ( … ) كيلو متر» = بدل الكيلومتر اليومي. */
+const BLANK_DAILY_KM_CLAUSE = /(لا(?:\s|&nbsp;|\u00A0)+يتعد[يى](?:\s|&nbsp;|\u00A0)*\((?:\s|&nbsp;|\u00A0)*(?:<[^>]+>(?:\s|&nbsp;|\u00A0)*)*)\{\{(?:\s|&nbsp;|\u00A0)*\}\}/g
+
+function fillSamplePlaceholders(rawContent: string, placeholders: Placeholder[]): string {
+  const content = rawContent.replace(BLANK_DAILY_KM_CLAUSE, '$1{{daily_km}}')
   const sampleMap: Record<string, string> = {}
   for (const p of placeholders) {
     sampleMap[p.key] = p.sample

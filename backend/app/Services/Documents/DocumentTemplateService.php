@@ -729,6 +729,8 @@ class DocumentTemplateService
      */
     public function substitute(string $content, array $variables): string
     {
+        $content = $this->repairBlankDailyKmPlaceholder($content);
+
         return (string) preg_replace_callback(
             '/\{\{\s*([a-zA-Z0-9_\x{0600}-\x{06FF}]+)\s*\}\}/u',
             function (array $m) use ($variables) {
@@ -742,6 +744,19 @@ class DocumentTemplateService
             },
             $content
         );
+    }
+
+    /**
+     * قوالب محفوظة فقدت اسم المتغير في بند «معدل استخدام السيارة لا يتعدى ( … ) كيلو متر»
+     * فتبقى `{{      }}` فارغة تُطبع كما هي. نربطها ببدل الكيلومتر اليومي المُدخل في العقد
+     * دون تعديل القالب المخزّن.
+     */
+    public function repairBlankDailyKmPlaceholder(string $content): string
+    {
+        $gap = '(?:\s|&nbsp;|\x{00A0})';
+        $pattern = '/(لا'.$gap.'+يتعد[يى]'.$gap.'*\('.$gap.'*(?:<[^>]+>'.$gap.'*)*)\{\{'.$gap.'*\}\}/u';
+
+        return (string) preg_replace($pattern, '$1{{daily_km}}', $content);
     }
 
     public function extractDocxToHtml(string $absolutePath): string
