@@ -638,6 +638,56 @@ HTML,
         $this->assertSame('مرحباً مشاهد', $html);
     }
 
+    public function test_blank_daily_km_placeholder_in_clause_three_prints_contract_allowance(): void
+    {
+        $service = app(DocumentTemplateService::class);
+        $vars = $service->withAliases(['daily_km' => '250', 'excess_km_rate' => '7', 'deposit' => '1000']);
+
+        $plain = 'البند الثالث معدل أستخدام السيارة لا يتعدي ( {{          }} ) كيلو متر في اليوم الواحد ، ما يزيد عن ذلك يحسب بعد كل كيلو متر مبلغ ( {{excess_km_rate}} ) .';
+        $this->assertSame(
+            'البند الثالث معدل أستخدام السيارة لا يتعدي ( 250 ) كيلو متر في اليوم الواحد ، ما يزيد عن ذلك يحسب بعد كل كيلو متر مبلغ ( 7 ) .',
+            $service->render($plain, 'html', $vars),
+        );
+
+        $editor = '<li>معدل أستخدام السيارة لا&nbsp;يتعدي&nbsp;( <span class="fill">{{&nbsp;&nbsp;&nbsp;&nbsp;}}</span> ) كيلو متر</li>';
+        $this->assertSame(
+            '<li>معدل أستخدام السيارة لا&nbsp;يتعدي&nbsp;( <span class="fill">250</span> ) كيلو متر</li>',
+            $service->render($editor, 'html', $vars),
+        );
+
+        $named = 'لا يتعدي ( {{daily_km}} ) كيلو';
+        $this->assertSame('لا يتعدي ( 250 ) كيلو', $service->render($named, 'html', $vars));
+
+        $dotted = 'معدل أستخدام السيارة لا يتعدي ( {{........................}} ) كيلو متر';
+        $this->assertSame(
+            'معدل أستخدام السيارة لا يتعدي ( 250 ) كيلو متر',
+            $service->render($dotted, 'html', $vars),
+        );
+
+        $unrelated = 'تأمين ( {{    }} ) جنيه';
+        $this->assertSame($unrelated, $service->render($unrelated, 'html', $vars));
+    }
+
+    public function test_saved_contract_template_with_blank_daily_km_prints_value_entered_on_contract(): void
+    {
+        $service = app(DocumentTemplateService::class);
+        $service->ensureDefaults();
+        $template = DocumentTemplate::query()->where('type', DocumentTemplate::TYPE_CONTRACT)->where('is_active', true)->firstOrFail();
+        $template->update([
+            'content' => str_replace('{{daily_km}}', '{{          }}', $template->content),
+        ]);
+        $this->assertStringContainsString('{{          }}', $template->fresh()->content);
+
+        $html = $service->render(
+            $template->fresh()->content,
+            (string) $template->format,
+            $service->withAliases(['daily_km' => '320', 'excess_km_rate' => '9']),
+        );
+
+        $this->assertStringContainsString('لا يتعدي ( <span class="fill">320</span> ) كيلو متر', $html);
+        $this->assertStringNotContainsString('{{', $html);
+    }
+
     public function test_docx_upload_extracts_content_with_placeholders(): void
     {
         Storage::fake((string) config('uploads.disk', 'local'));
