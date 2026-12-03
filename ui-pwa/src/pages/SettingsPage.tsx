@@ -16,6 +16,7 @@ type Ops = {
   currency?: string
   require_handover_signature?: boolean
   require_return_signature_always?: boolean
+  expense_ask_petty_cash_source?: boolean
   owner_dues_counts_from?: string | null
   print_phone?: string | null
   print_address?: string | null
@@ -28,7 +29,7 @@ type Ops = {
 
 export function SettingsPage() {
   const toast = useToast()
-  const { isIntegrator, can } = useAuth()
+  const { isIntegrator, can, refreshUser } = useAuth()
   const templatesRef = useRef<DocumentTemplatesPanelHandle>(null)
   const [data, setData] = useState<any>(null)
   const [saving, setSaving] = useState(false)
@@ -64,6 +65,7 @@ export function SettingsPage() {
         currency: operational.currency ?? 'EGP',
         require_handover_signature: operational.require_handover_signature ?? true,
         require_return_signature_always: operational.require_return_signature_always ?? false,
+        expense_ask_petty_cash_source: operational.expense_ask_petty_cash_source ?? true,
         owner_dues_counts_from: operational.owner_dues_counts_from || '2026-11-01',
       })
     })
@@ -100,6 +102,7 @@ export function SettingsPage() {
         },
       })
       setData(res.data)
+      void refreshUser()
       const tplNote = flush && flush.saved > 0 ? ` · وحُفظ ${flush.saved} قالب` : ''
       toast.success((res.message || 'تم الحفظ.') + tplNote)
     } catch (e) {
@@ -210,6 +213,16 @@ export function SettingsPage() {
             checked={Boolean(ops.require_return_signature_always)}
             onChange={(v) => setOps({ ...ops, require_return_signature_always: v })}
           />
+          <div style={{ gridColumn: '1 / -1', display: 'grid', gap: '0.25rem' }}>
+            <SwitchField
+              label="السؤال عند المصروف (من العهدة أم من خارج العهدة)"
+              checked={ops.expense_ask_petty_cash_source !== false}
+              onChange={(v) => setOps({ ...ops, expense_ask_petty_cash_source: v })}
+            />
+            <span className="muted" style={{ fontSize: '0.82rem' }}>
+              عند إيقاف هذا الإعداد يختفي سؤال مصدر الصرف من شاشة المصروفات ويُسجَّل كل مصروف تلقائياً على عهدة الموظف.
+            </span>
+          </div>
           <TextField
             label="بداية احتساب مستحقات الملاك"
             type="date"

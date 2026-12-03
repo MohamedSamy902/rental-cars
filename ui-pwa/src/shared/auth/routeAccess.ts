@@ -55,7 +55,7 @@ export const ROUTE_ACCESS: readonly RouteAccess[] = [
   { path: '/showroom', permission: 'showroom.run', feature: 'showroom' },
   { path: '/maintenance', permission: ['maintenance.view', 'maintenance.create'] },
   { path: '/inventory', permission: ['inventory.view', 'inventory.create'], feature: 'inventory' },
-  { path: '/petty-cash', permission: ['petty_cash.view', 'petty_cash.manage'], feature: 'petty_cash' },
+  { path: '/petty-cash', permission: ['petty_cash.view', 'petty_cash.manage', 'petty_cash.self_topup', 'hr.custody'], feature: 'petty_cash' },
   { path: '/expenses', permission: ['expenses.view', 'expenses.create', 'hr.expenses'] },
   { path: '/owners', permission: ['owners.view', 'owners.create'] },
   { path: '/violations', permission: ['violations.view', 'violations.create'] },

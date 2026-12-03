@@ -44,6 +44,7 @@ type StaffUser = {
   phone?: string | null
   role_id: number | null
   role: { id: number; name: string; label: string } | null
+  direct_permission_keys?: string[]
   employee_id?: number | null
   is_active: boolean
   session_minutes?: number | null
@@ -69,6 +70,7 @@ const emptyUserForm = {
   password: '',
   role_id: '',
   is_active: true,
+  can_self_topup: false,
   create_employee: true,
   job_title: '',
   hired_on: '',
@@ -208,6 +210,7 @@ export function StaffPage() {
       password: '',
       role_id: user.role_id ? String(user.role_id) : '',
       is_active: user.is_active,
+      can_self_topup: Boolean(user.direct_permission_keys?.includes('petty_cash.self_topup')),
       create_employee: false,
       job_title: '',
       hired_on: '',
@@ -221,12 +224,18 @@ export function StaffPage() {
     setSavingUser(true)
     setUserErrors({})
     try {
+      const existingDirect = (editingUser?.direct_permission_keys || []).filter((k) => k !== 'petty_cash.self_topup')
+      const nextDirect = userForm.can_self_topup
+        ? [...existingDirect, 'petty_cash.self_topup']
+        : existingDirect
+
       const payload: Record<string, unknown> = {
         name: userForm.name,
         phone: (userForm.phone || '').trim(),
         email: (userForm.email || '').trim() || null,
         role_id: Number(userForm.role_id),
         is_active: userForm.is_active,
+        direct_permission_keys: nextDirect,
       }
 
       if (editingUser) {
@@ -519,6 +528,12 @@ export function StaffPage() {
                       <dt><IconMail size={14} /><span>البريد</span></dt>
                       <dd dir="ltr">{u.email || '—'}</dd>
                     </div>
+                    {u.direct_permission_keys?.includes('petty_cash.self_topup') ? (
+                      <div>
+                        <dt><IconShield size={14} /><span>العهدة</span></dt>
+                        <dd>إضافة عهدة مفعّلة لهذا الموظف</dd>
+                      </div>
+                    ) : null}
                   </dl>
                   <footer className="st-user__foot" onClick={(e) => e.stopPropagation()} onKeyDown={(e) => e.stopPropagation()}>
                     {u.employee_id ? (
@@ -745,6 +760,16 @@ export function StaffPage() {
             checked={userForm.is_active}
             onChange={(next) => setUserForm({ ...userForm, is_active: next })}
           />
+          <div style={{ gridColumn: '1 / -1', display: 'grid', gap: '0.2rem' }}>
+            <SwitchField
+              label="صلاحية إضافة عهدة (تفعيل لهذا الموظف لوحده)"
+              checked={userForm.can_self_topup}
+              onChange={(next) => setUserForm({ ...userForm, can_self_topup: next })}
+            />
+            <span className="muted" style={{ fontSize: '0.8rem' }}>
+              يسمح لهذا الموظف فقط بالدخول وإضافة مبلغ مستلم إلى عهدته الخاصة باسمه وتاريخه.
+            </span>
+          </div>
 
           {!editingUser ? (
             <>

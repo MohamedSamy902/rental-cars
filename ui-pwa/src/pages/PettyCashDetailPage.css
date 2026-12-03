@@ -3,25 +3,23 @@
   align-items: center;
   justify-content: space-between;
   gap: 1rem;
-  padding: 1rem 1.15rem;
+  padding-block: 1rem;
+  padding-inline: 1.15rem;
   border-radius: 18px;
   border: 1px solid var(--border);
-  background:
-    linear-gradient(
-      135deg,
-      color-mix(in srgb, var(--accent, #0f766e) 10%, var(--surface)),
-      var(--surface)
-    );
+  background: var(--surface);
+  box-shadow: var(--shadow-xs);
 }
 
 .pcd-identity h2 {
-  margin: 0.15rem 0 0;
+  margin-block: 0.15rem 0;
+  margin-inline: 0;
   font-size: 1.35rem;
 }
 
 .pcd-identity__role {
   margin: 0;
-  color: var(--muted);
+  color: var(--text-muted);
   font-size: 0.85rem;
 }
 
@@ -43,39 +41,43 @@
   font-size: 0.78rem;
   font-weight: 700;
   border: 1px solid var(--border);
-  background: var(--surface-2, var(--surface));
+  background: var(--surface-2);
+  color: var(--text);
 }
 
-.pcd-badge--topup {
-  color: #0f766e;
-  border-color: color-mix(in srgb, #0f766e 35%, var(--border));
-  background: color-mix(in srgb, #0f766e 12%, transparent);
+.pcd-badge--topup,
+.pcd-badge--reversal {
+  color: var(--success-ink);
+  border-color: var(--border);
+  background: var(--success-soft);
 }
 
-.pcd-badge--expense {
-  color: #b45309;
-  border-color: color-mix(in srgb, #b45309 35%, var(--border));
-  background: color-mix(in srgb, #b45309 12%, transparent);
+.pcd-badge--expense,
+.pcd-badge--inventory {
+  color: var(--warning-ink);
+  border-color: var(--border);
+  background: var(--warning-soft);
 }
 
 .pcd-badge--maintenance {
-  color: #1d4ed8;
-  border-color: color-mix(in srgb, #1d4ed8 35%, var(--border));
-  background: color-mix(in srgb, #1d4ed8 12%, transparent);
+  color: var(--steel-ink);
+  border-color: var(--border);
+  background: var(--steel-soft);
 }
 
-.pcd-badge--settlement {
-  color: #6d28d9;
-  border-color: color-mix(in srgb, #6d28d9 35%, var(--border));
-  background: color-mix(in srgb, #6d28d9 12%, transparent);
+.pcd-badge--settlement,
+.pcd-badge--opening {
+  color: var(--text-muted);
+  border-color: var(--border);
+  background: var(--surface-2);
 }
 
 .pcd-amt--in {
-  color: #0f766e;
+  color: var(--success);
 }
 
 .pcd-amt--out {
-  color: #b45309;
+  color: var(--warning);
 }
 
 .pcd-links {
@@ -84,7 +86,7 @@
 }
 
 .pcd-link {
-  color: var(--accent, #0f766e);
+  color: var(--brand);
   font-weight: 700;
   text-decoration: none;
 }

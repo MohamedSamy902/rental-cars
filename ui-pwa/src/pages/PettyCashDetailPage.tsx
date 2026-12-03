@@ -2,10 +2,11 @@ import { useEffect, useMemo, useState } from 'react'
 import { Link, useParams } from 'react-router-dom'
 import { api, type ApiError } from '@/shared/api/client'
 import { useAuth } from '@/shared/auth/AuthContext'
+import { todayCivilIso } from '@/shared/lib/dates'
 import { formatMoney, formatDate } from '@/shared/lib/format'
 import { useQueryTab } from '@/shared/lib/useQueryTab'
 import {
-  PageHeader, Button, BackNavButton, Sheet, TextAreaField, MoneyField,
+  PageHeader, Button, BackNavButton, Sheet, TextAreaField, MoneyField, DateField,
   useToast, SkeletonBlock, ErrorState, StatusPill, MetricCardGrid, FilterBar, DataTable,
   IconWallet, IconCash, IconTrend, IconReceipt, IconRefresh,
   type DataColumn,
@@ -28,10 +29,12 @@ type Summary = {
   employee_name?: string | null
   employee_role?: string | null
   limit_amount: number
+  opening_balance?: number
   total_topup: number
   total_spent: number
   total_returned: number
   balance: number
+  current_balance?: number
   is_active: boolean
   ledger_count: number
 }
@@ -40,11 +43,16 @@ type LedgerRow = {
   id: string
   movement_id?: number | null
   occurred_on: string
-  category: 'topup' | 'expense' | 'maintenance' | 'settlement' | string
+  created_at?: string | null
+  category: 'topup' | 'expense' | 'maintenance' | 'inventory' | 'settlement' | 'reversal' | 'opening' | string
   direction: 'in' | 'out'
   label: string
+  source_label?: string | null
+  performed_by_name?: string | null
   amount: number
   signed_amount: number
+  balance_before?: number
+  balance_after?: number
   running_balance: number
   notes?: string | null
   expense?: {
@@ -79,45 +87,57 @@ const categoryLabel: Record<string, string> = {
   topup: 'تغذية',
   expense: 'مصروف',
   maintenance: 'صيانة',
+  inventory: 'مخزون',
   settlement: 'تسوية',
+  reversal: 'عكس تعديل',
+  opening: 'افتتاحي',
 }
 
 export function PettyCashDetailPage() {
   const { id } = useParams()
   const toast = useToast()
   const { user, can } = useAuth()
-  const canManagePetty = can('petty_cash.manage')
+  const canManagePetty = can('petty_cash.manage') || can('hr.custody')
+  const canSelfTopup = can('petty_cash.self_topup')
   const [account, setAccount] = useState<Account | null>(null)
   const [summary, setSummary] = useState<Summary | null>(null)
   const [ledger, setLedger] = useState<LedgerRow[]>([])
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState('')
   const [search, setSearch] = useState('')
+  const [dateFrom, setDateFrom] = useState('')
+  const [dateTo, setDateTo] = useState('')
   const [chip, setChip] = useQueryTab({ allowed: LedgerTabs, defaultValue: 'all' })
   const [moveOpen, setMoveOpen] = useState(false)
-  const [moveMode, setMoveMode] = useState<'topup' | 'return'>('topup')
+  const [moveMode, setMoveMode] = useState<'topup' | 'return' | 'self_topup'>('topup')
   const [saving, setSaving] = useState(false)
-  const [move, setMove] = useState({ amount: '', notes: '' })
+  const [move, setMove] = useState({ amount: '', moved_on: todayCivilIso(), notes: '' })
   const [expenseOpen, setExpenseOpen] = useState(false)
   const [woOpen, setWoOpen] = useState(false)
 
-  const canSpendOnThisAccount = Boolean(
-    account
-    && (canManagePetty || (user?.employee_id != null && Number(user.employee_id) === Number(account.employee_id))),
+  const isOwnAccount = Boolean(
+    account && user?.employee_id != null && Number(user.employee_id) === Number(account.employee_id),
   )
+
+  const canSpendOnThisAccount = Boolean(account && (canManagePetty || isOwnAccount))
+  const canTopupThisAccount = Boolean(account && (canManagePetty || (canSelfTopup && isOwnAccount)))
 
   async function load() {
     if (!id) return
     setLoading(true)
     setError('')
     try {
+      const qs = new URLSearchParams()
+      if (dateFrom) qs.set('from', dateFrom)
+      if (dateTo) qs.set('to', dateTo)
+      const query = qs.toString()
       const res = await api<{
         data: {
           account: Account
           summary: Summary
           ledger: LedgerRow[]
         }
-      }>(`/petty-cash/${id}`)
+      }>(`/petty-cash/${id}${query ? `?${query}` : ''}`)
       setAccount(res.data.account)
       setSummary(res.data.summary)
       setLedger(res.data.ledger || [])
@@ -128,13 +148,13 @@ export function PettyCashDetailPage() {
     }
   }
 
-  useEffect(() => { void load() }, [id])
+  useEffect(() => { void load() }, [id, dateFrom, dateTo])
 
   const chips = useMemo(() => {
     const counts = {
       all: ledger.length,
       topup: ledger.filter((r) => r.category === 'topup').length,
-      expense: ledger.filter((r) => r.category === 'expense').length,
+      expense: ledger.filter((r) => r.category === 'expense' || r.category === 'inventory' || r.category === 'reversal').length,
       maintenance: ledger.filter((r) => r.category === 'maintenance').length,
       settlement: ledger.filter((r) => r.category === 'settlement').length,
     }
@@ -150,9 +170,13 @@ export function PettyCashDetailPage() {
   const filtered = useMemo(() => {
     const q = search.trim()
     return ledger.filter((r) => {
-      if (chip !== 'all' && r.category !== chip) return false
+      if (chip === 'expense') {
+        if (!['expense', 'inventory', 'reversal'].includes(r.category)) return false
+      } else if (chip !== 'all' && r.category !== chip) {
+        return false
+      }
       if (!q) return true
-      const hay = `${r.label} ${r.notes || ''} ${r.vehicle?.label || ''} ${r.vehicle?.plate || ''} ${r.expense?.title || ''} ${r.work_order?.workshop || ''}`
+      const hay = `${r.label} ${r.source_label || ''} ${r.performed_by_name || ''} ${r.notes || ''} ${r.vehicle?.label || ''} ${r.vehicle?.plate || ''} ${r.expense?.title || ''} ${r.work_order?.workshop || ''}`
       return hay.includes(q)
     })
   }, [ledger, chip, search])
@@ -178,11 +202,11 @@ export function PettyCashDetailPage() {
     },
     {
       id: 'label',
-      header: 'البيان',
+      header: 'البيان والمصدر',
       cell: (r) => (
         <div className="pcd-ledger-main">
           <strong className="rpm-table__primary">{r.label}</strong>
-          {r.expense?.category ? <span className="rpm-table__sub">تصنيف: {r.expense.category}</span> : null}
+          {r.source_label ? <span className="rpm-table__sub">المصدر: {r.source_label}</span> : null}
           {r.parts && r.parts.length > 0 ? (
             <span className="rpm-table__sub">
               قطع: {r.parts.map((p) => p.description || `بند #${p.id}`).join(' · ')}
@@ -195,6 +219,12 @@ export function PettyCashDetailPage() {
       mobile: 'title',
     },
     {
+      id: 'actor',
+      header: 'من سجّل',
+      cell: (r) => r.performed_by_name || '—',
+      sortValue: (r) => r.performed_by_name || '',
+    },
+    {
       id: 'vehicle',
       header: 'العربية',
       cell: (r) => (
@@ -202,9 +232,9 @@ export function PettyCashDetailPage() {
           <Link className="pcd-link" to={`/vehicles/${r.vehicle.id}`}>
             {r.vehicle.label || `${r.vehicle.brand} ${r.vehicle.model} · ${r.vehicle.plate}`}
           </Link>
-        ) : '—'
+        ) : 'عام'
       ),
-      sortValue: (r) => r.vehicle?.plate,
+      sortValue: (r) => r.vehicle?.plate || '',
     },
     {
       id: 'amount',
@@ -218,42 +248,51 @@ export function PettyCashDetailPage() {
     },
     {
       id: 'balance',
-      header: 'الرصيد بعد الحركة',
-      cell: (r) => <span className="tabular-nums">{formatMoney(r.running_balance)}</span>,
-      sortValue: (r) => Number(r.running_balance),
-    },
-    {
-      id: 'links',
-      header: 'الربط',
+      header: 'الرصيد (قبل ← بعد)',
       cell: (r) => (
-        <div className="pcd-links">
-          {r.expense ? <Link className="pcd-link" to="/expenses">مصروف #{r.expense.id}</Link> : null}
-          {r.work_order ? (
-            <Link className="pcd-link" to={r.work_order.vehicle_id ? `/vehicles/${r.work_order.vehicle_id}?tab=maintenance` : '/maintenance'}>
-              أمر شغل #{r.work_order.id}
-            </Link>
-          ) : null}
-          {!r.expense && !r.work_order ? '—' : null}
-        </div>
+        <span className="tabular-nums">
+          {typeof r.balance_before === 'number'
+            ? `${formatMoney(r.balance_before)} ← ${formatMoney(r.running_balance)}`
+            : formatMoney(r.running_balance)}
+        </span>
       ),
+      sortValue: (r) => Number(r.running_balance),
     },
   ]
 
   async function saveMove() {
     if (!account) return
+    const amount = Math.trunc(Number(String(move.amount).replace(/,/g, '').trim()))
+    if (!Number.isFinite(amount) || amount < 1) {
+      toast.error('أدخل مبلغاً صحيحاً أكبر من صفر.')
+      return
+    }
     setSaving(true)
     try {
-      await api(`/petty-cash/${account.id}/move`, {
-        method: 'POST',
-        json: {
-          type: moveMode,
-          amount: Number(move.amount),
-          notes: move.notes || (moveMode === 'topup' ? 'تغذية عهدة' : 'سحب / استرداد من العهدة'),
-        },
-      })
-      toast.success(moveMode === 'topup' ? 'تم تغذية العهدة.' : 'تم سحب المبلغ من العهدة.')
+      if (moveMode === 'self_topup') {
+        await api('/petty-cash/self-topup', {
+          method: 'POST',
+          json: {
+            amount,
+            moved_on: move.moved_on || todayCivilIso(),
+            notes: move.notes || undefined,
+          },
+        })
+        toast.success('تمت إضافة المبلغ إلى عهدتك بنجاح.')
+      } else {
+        await api(`/petty-cash/${account.id}/move`, {
+          method: 'POST',
+          json: {
+            type: moveMode,
+            amount,
+            moved_on: move.moved_on || todayCivilIso(),
+            notes: move.notes || (moveMode === 'topup' ? 'تغذية عهدة' : 'سحب / استرداد من العهدة'),
+          },
+        })
+        toast.success(moveMode === 'topup' ? 'تم تغذية العهدة.' : 'تم سحب المبلغ من العهدة.')
+      }
       setMoveOpen(false)
-      setMove({ amount: '', notes: '' })
+      setMove({ amount: '', moved_on: todayCivilIso(), notes: '' })
       await load()
     } catch (e) {
       toast.error((e as ApiError).message)
@@ -282,27 +321,35 @@ export function PettyCashDetailPage() {
     <div className="rpm-stack pcd">
       <PageHeader
         title={`عهدة · ${employeeName}`}
-        subtitle={`${employeeRole} · سجل كامل لحركات الدخول والخروج`}
+        subtitle={`${employeeRole} · سجل كامل لحركات الدخول والخروج (من قاعدة البيانات)`}
         action={
           <>
             <BackNavButton to="/petty-cash" label="رجوع للعهدة" />
-            <Button
-              variant="secondary"
-              iconStart={<IconRefresh size={16} />}
-              onClick={() => { setMoveMode('topup'); setMove({ amount: '', notes: '' }); setMoveOpen(true) }}
-            >
-              تغذية العهدة
-            </Button>
-            <Button
-              variant="secondary"
-              onClick={() => {
-                setMoveMode('return')
-                setMove({ amount: String(account.balance || ''), notes: 'سحب / استرداد من العهدة' })
-                setMoveOpen(true)
-              }}
-            >
-              سحب / استرداد من العهدة
-            </Button>
+            {canTopupThisAccount ? (
+              <Button
+                variant="secondary"
+                iconStart={<IconRefresh size={16} />}
+                onClick={() => {
+                  setMoveMode(canManagePetty ? 'topup' : 'self_topup')
+                  setMove({ amount: '', moved_on: todayCivilIso(), notes: '' })
+                  setMoveOpen(true)
+                }}
+              >
+                {canManagePetty ? 'تغذية العهدة' : 'إضافة عهدة'}
+              </Button>
+            ) : null}
+            {canManagePetty ? (
+              <Button
+                variant="secondary"
+                onClick={() => {
+                  setMoveMode('return')
+                  setMove({ amount: String(summary.current_balance ?? summary.balance ?? 0), moved_on: todayCivilIso(), notes: 'سحب / استرداد من العهدة' })
+                  setMoveOpen(true)
+                }}
+              >
+                سحب / استرداد من العهدة
+              </Button>
+            ) : null}
             {canSpendOnThisAccount ? (
               <>
                 <Button variant="accent" onClick={() => setExpenseOpen(true)}>مصروف من العهدة</Button>
@@ -327,7 +374,7 @@ export function PettyCashDetailPage() {
       <MetricCardGrid
         label="ملخص العهدة"
         items={[
-          { id: 'topup', label: 'إجمالي المستلم / التغذية', value: summary.total_topup, format: 'money', tone: 'success', icon: <IconCash size={16} /> },
+          { id: 'topup', label: 'إجمالي المستلم / الإضافات', value: summary.total_topup, format: 'money', tone: 'success', icon: <IconCash size={16} /> },
           { id: 'spent', label: 'إجمالي المنصرف', value: summary.total_spent, format: 'money', tone: 'warning', icon: <IconReceipt size={16} /> },
           { id: 'returned', label: 'إجمالي المرتجع / التسويات', value: summary.total_returned, format: 'money', tone: 'info', icon: <IconTrend size={16} /> },
           { id: 'balance', label: 'الرصيد المتبقي الحالي', value: summary.balance, format: 'money', tone: summary.balance > 0 ? 'success' : 'warning', icon: <IconWallet size={16} /> },
@@ -339,13 +386,17 @@ export function PettyCashDetailPage() {
           <h3>سجل حركات العهدة الكامل</h3>
           <span className="muted">{summary.ledger_count} حركة</span>
         </div>
+        <div className="rpm-form-grid" style={{ marginBlockEnd: '0.75rem' }}>
+          <DateField label="من تاريخ" value={dateFrom} onChange={(e) => setDateFrom(e.target.value)} />
+          <DateField label="إلى تاريخ" value={dateTo} onChange={(e) => setDateTo(e.target.value)} />
+        </div>
         <FilterBar
           search={search}
           onSearchChange={setSearch}
           chips={chips}
           activeChip={chip}
           onChipChange={setChip}
-          placeholder="بحث بالبيان أو اللوحة أو الورشة…"
+          placeholder="بحث بالبيان أو المصدر أو من سجّل أو اللوحة…"
         />
         <DataTable
           label="حركات العهدة"
@@ -353,15 +404,14 @@ export function PettyCashDetailPage() {
           columns={columns}
           rowKey={(r) => r.id}
           rowLabel={(r) => r.label}
-          defaultSort={{ id: 'date', dir: 'desc' }}
           emptyTitle="لا حركات في هذا الفلتر"
-          emptyDescription="سجّل تغذية أو مصروفًا أو أمر شغل من العهدة ليظهر هنا."
+          emptyDescription="سجّل تغذية أو مصروفاً أو أمر شغل من العهدة ليظهر هنا."
         />
       </section>
 
       <Sheet
         open={moveOpen}
-        title={moveMode === 'topup' ? 'تغذية العهدة' : 'سحب / استرداد من العهدة'}
+        title={moveMode === 'return' ? 'سحب / استرداد من العهدة' : moveMode === 'self_topup' ? 'إضافة عهدة لنفسي' : 'تغذية العهدة'}
         onClose={() => setMoveOpen(false)}
         footer={
           <>
@@ -377,17 +427,23 @@ export function PettyCashDetailPage() {
             value={move.amount}
             onChange={(e) => setMove({ ...move, amount: e.target.value })}
             hint={moveMode === 'return'
-              ? `الرصيد الحالي ${formatMoney(account.balance)} — يمكن سحب جزء أو الكل`
-              : 'يُضاف إلى رصيد العهدة (تراكمي)'}
+              ? `الرصيد الحالي ${formatMoney(summary.current_balance ?? summary.balance)} — يمكن سحب جزء أو الكل`
+              : 'يُضاف إلى رصيد العهدة ويُحسب من قاعدة البيانات مباشرة'}
           />
-          {moveMode === 'return' && account.balance > 0 ? (
+          <DateField
+            label="تاريخ الحركة"
+            required
+            value={move.moved_on}
+            onChange={(e) => setMove({ ...move, moved_on: e.target.value })}
+          />
+          {moveMode === 'return' && (summary.current_balance ?? summary.balance) > 0 ? (
             <Button
               type="button"
               variant="secondary"
               size="sm"
-              onClick={() => setMove({ ...move, amount: String(account.balance), notes: move.notes || 'سحب الرصيد بالكامل' })}
+              onClick={() => setMove({ ...move, amount: String(summary.current_balance ?? summary.balance), notes: move.notes || 'سحب الرصيد بالكامل' })}
             >
-              سحب الرصيد بالكامل ({formatMoney(account.balance)})
+              سحب الرصيد بالكامل ({formatMoney(summary.current_balance ?? summary.balance)})
             </Button>
           ) : null}
           <TextAreaField label="ملاحظات" value={move.notes} onChange={(e) => setMove({ ...move, notes: e.target.value })} />

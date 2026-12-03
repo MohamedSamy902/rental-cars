@@ -10,6 +10,7 @@ import {
   IconCash, IconTrend, IconWallet, IconClipboard, IconCheck, IconUsers, IconBan, IconAlert,
   type BadgeTone,
 } from '@/shared/ui'
+import { EmployeeExpensesReportPanel } from '@/features/reports/EmployeeExpensesReportPanel'
 import './pages.css'
 import './ReportsPage.css'
 
@@ -156,9 +157,9 @@ function printCustomerStatement(statement: CustomerStatement) {
   </body></html>`)
 }
 
-type TabId = 'overview' | 'income' | 'payments' | 'customer' | 'profit'
+type TabId = 'overview' | 'employee_expenses' | 'income' | 'payments' | 'customer' | 'profit'
 
-const ReportsPageTabs = ['overview', 'income', 'payments', 'customer', 'profit'] as const satisfies readonly TabId[]
+const ReportsPageTabs = ['overview', 'employee_expenses', 'income', 'payments', 'customer', 'profit'] as const satisfies readonly TabId[]
 
 export function ReportsPage() {
   const [data, setData] = useState<Report | null>(null)
@@ -181,7 +182,7 @@ export function ReportsPage() {
   }, [])
 
   useEffect(() => {
-    if (tab === 'overview') return
+    if (tab === 'overview' || tab === 'employee_expenses') return
     setTabError('')
     setTabLoading(true)
     const run = async () => {
@@ -242,6 +243,7 @@ export function ReportsPage() {
 
   const chips = [
     { id: 'overview', label: 'ملخص' },
+    { id: 'employee_expenses', label: 'مصروفات وعُهد الموظفين' },
     { id: 'profit', label: 'ربحية شهر بشهر' },
     { id: 'income', label: 'قائمة دخل' },
     { id: 'payments', label: 'أرصدة طرق الدفع' },
@@ -535,6 +537,8 @@ export function ReportsPage() {
           </div>
         </section>
       ) : null}
+
+      {tab === 'employee_expenses' ? <EmployeeExpensesReportPanel /> : null}
 
       {tab === 'profit' && profit ? (
         <div className="rp-section">

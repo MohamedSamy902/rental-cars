@@ -39,7 +39,7 @@ const railNav: NavItem[] = [
   { to: '/showroom', label: 'المعرض', icon: <IconStore />, feature: 'showroom', permission: 'showroom.run' },
   { to: '/maintenance', label: 'الصيانة', icon: <IconWrench />, permission: ['maintenance.view', 'maintenance.create'] },
   { to: '/inventory', label: 'المخزون', icon: <IconBox />, feature: 'inventory', permission: ['inventory.view', 'inventory.create'] },
-  { to: '/petty-cash', label: 'العهدة', icon: <IconWallet />, feature: 'petty_cash', permission: ['petty_cash.view', 'petty_cash.manage'] },
+  { to: '/petty-cash', label: 'العهدة', icon: <IconWallet />, feature: 'petty_cash', permission: ['petty_cash.view', 'petty_cash.manage', 'petty_cash.self_topup', 'hr.custody'] },
   { to: '/expenses', label: 'المصروفات', icon: <IconReceipt />, permission: ['expenses.view', 'expenses.create', 'hr.expenses'] },
   { to: '/owners', label: 'ملاك العربيات', icon: <IconKey />, permission: ['owners.view', 'owners.create'] },
   { to: '/violations', label: 'المخالفات', icon: <IconAlert />, permission: ['violations.view', 'violations.create'] },

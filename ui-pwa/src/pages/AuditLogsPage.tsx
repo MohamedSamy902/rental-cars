@@ -30,6 +30,29 @@ const RETURN_CORR_FIELDS: { key: string; label: string }[] = [
   { key: 'final_total', label: 'الإجمالي النهائي' },
 ]
 
+const FINANCIAL_AUDIT_ACTIONS = new Set([
+  'petty_cash_opened',
+  'petty_cash_topup',
+  'petty_cash_self_topup',
+  'petty_cash_spend',
+  'petty_cash_return',
+  'petty_cash_adjust',
+  'petty_cash_reversal',
+  'expense_created',
+  'expense_updated',
+])
+
+const FINANCIAL_AUDIT_FIELDS: { key: string; label: string }[] = [
+  { key: 'balance', label: 'رصيد العهدة' },
+  { key: 'amount', label: 'المبلغ' },
+  { key: 'title', label: 'البند' },
+  { key: 'type', label: 'النوع' },
+  { key: 'source_type', label: 'المصدر' },
+  { key: 'employee_name', label: 'الموظف' },
+  { key: 'moved_on', label: 'تاريخ الحركة' },
+  { key: 'spent_on', label: 'تاريخ الصرف' },
+]
+
 function formatAuditValue(value: unknown): string {
   if (value == null || value === '') return '—'
   if (typeof value === 'number') return String(value)
@@ -227,8 +250,9 @@ export function AuditLogsPage() {
       {!loading && !error && rows.length > 0 ? (
         <div className="rpm-card-list audit-log-list">
           {rows.map((r) => {
-            const showReturnDiff = r.action === 'return_corrected'
-              && (r.before || r.after)
+            const showReturnDiff = r.action === 'return_corrected' && (r.before || r.after)
+            const showFinancialDiff = FINANCIAL_AUDIT_ACTIONS.has(r.action) && (r.before || r.after)
+            const diffFields = showReturnDiff ? RETURN_CORR_FIELDS : (showFinancialDiff ? FINANCIAL_AUDIT_FIELDS : null)
             return (
               <article key={r.id} className="rpm-card audit-log-card">
                 <div className="rpm-card__row">
@@ -248,9 +272,9 @@ export function AuditLogsPage() {
                   </span>
                   {!r.summary && r.action ? <span className="audit-log-card__action">{r.action}</span> : null}
                 </div>
-                {showReturnDiff ? (
+                {diffFields ? (
                   <dl className="audit-log-card__diff">
-                    {RETURN_CORR_FIELDS.map(({ key, label }) => {
+                    {diffFields.map(({ key, label }) => {
                       const from = r.before?.[key]
                       const to = r.after?.[key]
                       if (from == null && to == null) return null
@@ -258,9 +282,13 @@ export function AuditLogsPage() {
                         <div key={key} className="audit-log-card__diff-row">
                           <dt>{label}</dt>
                           <dd>
-                            <span className="muted">قبل </span>
-                            <span className="audit-log-card__diff-from">{formatAuditValue(from)}</span>
-                            <span className="muted"> · بعد </span>
+                            {from != null ? (
+                              <>
+                                <span className="muted">قبل </span>
+                                <span className="audit-log-card__diff-from">{formatAuditValue(from)}</span>
+                                <span className="muted"> · بعد </span>
+                              </>
+                            ) : null}
                             <span className="audit-log-card__diff-to">{formatAuditValue(to)}</span>
                           </dd>
                         </div>
@@ -268,7 +296,7 @@ export function AuditLogsPage() {
                     })}
                     {typeof r.after?.notes === 'string' && r.after.notes.trim() ? (
                       <div className="audit-log-card__diff-row">
-                        <dt>السبب</dt>
+                        <dt>ملاحظات</dt>
                         <dd>{r.after.notes}</dd>
                       </div>
                     ) : null}

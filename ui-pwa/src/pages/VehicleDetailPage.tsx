@@ -26,7 +26,6 @@ import { shareContractInvoiceWhatsApp } from '@/shared/contracts/shareContractIn
 import type { Contract } from '@/shared/contracts/contractModel'
 import { printDomSubtree, printHtmlDocument } from '@/utils/printHtml'
 import { shellOwnerAgreementHtml } from '@/shared/contracts/ownerAgreementPrint'
-import { ExpenseSheet } from '@/shared/forms/ExpenseSheet'
 import { WorkOrderSheet } from '@/shared/forms/WorkOrderSheet'
 import { VehicleFormSheet } from '@/shared/forms/VehicleFormSheet'
 import './VehicleDetailPage.css'
@@ -378,7 +377,6 @@ export function VehicleDetailPage() {
   const [accForm, setAccForm] = useState(emptyAcc)
   const [estimatedKm, setEstimatedKm] = useState<number | null>(null)
   const [woOpen, setWoOpen] = useState(false)
-  const [expOpen, setExpOpen] = useState(false)
   const [assetSheet, setAssetSheet] = useState<'tire' | 'battery' | 'downtime' | null>(null)
   const [assetSaving, setAssetSaving] = useState(false)
   const [tireForm, setTireForm] = useState({
@@ -1200,14 +1198,11 @@ export function VehicleDetailPage() {
           <h2>المصروفات</h2>
           <p>الإجمالي {formatMoney(dossier.totals.expenses_amount)}</p>
         </div>
-        <Button size="sm" className="vd-no-print" onClick={() => setExpOpen(true)}>تسجيل مصروف</Button>
+        <Link className="rpm-link-btn vd-no-print" to="/expenses">إدارة المصروفات</Link>
       </div>
       {dossier.expenses.length === 0 ? (
         <Empty>
-          لا مصروفات مرتبطة
-          <div className="vd-no-print" style={{ marginBlockStart: '0.75rem' }}>
-            <Button size="sm" onClick={() => setExpOpen(true)}>تسجيل مصروف</Button>
-          </div>
+          لا مصروفات مرتبطة — تسجيل المصروفات يتم من شاشة المصروفات باختيار «عربيات»
         </Empty>
       ) : (
         <div className="rpm-table-wrap">
@@ -1759,7 +1754,6 @@ export function VehicleDetailPage() {
           <div className="vd-hero__actions vd-no-print">
             <Button size="sm" variant="accent" onClick={() => openNewContract({ vehicleId: v.id })}>عقد جديد</Button>
             <Button size="sm" variant="secondary" onClick={() => setWoOpen(true)}>إضافة صيانة</Button>
-            <Button size="sm" variant="secondary" onClick={() => setExpOpen(true)}>تسجيل مصروف</Button>
             <Button size="sm" variant="secondary" onClick={() => loadEstimated()}>عداد تقديري</Button>
             <Button size="sm" variant="secondary" onClick={() => setEditOpen(true)}>تعديل</Button>
             <Button
@@ -1966,12 +1960,6 @@ export function VehicleDetailPage() {
         onClose={() => setWoOpen(false)}
         onSaved={() => void load()}
         vehicle={{ id: v.id, label: `${v.brand} ${v.model} · ${v.plate}`, odometer: v.odometer }}
-      />
-      <ExpenseSheet
-        open={expOpen}
-        onClose={() => setExpOpen(false)}
-        onSaved={() => void load()}
-        vehicle={{ id: v.id, label: `${v.brand} ${v.model} · ${v.plate}` }}
       />
       <ContractActionSheet
         action={life.action}

@@ -299,6 +299,135 @@
   font-weight: 600;
 }
 
+.rp-amt-in {
+  color: var(--success);
+}
+
+.rp-amt-out {
+  color: var(--warning);
+}
+
+.rp-emp-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(min(100%, 280px), 1fr));
+  gap: 16px;
+  width: 100%;
+  min-width: 0;
+}
+
+.rp-emp-card {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  padding-block: 16px;
+  padding-inline: 18px;
+  border-radius: 18px;
+  border: 1px solid var(--border);
+  background: var(--surface);
+  box-shadow: var(--shadow-xs);
+  cursor: pointer;
+  transition: border-color 150ms ease, transform 150ms ease;
+  min-width: 0;
+}
+
+.rp-emp-card:hover {
+  border-color: var(--brand);
+  transform: translateY(-1px);
+}
+
+.rp-emp-card__head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 10px;
+}
+
+.rp-emp-card__head > div {
+  display: grid;
+  gap: 2px;
+  min-width: 0;
+}
+
+.rp-emp-card__head strong {
+  font-size: 1.02rem;
+}
+
+.rp-emp-card__head span {
+  font-size: 0.8rem;
+  color: var(--text-muted);
+}
+
+.rp-emp-card__stats {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 10px;
+  margin: 0;
+}
+
+.rp-emp-card__stats > div {
+  display: grid;
+  gap: 2px;
+  padding-block: 8px;
+  padding-inline: 10px;
+  border-radius: 12px;
+  background: var(--surface-2);
+  border: 1px solid var(--border);
+}
+
+.rp-emp-card__stats > div.is-balance {
+  background: var(--success-soft);
+}
+
+.rp-emp-card__stats dt {
+  margin: 0;
+  font-size: 0.74rem;
+  color: var(--text-muted);
+}
+
+.rp-emp-card__stats dd {
+  margin: 0;
+  font-size: 0.92rem;
+  font-weight: 700;
+}
+
+.rp-emp-card__foot {
+  display: flex;
+  justify-content: flex-end;
+}
+
+.rp-formula-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px 14px;
+  padding-block: 12px;
+  padding-inline: 16px;
+  border-radius: 14px;
+  background: var(--surface-2);
+  border: 1px solid var(--border);
+  font-size: 0.88rem;
+}
+
+.rp-formula-bar__label {
+  color: var(--text-muted);
+}
+
+.rp-formula-bar__terms {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 8px;
+}
+
+.rp-formula-bar__result {
+  padding-block: 2px;
+  padding-inline: 8px;
+  border-radius: 999px;
+  background: var(--success-soft);
+  color: var(--success-ink);
+}
+
 @media (max-width: 720px) {
   .rp-page {
     padding-inline: 0;

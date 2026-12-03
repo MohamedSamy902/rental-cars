@@ -32,7 +32,7 @@ const ITEMS: Item[] = [
   { to: '/department-notice', label: 'إخطار القسم', group: 'التشغيل', icon: <IconFileText />, feature: 'department_notice', permission: 'department_notice.print' },
   { to: '/maintenance', label: 'الصيانة', group: 'الأسطول', icon: <IconWrench />, permission: ['maintenance.view', 'maintenance.create'] },
   { to: '/inventory', label: 'المخزون', group: 'الأسطول', icon: <IconBox />, feature: 'inventory', permission: ['inventory.view', 'inventory.create'] },
-  { to: '/petty-cash', label: 'العهدة النقدية', group: 'الأسطول', icon: <IconWallet />, feature: 'petty_cash', permission: ['petty_cash.view', 'petty_cash.manage'] },
+  { to: '/petty-cash', label: 'العهدة النقدية', group: 'الأسطول', icon: <IconWallet />, feature: 'petty_cash', permission: ['petty_cash.view', 'petty_cash.manage', 'petty_cash.self_topup', 'hr.custody'] },
   { to: '/violations', label: 'المخالفات', group: 'الأسطول', icon: <IconAlert />, permission: ['violations.view', 'violations.create'] },
   { to: '/violation-inquiries', label: 'استعلامات المخالفات', group: 'الأسطول', icon: <IconSearch />, permission: 'violations.view' },
   { to: '/customers', label: 'العملاء', group: 'المالية', icon: <IconUsers />, permission: ['customers.view', 'customers.create'] },

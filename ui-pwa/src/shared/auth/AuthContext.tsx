@@ -14,8 +14,12 @@ export type AuthUser = {
   role?: string | null
   role_name?: string | null
   permissions?: string[]
+  direct_permissions?: string[]
   is_integrator?: boolean
   feature_flags?: Record<string, boolean>
+  operational_flags?: {
+    expense_ask_petty_cash_source?: boolean
+  }
 }
 
 type AuthApi = {

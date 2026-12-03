@@ -18,6 +18,7 @@ type StaffUser = {
   email?: string | null
   phone?: string | null
   is_active: boolean
+  direct_permission_keys?: string[]
   role?: {
     id: number
     name: string
@@ -94,7 +95,7 @@ export function EmployeeDetailPage() {
   const [assignOpen, setAssignOpen] = useState(false)
   const [saving, setSaving] = useState(false)
   const [editForm, setEditForm] = useState({ name: '', job_title: '', hired_on: '', base_salary: '', status: 'active' })
-  const [accountForm, setAccountForm] = useState({ name: '', phone: '', email: '', role_id: '', is_active: true })
+  const [accountForm, setAccountForm] = useState({ name: '', phone: '', email: '', role_id: '', is_active: true, can_self_topup: false })
   const [accountErrors, setAccountErrors] = useState<Record<string, string>>({})
   const [roleOptions, setRoleOptions] = useState<Array<{ value: string; label: string }>>([])
   const [passwordForm, setPasswordForm] = useState({ password: '', password_confirmation: '' })
@@ -138,6 +139,7 @@ export function EmployeeDetailPage() {
           email: u.email || '',
           role_id: u.role?.id ? String(u.role.id) : '',
           is_active: u.is_active,
+          can_self_topup: Boolean(u.direct_permission_keys?.includes('petty_cash.self_topup')),
         })
       }
     } catch (e) {
@@ -179,11 +181,17 @@ export function EmployeeDetailPage() {
     setSaving(true)
     setAccountErrors({})
     try {
+      const existingDirect = (data.user.direct_permission_keys || []).filter((k) => k !== 'petty_cash.self_topup')
+      const nextDirect = accountForm.can_self_topup
+        ? [...existingDirect, 'petty_cash.self_topup']
+        : existingDirect
+
       const payload: Record<string, unknown> = {
         name: accountForm.name,
         phone: (accountForm.phone || '').trim(),
         email: (accountForm.email || '').trim() || null,
         is_active: accountForm.is_active,
+        direct_permission_keys: nextDirect,
       }
       if (accountForm.role_id) {
         payload.role_id = Number(accountForm.role_id)
@@ -389,6 +397,12 @@ export function EmployeeDetailPage() {
                   ? `${user.role.permissions.length} صلاحية`
                   : '—',
               },
+              {
+                label: 'إضافة عهدة لنفسه',
+                value: user.direct_permission_keys?.includes('petty_cash.self_topup') || user.role?.permissions?.some((p) => p.key === 'petty_cash.self_topup')
+                  ? <StatusPill status="active" label="مفعّلة" />
+                  : <StatusPill status="cancelled" label="غير مفعّلة" />,
+              },
             ]}
           />
         ) : (
@@ -545,6 +559,11 @@ export function EmployeeDetailPage() {
             label="الحساب نشط"
             checked={accountForm.is_active}
             onChange={(next) => setAccountForm({ ...accountForm, is_active: next })}
+          />
+          <SwitchField
+            label="صلاحية إضافة عهدة لنفسه"
+            checked={accountForm.can_self_topup}
+            onChange={(next) => setAccountForm({ ...accountForm, can_self_topup: next })}
           />
         </div>
       </Sheet>

@@ -19,6 +19,7 @@ export type ExpenseEditInitial = {
   vehicle_id?: number | null
   work_order_id?: number | null
   employee_id?: number | null
+  employee_name?: string | null
   from_petty_cash?: boolean
   scope?: 'vehicle' | 'general' | string | null
   recorded_by_name?: string | null
@@ -29,8 +30,6 @@ type Props = {
   open: boolean
   onClose: () => void
   onSaved?: () => void
-  /** Pre-links the expense to a vehicle (vehicle page quick action) */
-  vehicle?: { id: number; label: string }
   /** Lock create flow to a custody employee (petty-cash detail quick action) */
   custodyEmployee?: { id: number; name?: string }
   /** When set, sheet works in edit mode */
@@ -67,13 +66,16 @@ function spentOnValue(raw: string | undefined): string {
   return civilDateOnly(raw) || today()
 }
 
-export function ExpenseSheet({ open, onClose, onSaved, vehicle, custodyEmployee, initial }: Props) {
+export function ExpenseSheet({ open, onClose, onSaved, custodyEmployee, initial }: Props) {
   const toast = useToast()
   const { user, can } = useAuth()
   const canManagePetty = can('petty_cash.manage')
   const ownEmployeeId = user?.employee_id ?? null
   const editing = Boolean(initial?.id)
   const [saving, setSaving] = useState(false)
+  const [askPettyCashSource, setAskPettyCashSource] = useState<boolean>(
+    user?.operational_flags?.expense_ask_petty_cash_source ?? true,
+  )
   const [form, setForm] = useState(emptyForm)
   const [errors, setErrors] = useState<Record<string, string>>({})
   const [vehicles, setVehicles] = useState<VehicleOption[]>([])
@@ -95,13 +97,22 @@ export function ExpenseSheet({ open, onClose, onSaved, vehicle, custodyEmployee,
 
   useEffect(() => {
     if (!open) return
-    if (initial) {
-      const hasVehicle = Boolean(initial.vehicle_id || vehicle?.id)
-      const fromPetty = Boolean(initial.from_petty_cash)
-      let employeeId = initial.employee_id ? String(initial.employee_id) : ''
-      if (fromPetty && !canManagePetty && ownEmployeeId) {
-        employeeId = String(ownEmployeeId)
+
+    const defaultAsk = user?.operational_flags?.expense_ask_petty_cash_source ?? true
+    setAskPettyCashSource(defaultAsk)
+
+    const resolveEmployeeId = (existingEmp?: number | null) => {
+      if (canManagePetty) {
+        if (existingEmp) return String(existingEmp)
+        if (custodyEmployee?.id) return String(custodyEmployee.id)
+        return ownEmployeeId ? String(ownEmployeeId) : ''
       }
+      return ownEmployeeId ? String(ownEmployeeId) : ''
+    }
+
+    if (initial) {
+      const hasVehicle = Boolean(initial.vehicle_id)
+      const fromPetty = defaultAsk ? Boolean(initial.from_petty_cash) : true
       setForm({
         title: initial.title || '',
         category: initial.category || 'تشغيل',
@@ -110,25 +121,41 @@ export function ExpenseSheet({ open, onClose, onSaved, vehicle, custodyEmployee,
         spent_on: spentOnValue(initial.spent_on),
         payment_method: fromPetty ? 'cash' : (initial.payment_method || 'cash'),
         notes: initial.notes || '',
-        vehicle_id: initial.vehicle_id ? String(initial.vehicle_id) : (vehicle?.id ? String(vehicle.id) : ''),
+        vehicle_id: initial.vehicle_id ? String(initial.vehicle_id) : '',
         work_order_id: initial.work_order_id ? String(initial.work_order_id) : '',
-        employee_id: employeeId,
+        employee_id: fromPetty ? resolveEmployeeId(initial.employee_id) : (initial.employee_id ? String(initial.employee_id) : ''),
         from_petty_cash: fromPetty,
       })
     } else {
-      const preferCustody = Boolean(custodyEmployee?.id)
-      const employeeId = canManagePetty
-        ? (custodyEmployee?.id ? String(custodyEmployee.id) : '')
-        : (ownEmployeeId ? String(ownEmployeeId) : '')
+      const preferCustody = !defaultAsk || Boolean(custodyEmployee?.id)
       setForm({
         ...emptyForm(),
-        scope: vehicle?.id ? 'vehicle' : 'general',
-        vehicle_id: vehicle?.id ? String(vehicle.id) : '',
+        scope: 'general',
+        vehicle_id: '',
         from_petty_cash: preferCustody,
-        employee_id: employeeId,
+        employee_id: resolveEmployeeId(custodyEmployee?.id ?? null),
       })
     }
+
     setErrors({})
+
+    // Fetch live operational setting so toggling in Settings takes effect immediately.
+    void api<{ data?: { operational?: { expense_ask_petty_cash_source?: boolean } } }>('/settings/tenant')
+      .then((res) => {
+        const liveAsk = res.data?.operational?.expense_ask_petty_cash_source
+        if (typeof liveAsk === 'boolean') {
+          setAskPettyCashSource(liveAsk)
+          if (!liveAsk) {
+            setForm((prev) => ({
+              ...prev,
+              from_petty_cash: true,
+              employee_id: prev.employee_id || resolveEmployeeId(initial?.employee_id ?? custodyEmployee?.id ?? null),
+            }))
+          }
+        }
+      })
+      .catch(() => { /* fallback to AuthContext operational_flags */ })
+
     void api<{ data: VehicleOption[] }>('/vehicles?per_page=30')
       .then((r) => setVehicles(r.data))
       .catch(() => setVehicles([]))
@@ -139,38 +166,54 @@ export function ExpenseSheet({ open, onClose, onSaved, vehicle, custodyEmployee,
     } else {
       setEmployees([])
     }
-  }, [open, vehicle?.id, custodyEmployee?.id, initial, canManagePetty, ownEmployeeId])
+  }, [open, custodyEmployee?.id, initial, canManagePetty, ownEmployeeId, user?.operational_flags?.expense_ask_petty_cash_source])
 
   useEffect(() => {
-    if (!open || form.category !== 'صيانة' || !form.vehicle_id) {
+    if (!open || form.category !== 'صيانة' || form.scope !== 'vehicle' || !form.vehicle_id) {
       setWorkOrders([])
       return
     }
     void api<{ data: WorkOrderOption[] }>(`/work-orders?vehicle_id=${form.vehicle_id}&per_page=50`)
       .then((r) => setWorkOrders(r.data || []))
       .catch(() => setWorkOrders([]))
-  }, [open, form.category, form.vehicle_id])
+  }, [open, form.category, form.scope, form.vehicle_id])
+
+  const effectiveFromPetty = !askPettyCashSource ? true : form.from_petty_cash
 
   async function save() {
-    setSaving(true)
     setErrors({})
+
+    const parsedAmount = Math.trunc(Number(String(form.amount).replace(/,/g, '').trim()))
+    if (!Number.isFinite(parsedAmount) || parsedAmount < 1) {
+      setErrors({ amount: 'أدخل مبلغاً صحيحاً أكبر من صفر.' })
+      return
+    }
+    if (form.scope === 'vehicle' && !form.vehicle_id) {
+      setErrors({ vehicle_id: 'اختر العربية.' })
+      return
+    }
+
+    setSaving(true)
     try {
-      const linkedVehicle = form.scope === 'vehicle'
-        ? (form.vehicle_id ? Number(form.vehicle_id) : vehicle?.id)
+      const linkedVehicle = form.scope === 'vehicle' && form.vehicle_id ? Number(form.vehicle_id) : null
+      const resolvedEmpId = effectiveFromPetty
+        ? (canManagePetty ? (form.employee_id ? Number(form.employee_id) : (ownEmployeeId || undefined)) : (ownEmployeeId || undefined))
         : undefined
+
       const payload = {
         title: form.title,
+        scope: form.scope,
         category: form.category,
-        amount: Number(form.amount),
+        amount: parsedAmount,
         spent_on: form.spent_on,
-        payment_method: form.from_petty_cash ? 'petty_cash' : form.payment_method,
+        payment_method: effectiveFromPetty ? 'petty_cash' : form.payment_method,
         notes: form.notes || undefined,
-        vehicle_id: linkedVehicle || null,
-        work_order_id: form.category === 'صيانة' && form.work_order_id ? Number(form.work_order_id) : undefined,
-        from_petty_cash: form.from_petty_cash,
-        employee_id: form.from_petty_cash
-          ? Number(canManagePetty ? form.employee_id : ownEmployeeId)
+        vehicle_id: linkedVehicle,
+        work_order_id: form.scope === 'vehicle' && form.category === 'صيانة' && form.work_order_id
+          ? Number(form.work_order_id)
           : undefined,
+        from_petty_cash: effectiveFromPetty,
+        employee_id: resolvedEmpId,
       }
       if (editing && initial) {
         await api(`/expenses/${initial.id}`, { method: 'PUT', json: payload })
@@ -192,16 +235,10 @@ export function ExpenseSheet({ open, onClose, onSaved, vehicle, custodyEmployee,
     }
   }
 
-  const title = editing
-    ? 'تعديل المصروف'
-    : vehicle
-      ? `مصروف · ${vehicle.label}`
-      : 'تسجيل مصروف'
-
   return (
     <Sheet
       open={open}
-      title={title}
+      title={editing ? 'تعديل المصروف' : 'تسجيل مصروف'}
       onClose={onClose}
       footer={
         <>
@@ -215,47 +252,35 @@ export function ExpenseSheet({ open, onClose, onSaved, vehicle, custodyEmployee,
       <div className="rpm-form-grid">
         <TextField label="العنوان" required value={form.title} error={errors.title} onChange={(e) => setForm({ ...form, title: e.target.value })} />
         <MoneyField label="المبلغ" required value={form.amount} error={errors.amount} onChange={(e) => setForm({ ...form, amount: e.target.value })} />
-        {!vehicle ? (
-          <SelectField
-            label="نوع المصروف"
-            value={form.scope}
-            onChange={(e) => {
-              const scope = e.target.value as 'general' | 'vehicle'
-              setForm({
-                ...form,
-                scope,
-                vehicle_id: scope === 'general' ? '' : form.vehicle_id,
-                work_order_id: '',
-                category: scope === 'general' && form.category === 'صيانة' ? 'تشغيل' : form.category,
-              })
-            }}
-            options={[
-              { value: 'general', label: 'مصروف عام / فرع' },
-              { value: 'vehicle', label: 'مرتبط بعربية' },
-            ]}
-            hint="المصروف العام يُسجَّل على الفرع دون ربط بعربية"
-          />
-        ) : null}
         <SelectField
-          label="التصنيف"
-          value={form.category}
-          onChange={(e) => setForm({ ...form, category: e.target.value, work_order_id: '' })}
+          label="نوع المصروف (عام / فرعي)"
+          required
+          value={form.scope}
+          error={errors.scope}
+          onChange={(e) => {
+            const scope = e.target.value as 'general' | 'vehicle'
+            setForm({
+              ...form,
+              scope,
+              vehicle_id: scope === 'general' ? '' : form.vehicle_id,
+              work_order_id: '',
+              category: scope === 'general' && form.category === 'صيانة' ? 'تشغيل' : form.category,
+            })
+          }}
           options={[
-            { value: 'تشغيل', label: 'تشغيل' },
-            ...(form.scope === 'vehicle' || vehicle ? [{ value: 'صيانة', label: 'صيانة' }] : []),
-            { value: 'فرع', label: 'فرع / موقع' },
-            { value: 'أخرى', label: 'أخرى' },
+            { value: 'general', label: 'عام' },
+            { value: 'vehicle', label: 'عربيات (فرعي)' },
           ]}
+          hint="اختر «عام» للمصروفات العامة أو «عربيات» لاختيار عربية محددة من القائمة"
         />
-        <DateField label="تاريخ الصرف" required value={form.spent_on} error={errors.spent_on} onChange={(e) => setForm({ ...form, spent_on: e.target.value })} />
-        {(form.scope === 'vehicle' || vehicle) && !vehicle ? (
+        {form.scope === 'vehicle' ? (
           <SelectField
             label="العربية"
-            required={form.category === 'صيانة'}
+            required
             value={form.vehicle_id}
             error={errors.vehicle_id}
             options={[
-              { value: '', label: form.category === 'صيانة' ? 'اختر عربية…' : '— اختر عربية —' },
+              { value: '', label: 'اختر عربية…' },
               ...vehicles.map((v) => vehicleSelectOption(v)),
             ]}
             onRemoteSearch={searchVehicles}
@@ -264,7 +289,19 @@ export function ExpenseSheet({ open, onClose, onSaved, vehicle, custodyEmployee,
             onChange={(e) => setForm({ ...form, vehicle_id: e.target.value, work_order_id: '' })}
           />
         ) : null}
-        {form.category === 'صيانة' ? (
+        <SelectField
+          label="التصنيف"
+          value={form.category}
+          onChange={(e) => setForm({ ...form, category: e.target.value, work_order_id: '' })}
+          options={[
+            { value: 'تشغيل', label: 'تشغيل' },
+            ...(form.scope === 'vehicle' ? [{ value: 'صيانة', label: 'صيانة' }] : []),
+            { value: 'فرع', label: 'فرع / موقع' },
+            { value: 'أخرى', label: 'أخرى' },
+          ]}
+        />
+        <DateField label="تاريخ الصرف" required value={form.spent_on} error={errors.spent_on} onChange={(e) => setForm({ ...form, spent_on: e.target.value })} />
+        {form.scope === 'vehicle' && form.category === 'صيانة' ? (
           <SelectField
             label="أمر الصيانة المرتبط"
             value={form.work_order_id}
@@ -280,33 +317,39 @@ export function ExpenseSheet({ open, onClose, onSaved, vehicle, custodyEmployee,
             onChange={(e) => setForm({ ...form, work_order_id: e.target.value })}
           />
         ) : null}
-        <SwitchField
-          label="الصرف من عهدة موظف"
-          checked={form.from_petty_cash}
-          onChange={(from_petty_cash) => {
-            if (from_petty_cash && !canManagePetty && !ownEmployeeId) {
-              toast.error('حسابك غير مرتبط بموظف — إدارة العهدة فقط تخصم عهدة الغير.')
-              return
-            }
-            setForm({
-              ...form,
-              from_petty_cash,
-              employee_id: from_petty_cash
-                ? (canManagePetty
-                  ? (form.employee_id || (custodyEmployee?.id ? String(custodyEmployee.id) : ''))
-                  : String(ownEmployeeId))
-                : form.employee_id,
-            })
-          }}
-        />
-        {form.from_petty_cash ? (
+
+        {askPettyCashSource ? (
+          <SwitchField
+            label="الصرف من عهدة موظف"
+            checked={form.from_petty_cash}
+            onChange={(from_petty_cash) => {
+              if (from_petty_cash && !canManagePetty && !ownEmployeeId) {
+                toast.error('حسابك غير مرتبط بموظف — إدارة العهدة فقط تخصم عهدة الغير.')
+                return
+              }
+              setForm({
+                ...form,
+                from_petty_cash,
+                employee_id: from_petty_cash
+                  ? (canManagePetty
+                    ? (form.employee_id || (custodyEmployee?.id ? String(custodyEmployee.id) : (ownEmployeeId ? String(ownEmployeeId) : '')))
+                    : String(ownEmployeeId))
+                  : form.employee_id,
+              })
+            }}
+          />
+        ) : null}
+
+        {effectiveFromPetty ? (
           canManagePetty ? (
             <SelectField
               label="موظف العهدة (من دفع)"
               required
               value={form.employee_id}
               error={errors.employee_id}
-              hint="الإدارة فقط تختار عهدة موظف آخر"
+              hint={askPettyCashSource
+                ? 'الإدارة فقط تختار عهدة موظف آخر'
+                : 'يُسجَّل كل مصروف تلقائياً على عهدة الموظف المختار (سؤال مصدر الصرف مغلق من الإعدادات)'}
               options={[
                 { value: '', label: 'اختر الموظف…' },
                 ...employees.map((e) => ({ value: String(e.id), label: e.name })),
@@ -316,10 +359,12 @@ export function ExpenseSheet({ open, onClose, onSaved, vehicle, custodyEmployee,
           ) : (
             <TextField
               label="موظف العهدة (من دفع)"
-              value={custodyEmployee?.name || user?.name || `موظف #${ownEmployeeId}`}
+              value={custodyEmployee?.name || user?.display_name || user?.name || (ownEmployeeId ? `موظف #${ownEmployeeId}` : 'غير مرتبط بموظف')}
               disabled
               onChange={() => undefined}
-              hint="يُخصم من عهدتك فقط — لا يمكن اختيار موظف آخر"
+              hint={askPettyCashSource
+                ? 'يُخصم من عهدتك فقط — لا يمكن اختيار موظف آخر'
+                : 'يُسجَّل تلقائياً على عهدتك (سؤال مصدر الصرف مغلق من الإعدادات)'}
               error={errors.employee_id}
             />
           )
