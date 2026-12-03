@@ -98,6 +98,22 @@ export function toApiDateTime(dateOrDateTime: string): string {
   return `${d}T${hm}:00`
 }
 
+/** بداية يوم الحجز (تاريخ فقط) — الساعة الحقيقية تُثبَّت عند التسليم. */
+export function toApiDayStart(dateOrDateTime: string): string {
+  const d = toDateOnly(String(dateOrDateTime || '').trim())
+  return d ? `${d}T00:00:00` : ''
+}
+
+/** تاريخ البداية + عدد الأيام → YYYY-MM-DD (٢٤ ساعة لكل يوم). */
+export function addCalendarDays(startDate: string, days: number): string {
+  const d = toDateOnly(startDate)
+  if (!d || !Number.isFinite(days) || days < 1) return ''
+  const [y, m, day] = d.split('-').map(Number)
+  const t = new Date(Date.UTC(y, m - 1, day + Math.floor(days)))
+  const pad = (n: number) => String(n).padStart(2, '0')
+  return `${t.getUTCFullYear()}-${pad(t.getUTCMonth() + 1)}-${pad(t.getUTCDate())}`
+}
+
 /**
  * عدّ أيام الإيجار التقويمي الشامل (ن٫٢ عقود جديدة):
  * ٢٩/١١ → ٥/١٢ = ٧ أيام. نفس اليوم = ١.

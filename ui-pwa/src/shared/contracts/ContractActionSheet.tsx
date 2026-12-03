@@ -14,12 +14,14 @@ import {
   unitRateForBasis,
 } from './extendPricing'
 import { estimateReturnExcess, excessPreviewHint } from './returnExcessPreview'
+import { isHandoverBasis, returnTiming } from './contractTiming'
 
 type Form = {
   odometer_out: string
   odometer_in: string
   damage_fee: string
   excess_km_amount: string
+  late_fee_amount: string
   reason: string
   planned_ends_at: string
   extension_days: string
@@ -106,8 +108,30 @@ export function ContractActionSheet({ action, selected, vehicles, saving, form, 
       prepaidExcessKm: selected.prepaid_excess_km,
       minDays: selected.frozen_min_days ?? selected.min_days,
       kmBasis: selected.return_km_basis,
+      handover: isHandoverBasis(selected.rental_day_basis)
+        ? {
+            bookedDays: selected.approved_days || selected.booked_days || 1,
+            plannedEndsAt: selected.planned_ends_at,
+          }
+        : null,
     })
   }, [action, selected, form.odometer_in])
+
+  const timing = useMemo(() => {
+    if (action !== 'return' || !selected) return null
+    return returnTiming(selected.planned_ends_at, null)
+  }, [action, selected])
+  const handoverContract = isHandoverBasis(selected?.rental_day_basis)
+  const suggestedLateFee = timing?.state === 'late' && handoverContract
+    ? timing.lateStartedDays * Math.max(0, Math.floor(Number(selected?.frozen_daily_rate || 0)))
+    : 0
+
+  useEffect(() => {
+    if (action !== 'return' || timing?.state !== 'late' || !handoverContract) return
+    if (form.late_fee_amount !== '') return
+    patch({ late_fee_amount: String(suggestedLateFee) })
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- تعبئة أولية فقط عند فراغ الحقل
+  }, [action, timing, handoverContract, suggestedLateFee, form.late_fee_amount])
 
   // أول تقدير يملأ الحقل إن كان فارغاً؛ تعديل العداد لاحقاً يحدّثه عبر onChange العداد.
   useEffect(() => {
@@ -266,6 +290,38 @@ export function ContractActionSheet({ action, selected, vehicles, saving, form, 
               </span>
             ) : null}
           </div>
+        ) : null}
+        {action === 'return' && timing && timing.state !== 'on_time' ? (
+          <div
+            className="rpm-due-banner"
+            role="status"
+            style={{
+              gridColumn: '1 / -1',
+              padding: '0.85rem 1rem',
+              borderRadius: 'var(--radius-sm, 12px)',
+              border: '1px solid var(--border)',
+              display: 'grid',
+              gap: '0.25rem',
+            }}
+          >
+            <strong>
+              {timing.state === 'late'
+                ? `استلام متأخر — بعد النهاية المخططة بـ ${timing.label}`
+                : `استلام مبكر — قبل النهاية المخططة بـ ${timing.label}`}
+            </strong>
+            <span className="muted">
+              النهاية المخططة {selected ? formatDateTime(selected.planned_ends_at) : ''} · وقت الاستلام الآن {formatDateTime(new Date().toISOString())}
+              {timing.state === 'early' && handoverContract ? ' — يُحاسب كل ٢٤ ساعة مبدوءة يوماً فقط.' : ''}
+            </span>
+          </div>
+        ) : null}
+        {action === 'return' && handoverContract && timing?.state === 'late' ? (
+          <MoneyField
+            label="رسوم التأخير"
+            value={form.late_fee_amount}
+            onChange={(e) => patch({ late_fee_amount: e.target.value })}
+            hint={`المقترح ${formatMoney(suggestedLateFee)} (${formatNumber(timing.lateStartedDays)} يوم × ${formatMoney(selected?.frozen_daily_rate || 0)}) — الرقم المكتوب هو النهائي؛ اكتب 0 لعدم التحصيل أو أي مبلغ أقل.`}
+          />
         ) : null}
         {action === 'return' ? (
           <MoneyField

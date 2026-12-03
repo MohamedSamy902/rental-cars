@@ -17,6 +17,7 @@ import { useContractLifecycle } from '@/shared/contracts/useContractLifecycle'
 import { useContractPrint } from '@/shared/contracts/ContractPrintSheet'
 import { shareContractInvoiceWhatsApp } from '@/shared/contracts/shareContractInvoice'
 import { estimateReturnExcess, excessPreviewHint } from '@/shared/contracts/returnExcessPreview'
+import { isHandoverBasis, returnTiming } from '@/shared/contracts/contractTiming'
 import './pages.css'
 import './ContractDetailPage.css'
 
@@ -124,6 +125,35 @@ export function ContractDetailPage() {
   const canEditVehicleValue = can('contracts.update')
     && (row.status === 'pending' || row.status === 'approved')
   const canCorrectReturn = isIntegrator && row.status === 'completed'
+  const handoverBasis = isHandoverBasis(row.rental_day_basis)
+  const handedOver = row.status === 'active' || row.status === 'completed'
+  const returnBanner = (() => {
+    if (row.status === 'completed' && row.actual_ends_at) {
+      const t = returnTiming(row.planned_ends_at, row.actual_ends_at)
+      if (!t || t.state === 'on_time') {
+        return { tone: 'ok', title: 'تم الاستلام في الموعد', detail: `وقت الاستلام ${formatDateTime(row.actual_ends_at)}` }
+      }
+      const base = `النهاية المخططة ${formatDateTime(row.planned_ends_at)} · وقت الاستلام الفعلي ${formatDateTime(row.actual_ends_at)}`
+      return t.state === 'early'
+        ? { tone: 'ok', title: `استلام مبكر — قبل الموعد بـ ${t.label}`, detail: base }
+        : {
+            tone: 'late',
+            title: `استلام متأخر — بعد الموعد بـ ${t.label}`,
+            detail: `${base}${(row.late_fee_amount ?? 0) > 0 ? ` · رسوم التأخير المعتمدة ${formatMoney(row.late_fee_amount || 0)}` : ''}`,
+          }
+    }
+    if (row.status === 'active') {
+      const t = returnTiming(row.planned_ends_at, null)
+      if (t?.state === 'late') {
+        return {
+          tone: 'late',
+          title: `متأخر عن موعد التسليم بـ ${t.label}`,
+          detail: `النهاية المخططة ${formatDateTime(row.planned_ends_at)} — عند الاستلام تُحدَّد رسوم التأخير يدوياً.`,
+        }
+      }
+    }
+    return null
+  })()
 
   async function saveCorrectReturn() {
     if (!row) return
@@ -297,6 +327,21 @@ export function ContractDetailPage() {
         ]}
       />
 
+      {returnBanner ? (
+        <section
+          className="rpm-panel"
+          role="status"
+          style={{
+            borderInlineStart: `4px solid ${returnBanner.tone === 'late' ? 'var(--danger, #dc2626)' : 'var(--success, #16a34a)'}`,
+            display: 'grid',
+            gap: '0.25rem',
+          }}
+        >
+          <strong>{returnBanner.title}</strong>
+          <span className="muted">{returnBanner.detail}</span>
+        </section>
+      ) : null}
+
       <section className="rpm-panel">
         <div className="rpm-panel__head"><h3>بيانات العقد</h3></div>
         <DetailList
@@ -312,8 +357,24 @@ export function ContractDetailPage() {
               wide: true,
             },
             { label: 'العربية', value: vehicleWithPhoto, wide: true },
-            { label: 'البداية', value: formatDate(row.starts_at) },
-            { label: 'النهاية المخططة', value: formatDate(row.planned_ends_at) },
+            handoverBasis
+              ? {
+                  label: handedOver ? 'بداية الحساب (لحظة التسليم)' : 'بداية الحجز',
+                  value: handedOver
+                    ? formatDateTime(row.starts_at)
+                    : `${formatDate(row.starts_at)} · الساعة تُثبَّت عند التسليم`,
+                }
+              : { label: 'البداية', value: formatDate(row.starts_at) },
+            ...(handoverBasis && handedOver && row.scheduled_starts_at
+              ? [{ label: 'بداية الحجز المجدولة', value: formatDate(row.scheduled_starts_at) }]
+              : []),
+            {
+              label: 'النهاية المخططة',
+              value: handoverBasis && handedOver ? formatDateTime(row.planned_ends_at) : formatDate(row.planned_ends_at),
+            },
+            ...(handoverBasis && (row.booked_days ?? 0) > 0
+              ? [{ label: 'أيام الحجز (٢٤ ساعة لكل يوم)', value: formatNumber(row.booked_days || 0) }]
+              : []),
             {
               label: 'أيام معتمدة',
               value: row.approved_days != null ? formatNumber(row.approved_days) : '—',
@@ -322,7 +383,16 @@ export function ContractDetailPage() {
               label: 'تمديدات',
               value: extensions.length > 0 ? `${formatNumber(extensions.length)} تمديد` : 'لا يوجد',
             },
-            { label: 'النهاية الفعلية', value: row.actual_ends_at ? formatDate(row.actual_ends_at) : '—' },
+            {
+              label: 'وقت الاستلام الفعلي',
+              value: row.actual_ends_at ? formatDateTime(row.actual_ends_at) : '—',
+            },
+            ...((row.late_fee_amount ?? 0) > 0 || (row.tagged_late_days ?? 0) > 0
+              ? [{
+                  label: 'رسوم التأخير',
+                  value: `${formatMoney(row.late_fee_amount || 0)}${(row.tagged_late_days ?? 0) > 0 ? ` · ${formatNumber(row.tagged_late_days || 0)} يوم تأخير` : ''}`,
+                }]
+              : []),
             { label: 'التأمين المتفق', value: formatDepositAmount(row.frozen_agreed_deposit || 0, row.frozen_deposit_currency) },
             {
               label: 'سعر اليوم المثبّت',
@@ -460,6 +530,9 @@ export function ContractDetailPage() {
                     minDays: row.frozen_min_days ?? row.min_days,
                     kmBasis: row.return_km_basis,
                     returnedAt: row.actual_ends_at || undefined,
+                    handover: handoverBasis
+                      ? { bookedDays: row.approved_days || row.booked_days || 1, plannedEndsAt: row.planned_ends_at }
+                      : null,
                   })
                 : null
               if (preview?.ok) setCorrectExcess(String(preview.totalFee))
@@ -483,6 +556,9 @@ export function ContractDetailPage() {
                   minDays: row.frozen_min_days ?? row.min_days,
                   kmBasis: row.return_km_basis,
                   returnedAt: row.actual_ends_at || undefined,
+                  handover: handoverBasis
+                    ? { bookedDays: row.approved_days || row.booked_days || 1, plannedEndsAt: row.planned_ends_at }
+                    : null,
                 })
               : null
             const currentFee = Math.max(0, Math.round(Number(row.excess_km_amount) || 0))

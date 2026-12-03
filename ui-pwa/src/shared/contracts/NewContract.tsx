@@ -4,7 +4,7 @@ import { useAuth } from '@/shared/auth/AuthContext'
 import {
   Button, Sheet, TextField, SelectField, MoneyField, TextAreaField, DateTimeField, DateField, MediaUpload, NumberField, SwitchField, useToast,
 } from '@/shared/ui'
-import { toApiDateTime, formatMoney, formatDepositAmount, DEFAULT_DEPOSIT_CURRENCY, countCalendarRentalDays } from '@/shared/lib/format'
+import { formatMoney, formatDepositAmount, DEFAULT_DEPOSIT_CURRENCY, countCalendarRentalDays, toApiDayStart, addCalendarDays } from '@/shared/lib/format'
 import { DEFAULT_NATIONALITY } from '@/shared/lib/nationalities'
 import { NationalityField } from '@/shared/forms/NationalityField'
 import { vehicleSelectOption } from '@/shared/lib/vehicleSelect'
@@ -82,7 +82,7 @@ function tierBasisHint(tier: 'daily' | 'half_monthly' | 'monthly', unitRate: num
 }
 
 const emptyForm = {
-  customer_id: '', vehicle_id: '', starts_at: '', planned_ends_at: '',
+  customer_id: '', vehicle_id: '', starts_at: '', planned_ends_at: '', duration_days: '',
   daily_rate: '', half_monthly_rate: '', monthly_rate: '',
   deposit: '', deposit_currency: DEFAULT_DEPOSIT_CURRENCY, odometer: '', notes: '',
   daily_km_allowance: String(DEFAULT_DAILY_KM),
@@ -145,8 +145,8 @@ export function NewContractProvider({ children }: { children: ReactNode }) {
 
   const loadVehicles = useCallback(async (starts?: string, ends?: string, preferredId?: number) => {
     const params = new URLSearchParams()
-    if (starts) params.set('from', toApiDateTime(starts))
-    if (ends) params.set('to', toApiDateTime(ends))
+    if (starts) params.set('from', toApiDayStart(starts))
+    if (ends) params.set('to', toApiDayStart(ends))
     const qs = params.toString()
     const path = qs ? `/vehicles/recommend?${qs}` : '/vehicles/recommend'
     try {
@@ -167,8 +167,8 @@ export function NewContractProvider({ children }: { children: ReactNode }) {
       // نفس قواعد التوفر؛ ممنوع /vehicles بلا status
       try {
         const fb = new URLSearchParams({ per_page: '50', status: 'available' })
-        if (starts) fb.set('from', toApiDateTime(starts))
-        if (ends) fb.set('to', toApiDateTime(ends))
+        if (starts) fb.set('from', toApiDayStart(starts))
+        if (ends) fb.set('to', toApiDayStart(ends))
         const fallback = await api<{ data: Vehicle[] }>(`/vehicles?${fb}`)
         setVehicles(fallback.data)
         return fallback.data
@@ -204,8 +204,8 @@ export function NewContractProvider({ children }: { children: ReactNode }) {
       // وإلا تظهر عربيات محجوزة ثم تُرفض فور الاختيار.
       if (form.starts_at && form.planned_ends_at) {
         const params = new URLSearchParams()
-        params.set('from', toApiDateTime(form.starts_at))
-        params.set('to', toApiDateTime(form.planned_ends_at))
+        params.set('from', toApiDayStart(form.starts_at))
+        params.set('to', toApiDayStart(form.planned_ends_at))
         const v = await api<{ data: Vehicle[] }>(`/vehicles/recommend?${params}`)
         const needle = q.trim().toLowerCase()
         setVehicles(
@@ -259,17 +259,18 @@ export function NewContractProvider({ children }: { children: ReactNode }) {
     setPeriodRentDraft(null)
     setDailyCalcDraft('')
     setLockedVehicleId(opts?.vehicleId)
-    const startsPrefill = opts?.startsAt
-      ? (opts.startsAt.includes('T') ? opts.startsAt.slice(0, 16) : `${opts.startsAt.slice(0, 10)}T10:00`)
-      : ''
-    const endsPrefill = opts?.plannedEndsAt
-      ? (opts.plannedEndsAt.includes('T') ? opts.plannedEndsAt.slice(0, 16) : `${opts.plannedEndsAt.slice(0, 10)}T10:00`)
-      : ''
+    const startsPrefill = opts?.startsAt ? opts.startsAt.slice(0, 10) : ''
+    const prefillDays = opts?.startsAt && opts?.plannedEndsAt
+      ? countCalendarRentalDays(opts.startsAt, opts.plannedEndsAt)
+      : 0
+    const durationPrefill = prefillDays > 0 ? String(prefillDays) : ''
+    const endsPrefill = startsPrefill && prefillDays > 0 ? addCalendarDays(startsPrefill, prefillDays) : ''
     setForm({
       ...emptyForm,
       vehicle_id: opts?.vehicleId ? String(opts.vehicleId) : '',
       customer_id: opts?.customerId ? String(opts.customerId) : '',
       starts_at: startsPrefill,
+      duration_days: durationPrefill,
       planned_ends_at: endsPrefill,
     })
     const customersPromise = canViewCustomers
@@ -353,6 +354,20 @@ export function NewContractProvider({ children }: { children: ReactNode }) {
     }
   }, [open, form.starts_at, form.planned_ends_at, loadVehicles, lockedVehicleId, toast])
 
+  function setSchedule(patch: { starts_at?: string; duration_days?: string }) {
+    setForm((f) => {
+      const starts = patch.starts_at !== undefined ? patch.starts_at : f.starts_at
+      const duration = patch.duration_days !== undefined ? patch.duration_days : f.duration_days
+      const n = Math.floor(Number(duration || 0))
+      return {
+        ...f,
+        starts_at: starts,
+        duration_days: duration,
+        planned_ends_at: starts && Number.isFinite(n) && n >= 1 ? addCalendarDays(starts, n) : '',
+      }
+    })
+  }
+
   function close() {
     setOpen(false)
   }
@@ -394,11 +409,18 @@ export function NewContractProvider({ children }: { children: ReactNode }) {
     const rate = Number(form.daily_rate || 0)
     const halfMonthly = Number(form.half_monthly_rate || 0)
     const monthly = Number(form.monthly_rate || 0)
-    let days = 0
-    if (form.starts_at && form.planned_ends_at) {
-      // ن٫٢ عقود جديدة: عدّ تقويمي شامل الطرفين (٢٩/١١→٥/١٢ = ٧)
-      days = countCalendarRentalDays(form.starts_at, form.planned_ends_at)
+    const durationDays = Math.floor(Number(form.duration_days || 0))
+    if (!form.starts_at) {
+      setErrors({ starts_at: 'حدد تاريخ البداية' })
+      toast.error('حدد تاريخ البداية')
+      return
     }
+    if (!Number.isFinite(durationDays) || durationDays < 1) {
+      setErrors({ duration_days: 'اكتب عدد الأيام (١ أو أكثر)' })
+      toast.error('اكتب عدد الأيام')
+      return
+    }
+    const days = durationDays
     const excessRate = Number(form.excess_km_rate || 0)
     const prepaidKm = Math.max(0, Number(form.prepaid_excess_km || 0))
     const prepaidAmount = prepaidKm * (Number.isFinite(excessRate) ? excessRate : 0)
@@ -439,8 +461,8 @@ export function NewContractProvider({ children }: { children: ReactNode }) {
         json: {
           customer_id: Number(form.customer_id),
           vehicle_id: Number(form.vehicle_id),
-          starts_at: toApiDateTime(form.starts_at),
-          planned_ends_at: toApiDateTime(form.planned_ends_at),
+          starts_at: toApiDayStart(form.starts_at),
+          duration_days: durationDays,
           daily_rate: form.daily_rate ? Number(form.daily_rate) : undefined,
           half_monthly_rate: form.half_monthly_rate ? Number(form.half_monthly_rate) : undefined,
           monthly_rate: form.monthly_rate ? Number(form.monthly_rate) : undefined,
@@ -491,9 +513,9 @@ export function NewContractProvider({ children }: { children: ReactNode }) {
 
   const estimatedDays = useMemo(() => {
     if (!form.starts_at || !form.planned_ends_at) return 0
-    // ن٫٢ عقود جديدة: عدّ تقويمي شامل — مطابق ContractPricingService::DAY_BASIS_CALENDAR
-    return countCalendarRentalDays(form.starts_at, form.planned_ends_at)
-  }, [form.starts_at, form.planned_ends_at])
+    const n = Math.floor(Number(form.duration_days || 0))
+    return Number.isFinite(n) && n >= 1 ? n : 0
+  }, [form.starts_at, form.planned_ends_at, form.duration_days])
 
   const rentTier = useMemo(() => resolveRentTier(estimatedDays), [estimatedDays])
   const rentEstimate = useMemo(() => {
@@ -723,18 +745,30 @@ export function NewContractProvider({ children }: { children: ReactNode }) {
           ) : null}
 
           <DateTimeField
-            label="بداية الحجز"
+            label="تاريخ بداية الحجز"
             required
+            hint="الحساب الفعلي يبدأ من لحظة تسليم العربية — كل يوم ٢٤ ساعة"
             value={form.starts_at}
             error={errors.starts_at}
-            onChange={(e) => setForm({ ...form, starts_at: e.target.value })}
+            onChange={(e) => setSchedule({ starts_at: e.target.value })}
           />
-          <DateTimeField
-            label="نهاية الحجز المخططة"
+          <NumberField
+            label="عدد الأيام"
             required
+            min={1}
+            step={1}
+            inputMode="numeric"
+            placeholder="مثال: 5"
+            value={form.duration_days}
+            error={errors.duration_days}
+            onChange={(e) => setSchedule({ duration_days: e.target.value })}
+          />
+          <DateField
+            label="تاريخ الانتهاء المتوقع (تلقائي)"
+            hint="يُحسب من البداية + عدد الأيام، ويُعاد حسابه عند التسليم الفعلي"
             value={form.planned_ends_at}
-            error={errors.planned_ends_at}
-            onChange={(e) => setForm({ ...form, planned_ends_at: e.target.value })}
+            disabled
+            onChange={() => undefined}
           />
 
           <SelectField
