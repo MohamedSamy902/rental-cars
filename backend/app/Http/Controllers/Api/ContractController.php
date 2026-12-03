@@ -592,6 +592,9 @@ class ContractController extends Controller
             'excess_km_amount' => ['nullable', 'integer', 'min:0'],
             'late_fee_amount' => ['nullable', 'integer', 'min:0'],
             'period_rent_amount' => ['nullable', 'integer', 'min:0'],
+            'remaining_collected' => ['nullable', 'boolean'],
+            'remaining_payment_method' => ['nullable', 'in:cash,card,transfer'],
+            'balance_due_on' => ['nullable', 'date'],
             'notes' => ['nullable', 'string'],
             'signature_data' => ['nullable', 'string'],
             'accessories' => ['nullable', 'array'],
@@ -607,6 +610,8 @@ class ContractController extends Controller
             'excess_km_amount' => 'رسوم كيلو الزيادة',
             'late_fee_amount' => 'رسوم التأخير',
             'period_rent_amount' => 'إيجار المدة النهائي',
+            'remaining_payment_method' => 'طريقة تحصيل المتبقي',
+            'balance_due_on' => 'تاريخ تحصيل المتبقي',
         ]);
 
         $returnedAt = isset($data['returned_at']) ? new \DateTimeImmutable($data['returned_at']) : null;
@@ -622,6 +627,12 @@ class ContractController extends Controller
             ? (int) $data['period_rent_amount']
             : null;
 
+        $remainingCollected = array_key_exists('remaining_collected', $data) && $data['remaining_collected'] !== null
+            ? (bool) $data['remaining_collected']
+            : false;
+        $remainingMethod = isset($data['remaining_payment_method']) ? (string) $data['remaining_payment_method'] : null;
+        $remainingDueOn = $data['balance_due_on'] ?? null;
+
         try {
             $contract = $this->lifecycle->completeOnReturn(
                 $contract,
@@ -633,6 +644,9 @@ class ContractController extends Controller
                 $excessOverride,
                 $lateFeeOverride,
                 $periodRentOverride,
+                $remainingCollected,
+                $remainingMethod,
+                $remainingDueOn,
             );
         } catch (DomainException $e) {
             return response()->json(['message' => $e->getMessage()], 422);

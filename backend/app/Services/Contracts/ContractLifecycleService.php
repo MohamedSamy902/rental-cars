@@ -885,8 +885,11 @@ class ContractLifecycleService
         ?int $excessKmAmountOverride = null,
         ?int $lateFeeOverride = null,
         ?int $periodRentAmountOverride = null,
+        bool $remainingCollected = false,
+        ?string $remainingMethod = null,
+        ?string $balanceDueOn = null,
     ): Contract {
-        return DB::transaction(function () use ($contract, $odometerIn, $returnedAt, $userId, $damageFee, $inspection, $excessKmAmountOverride, $lateFeeOverride, $periodRentAmountOverride) {
+        return DB::transaction(function () use ($contract, $odometerIn, $returnedAt, $userId, $damageFee, $inspection, $excessKmAmountOverride, $lateFeeOverride, $periodRentAmountOverride, $remainingCollected, $remainingMethod, $balanceDueOn) {
             /** @var Contract $locked */
             $locked = Contract::query()->whereKey($contract->id)->lockForUpdate()->firstOrFail();
             if ($locked->status !== 'active') {
@@ -1017,19 +1020,20 @@ class ContractLifecycleService
             }
             $this->accounting->postContractClose($closeContract, $userId);
 
+            $paidIn = (int) Payment::query()
+                ->where('link_type', 'contract')
+                ->where('link_id', $locked->id)
+                ->where('direction', 'in')
+                ->sum('amount');
+            $paidOut = (int) Payment::query()
+                ->where('link_type', 'contract')
+                ->where('link_id', $locked->id)
+                ->where('direction', 'out')
+                ->sum('amount');
+            $netPaid = max(0, $paidIn - $paidOut);
+
             // Early termination surplus → client credit balance (P0 / 3.5 · 8.2).
             if ($end < $plannedEnd) {
-                $paidIn = (int) Payment::query()
-                    ->where('link_type', 'contract')
-                    ->where('link_id', $locked->id)
-                    ->where('direction', 'in')
-                    ->sum('amount');
-                $paidOut = (int) Payment::query()
-                    ->where('link_type', 'contract')
-                    ->where('link_id', $locked->id)
-                    ->where('direction', 'out')
-                    ->sum('amount');
-                $netPaid = max(0, $paidIn - $paidOut);
                 $surplus = $netPaid - $finalInt;
                 if ($surplus > 0) {
                     $customer = Customer::query()->findOrFail($locked->customer_id);
@@ -1038,6 +1042,26 @@ class ContractLifecycleService
                         'contract_id' => $locked->id,
                         'notes' => 'فائض إنهاء مبكر للعقد '.$locked->number,
                     ], $userId);
+                }
+            }
+
+            // المتبقي على العميل عند الإقفال: المشغّل يقرّر صراحةً إن استلمه فعلاً أو يظل مؤجلاً بتاريخ تحصيل.
+            $owedAtClose = max(0, $finalInt - $netPaid);
+            if ($owedAtClose > 0) {
+                if ($remainingCollected) {
+                    $this->accounting->recordPayment([
+                        'amount' => $owedAtClose,
+                        'method' => $remainingMethod ?: 'cash',
+                        'direction' => 'in',
+                        'link_type' => 'contract',
+                        'link_id' => $locked->id,
+                        'reference' => 'RCT-'.$locked->number,
+                        'notes' => 'تحصيل المتبقي عند استلام العربية',
+                    ], $userId);
+                } elseif (! empty($balanceDueOn)) {
+                    Contract::query()->whereKey($locked->id)->update([
+                        'balance_due_on' => \Carbon\Carbon::parse((string) $balanceDueOn)->toDateString(),
+                    ]);
                 }
             }
 
@@ -1050,6 +1074,8 @@ class ContractLifecycleService
                     'approved_days' => $billableDays,
                     'tagged_late_days' => $lateDays,
                     'final_total' => $locked->final_total,
+                    'remaining_at_close' => $owedAtClose,
+                    'remaining_collected' => $remainingCollected,
                 ],
             ]);
 

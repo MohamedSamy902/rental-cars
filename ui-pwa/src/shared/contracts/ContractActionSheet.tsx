@@ -39,6 +39,8 @@ type Form = {
   payment_amount: string
   payment_method: string
   balance_due_on: string
+  remaining_collected: string
+  remaining_payment_method: string
 }
 
 type Props = {
@@ -151,6 +153,17 @@ export function ContractActionSheet({ action, selected, vehicles, saving, form, 
   const suggestedLateFee = timing?.state === 'late' && handoverContract
     ? timing.lateStartedDays * Math.max(0, Math.floor(Number(selected?.frozen_daily_rate || 0)))
     : 0
+  // المتبقي المتوقع بعد الإيجار النهائي والرسوم المكتوبة حالياً — نفس معادلة التحقق في useContractLifecycle.
+  const returnOwed = (() => {
+    if (!selected?.ledger) return 0
+    const rent = form.period_rent_amount !== ''
+      ? Number(form.period_rent_amount)
+      : Number(selected.ledger.contract_total || 0)
+    const fees = Number(form.late_fee_amount || 0)
+      + Number(form.excess_km_amount || 0)
+      + Number(form.damage_fee || 0)
+    return Math.max(0, Math.round(rent + fees) - Number(selected.ledger.paid || 0))
+  })()
 
   useEffect(() => {
     if (action !== 'return' || timing?.state !== 'late' || !handoverContract) return
@@ -369,9 +382,11 @@ export function ContractActionSheet({ action, selected, vehicles, saving, form, 
               مدفوع سابقاً {formatMoney(selected.ledger.paid)} · متبقي {formatMoney(selected.ledger.balance)} · إجمالي العقد {formatMoney(selected.ledger.contract_total)}
             </strong>
             <span className="muted">
-              {selected.ledger.balance > 0
-                ? `يوجد مبلغ متبقي على العميل${selected.balance_due_on ? ` · استحقاق ${formatDate(selected.balance_due_on)}` : ''} — إن ثبّتَّ إيجار المدة النهائي كما هو يظل المتبقي مطلوباً بعد الاستلام (يُحصَّل من «تحصيل»). نزّل الخانة بما يقابل أيام الاستخدام إن أردت تثبيت الإجمالي النهائي على الفعلي.`
-                : 'مسدد بالكامل — لا يوجد متبقي على العميل.'}
+              {returnOwed > 0
+                ? `يتبقى على العميل ${formatMoney(returnOwed)} بعد الإيجار النهائي والرسوم الحالية${selected.balance_due_on && selected.ledger.balance > 0 ? ` · استحقاق المتبقي الأصلي ${formatDate(selected.balance_due_on)}` : ''}. حدّد بالأسفل: هل استلمته فعلاً عند الاستلام؟ أم سيظل مؤجلاً بتاريخ تحصيل.`
+                : selected.ledger.balance > 0
+                  ? 'بتعديلك للإيجار النهائي أصبح المدفوع يغطي الإجمالي الجديد — الفائض إن وُجد يُرحَّل رصيداً للعميل.'
+                  : 'مسدد بالكامل — لا يوجد متبقي على العميل.'}
             </span>
           </div>
         ) : null}
@@ -453,6 +468,51 @@ export function ContractActionSheet({ action, selected, vehicles, saving, form, 
               hint="اختياري — يُحفظ محلياً مع سجل الفحص"
             />
           </>
+        ) : null}
+        {action === 'return' && returnOwed > 0 ? (
+          <div
+            className="rpm-due-banner"
+            role="status"
+            style={{
+              gridColumn: '1 / -1',
+              padding: '0.85rem 1rem',
+              borderRadius: 'var(--radius-sm, 12px)',
+              border: '1px solid var(--border)',
+              display: 'grid',
+              gap: '0.5rem',
+            }}
+          >
+            <strong>المبلغ المتبقي على العميل {formatMoney(returnOwed)}</strong>
+            <span className="muted">هل استلمت هذا المبلغ فعلاً عند الاستلام؟ (الأغلب نعم — حدّد طريقه إن استلمته، أو تاريخه إن سيظل مؤجلاً.)</span>
+            <label style={{ display: 'flex', alignItems: 'center', gap: '0.5rem', fontWeight: 700 }}>
+              <input
+                type="checkbox"
+                checked={form.remaining_collected === '1'}
+                onChange={(e) => patch({ remaining_collected: e.target.checked ? '1' : '0' })}
+              />
+              استلمته بالفعل
+            </label>
+            {form.remaining_collected === '1' ? (
+              <SelectField
+                label="طريقة تحصيل المتبقي"
+                options={[
+                  { value: 'cash', label: 'نقدي' },
+                  { value: 'card', label: 'بطاقة' },
+                  { value: 'transfer', label: 'تحويل' },
+                ]}
+                value={form.remaining_payment_method}
+                onChange={(e) => patch({ remaining_payment_method: e.target.value })}
+              />
+            ) : (
+              <DateField
+                label="تاريخ تحصيل المتبقي"
+                required
+                value={form.balance_due_on}
+                onChange={(e) => patch({ balance_due_on: e.target.value })}
+                hint="سيظل المبلغ مطلوباً بهذا التاريخ ولا يُسجَّل كمحصّل."
+              />
+            )}
+          </div>
         ) : null}
         {action === 'handover' || action === 'return' || action === 'swap' ? (
           <TextAreaField label="ملاحظات الفحص" value={form.notes} onChange={(e) => patch({ notes: e.target.value })} />

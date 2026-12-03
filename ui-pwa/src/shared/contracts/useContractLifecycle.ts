@@ -10,6 +10,7 @@ const emptyForm = {
   notes: '', damage_position: '', damage_description: '',
   damage_photo_path: '', deduct_amount: '', deduct_reason: '',
   payment_amount: '', payment_method: 'cash', balance_due_on: '',
+  remaining_collected: '1', remaining_payment_method: 'cash',
 }
 
 export function useContractLifecycle(onMutated?: () => void) {
@@ -138,6 +139,21 @@ export function useContractLifecycle(onMutated?: () => void) {
         return
       }
     }
+    if (action === 'return') {
+      // المتبقي على العميل بعد الإيجار النهائي والرسوم: إن اختار المشغّل أنه لم يستلمه يلزم تاريخ تحصيل.
+      const paid = Number(selected.ledger?.paid || 0)
+      const rent = form.period_rent_amount !== ''
+        ? Number(form.period_rent_amount)
+        : Number(selected.ledger?.contract_total || 0)
+      const fees = Number(form.late_fee_amount || 0)
+        + Number(form.excess_km_amount || 0)
+        + Number(form.damage_fee || 0)
+      const owed = Math.max(0, Math.round(rent + fees) - paid)
+      if (owed > 0 && form.remaining_collected !== '1' && !form.balance_due_on) {
+        toast.error('حدّد تاريخ تحصيل المتبقي إن لم تستلمه')
+        return
+      }
+    }
     if (action === 'extend') {
       const days = Number(form.extension_days || 0)
       const rent = Number(form.period_rent || 0)
@@ -200,6 +216,13 @@ export function useContractLifecycle(onMutated?: () => void) {
             period_rent_amount: form.period_rent_amount !== ''
               ? Math.max(0, Math.round(Number(form.period_rent_amount) || 0))
               : undefined,
+            remaining_collected: form.remaining_collected === '1',
+            remaining_payment_method: form.remaining_collected === '1'
+              ? (form.remaining_payment_method || 'cash')
+              : undefined,
+            balance_due_on: form.remaining_collected === '1'
+              ? undefined
+              : (form.balance_due_on || undefined),
             notes: form.notes || undefined,
             damages,
           },
