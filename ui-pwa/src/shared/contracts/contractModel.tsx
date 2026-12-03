@@ -129,6 +129,13 @@ export type Contract = {
     approved_days?: number | null
     previous_rent_basis?: string | null
     rent_basis?: string | null
+    extension_rent?: number | null
+    previous_period_rent?: number | null
+    period_rent?: number | null
+    payment_amount?: number | null
+    payment_method?: string | null
+    balance_due_on?: string | null
+    remaining?: number | null
     by_user_id?: number | null
   }>
   timeline?: TimelineItem[]

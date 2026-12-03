@@ -148,6 +148,19 @@ export function useContractLifecycle(onMutated?: () => void) {
         toast.error('أدخل إيجار مدة التمديد فقط')
         return
       }
+      const paid = form.payment_amount ? Number(form.payment_amount) : 0
+      if (!Number.isFinite(paid) || paid < 0) {
+        toast.error('المحصّل عند التمديد لا يمكن أن يكون سالباً')
+        return
+      }
+      if (paid > rent) {
+        toast.error('المحصّل عند التمديد لا يزيد عن إيجار مدة التمديد')
+        return
+      }
+      if (paid > 0 && paid < rent && !form.balance_due_on) {
+        toast.error('حدد تاريخ تحصيل باقي مبلغ التمديد')
+        return
+      }
     }
 
     setSaving(true)
@@ -200,6 +213,9 @@ export function useContractLifecycle(onMutated?: () => void) {
           json: {
             extension_days: Number(form.extension_days),
             period_rent: Math.round(Number(form.period_rent)),
+            payment_amount: form.payment_amount ? Math.round(Number(form.payment_amount)) : undefined,
+            payment_method: form.payment_amount ? (form.payment_method || 'cash') : undefined,
+            balance_due_on: form.balance_due_on || undefined,
             planned_ends_at: form.planned_ends_at || undefined,
           },
         })

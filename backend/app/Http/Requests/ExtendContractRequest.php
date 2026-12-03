@@ -20,7 +20,7 @@ class ExtendContractRequest extends FormRequest
      */
     protected function digitKeys(): array
     {
-        return ['planned_ends_at', 'extension_days', 'period_rent'];
+        return ['planned_ends_at', 'extension_days', 'period_rent', 'payment_amount'];
     }
 
     /**
@@ -32,6 +32,9 @@ class ExtendContractRequest extends FormRequest
             'planned_ends_at' => ['nullable', 'date', 'before:2100-01-01'],
             'extension_days' => ['nullable', 'integer', 'min:1', 'max:3660'],
             'period_rent' => ['required', 'integer', 'min:1'],
+            'payment_amount' => ['nullable', 'integer', 'min:0'],
+            'payment_method' => ['nullable', 'in:cash,card,transfer'],
+            'balance_due_on' => ['nullable', 'date'],
             // يُتجاهل في الخدمة (التمديد داخل نفس العقد يحافظ على starts_at الأصلية).
             'starts_at' => ['nullable', 'date'],
         ];
@@ -79,6 +82,9 @@ class ExtendContractRequest extends FormRequest
             'planned_ends_at' => 'نهاية التمديد',
             'extension_days' => 'مدة التمديد',
             'period_rent' => 'إيجار مدة التمديد',
+            'payment_amount' => 'المحصّل عند التمديد',
+            'payment_method' => 'طريقة التحصيل',
+            'balance_due_on' => 'تاريخ تحصيل باقي مبلغ التمديد',
             'starts_at' => 'بداية التمديد',
         ];
     }
@@ -97,6 +103,10 @@ class ExtendContractRequest extends FormRequest
             'period_rent.required' => 'إيجار مدة التمديد مطلوب.',
             'period_rent.integer' => 'إيجار مدة التمديد يجب أن يكون عدداً صحيحاً.',
             'period_rent.min' => 'إيجار مدة التمديد يجب أن يكون أكبر من صفر.',
+            'payment_amount.integer' => 'المحصّل عند التمديد يجب أن يكون عدداً صحيحاً.',
+            'payment_amount.min' => 'المحصّل عند التمديد لا يمكن أن يكون سالباً.',
+            'payment_method.in' => 'طريقة التحصيل غير صالحة.',
+            'balance_due_on.date' => 'تاريخ تحصيل باقي مبلغ التمديد غير صالح.',
             'starts_at.date' => 'بداية التمديد غير صالحة.',
         ];
     }

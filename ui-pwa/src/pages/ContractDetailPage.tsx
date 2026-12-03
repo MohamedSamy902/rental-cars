@@ -735,6 +735,22 @@ export function ContractDetailPage() {
                     {ext.planned_ends_at ? formatDateTime(ext.planned_ends_at) : '—'}
                     {ext.extended_at ? ` · ${formatDateTime(ext.extended_at)}` : ''}
                   </p>
+                  {ext.extension_rent != null || ext.payment_amount != null ? (
+                    <p className="muted">
+                      إيجار التمديد {ext.extension_rent != null ? formatMoney(ext.extension_rent) : '—'}
+                      {ext.payment_amount != null
+                        ? ` · المحصّل ${formatMoney(ext.payment_amount)}`
+                        : ''}
+                      {ext.remaining != null && ext.remaining > 0
+                        ? ` · المتبقي ${formatMoney(ext.remaining)}${ext.balance_due_on ? ` · استحقاق ${formatDate(ext.balance_due_on)}` : ' · بلا موعد تحصيل'}`
+                        : ext.payment_amount != null && ext.payment_amount > 0
+                          ? ' · مدفوع'
+                          : ''}
+                      {ext.period_rent != null
+                        ? ` · إجمالي العقد بعد التمديد ${formatMoney(ext.period_rent)}`
+                        : ''}
+                    </p>
+                  ) : null}
                 </div>
               </div>
             ))}

@@ -208,6 +208,9 @@ export function ContractActionSheet({ action, selected, vehicles, saving, form, 
                   period_rent: rent > 0 ? String(Math.round(rent)) : form.period_rent,
                   planned_ends_at: form.planned_ends_at || extendPreview.newEnd,
                   extension_days: form.extension_days,
+                  payment_amount: form.payment_amount,
+                  payment_method: form.payment_method,
+                  balance_due_on: form.balance_due_on,
                 })
                 return
               }
@@ -522,6 +525,54 @@ export function ContractActionSheet({ action, selected, vehicles, saving, form, 
                 أدخل عدد أيام التمديد لعرض إيجار مدة التمديد فقط تلقائياً.
               </p>
             )}
+            {extendPreview.newDays > 0 && Number(periodRentValue || 0) > 0 ? (
+              <>
+                <div
+                  className="rpm-due-banner"
+                  role="status"
+                  style={{
+                    gridColumn: '1 / -1',
+                    padding: '0.85rem 1rem',
+                    borderRadius: 'var(--radius-sm, 12px)',
+                    border: '1px solid var(--border)',
+                    display: 'grid',
+                    gap: '0.25rem',
+                  }}
+                >
+                  <strong>
+                    إجمالي مبلغ العقد بعد التمديد: {formatMoney(extendPreview.previousRent + Math.round(Number(periodRentValue || 0)))}
+                  </strong>
+                  <span className="muted">
+                    السابق {formatMoney(extendPreview.previousRent)} + تمديد {formatMoney(Math.round(Number(periodRentValue || 0)))} = الإجمالي الجديد.
+                  </span>
+                </div>
+                <MoneyField
+                  label="المحصّل عند التمديد"
+                  value={form.payment_amount}
+                  onChange={(e) => patch({ payment_amount: e.target.value })}
+                  hint="اتركه 0 إن لم يُحصَّل شيء بعد؛ يُسجَّل دفعة في حساب العقد."
+                />
+                <SelectField
+                  label="طريقة التحصيل"
+                  options={[
+                    { value: 'cash', label: 'نقدي' },
+                    { value: 'card', label: 'بطاقة' },
+                    { value: 'transfer', label: 'تحويل' },
+                  ]}
+                  value={form.payment_method}
+                  onChange={(e) => patch({ payment_method: e.target.value })}
+                />
+                {Number(form.payment_amount || 0) > 0 && Number(form.payment_amount || 0) < Math.round(Number(periodRentValue || 0)) ? (
+                  <DateField
+                    label="تاريخ تحصيل باقي مبلغ التمديد"
+                    required
+                    value={form.balance_due_on}
+                    onChange={(e) => patch({ balance_due_on: e.target.value })}
+                    hint="إشعار قبل الموعد بيومين حتى اكتمال السداد"
+                  />
+                ) : null}
+              </>
+            ) : null}
           </>
         ) : null}
         {action === 'swap' ? (

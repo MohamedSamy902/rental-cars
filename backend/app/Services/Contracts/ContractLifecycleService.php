@@ -1271,7 +1271,7 @@ class ContractLifecycleService
      * ن٫١٨: تمديد داخل نفس العقد (معتمد أو نشط) — يطيل planned_ends_at فقط.
      * period_rent = إيجار **مدة التمديد فقط**؛ إيجار المدة السابقة يبقى ويُجمع عليه ثم يُعكس الإجمالي على frozen_*.
      *
-     * @param  array{planned_ends_at?: string, extension_days?: int, period_rent: int|string, starts_at?: string}  $data
+     * @param  array{planned_ends_at?: string, extension_days?: int, period_rent: int|string, payment_amount?: int|string|null, payment_method?: string|null, balance_due_on?: string|null, starts_at?: string}  $data
      */
     public function extend(Contract $source, array $data, ?int $userId = null): Contract
     {
@@ -1303,6 +1303,19 @@ class ContractLifecycleService
             if ($extensionRent < 1) {
                 throw new DomainException('إيجار مدة التمديد مطلوب ويجب أن يكون أكبر من صفر.');
             }
+
+            $extensionPayment = (int) ($data['payment_amount'] ?? 0);
+            if ($extensionPayment > $extensionRent) {
+                throw new DomainException('المحصّل عند التمديد لا يزيد عن إيجار مدة التمديد.');
+            }
+            $extensionDueOn = $data['balance_due_on'] ?? null;
+            if ($extensionPayment > 0 && $extensionPayment < $extensionRent && empty($extensionDueOn)) {
+                throw new DomainException('حدد تاريخ تحصيل باقي مبلغ التمديد.');
+            }
+            $extensionRemaining = $extensionRent - $extensionPayment;
+            $extensionMethod = $extensionPayment > 0
+                ? (string) ($data['payment_method'] ?? 'cash')
+                : null;
 
             /** @var Vehicle $vehicle */
             $vehicle = Vehicle::query()->whereKey($locked->vehicle_id)->lockForUpdate()->firstOrFail();
@@ -1382,6 +1395,10 @@ class ContractLifecycleService
                 'extension_rent' => $extensionRent,
                 'period_rent' => $totalRent,
                 'unit_rate' => $unitRate,
+                'payment_amount' => $extensionPayment,
+                'payment_method' => $extensionMethod,
+                'balance_due_on' => $extensionRemaining > 0 ? ($extensionDueOn ?: null) : null,
+                'remaining' => $extensionRemaining,
                 'by_user_id' => $userId,
             ];
 
@@ -1395,6 +1412,21 @@ class ContractLifecycleService
                 'period_rent' => null,
                 ...$ratePatch,
             ])->save();
+
+            if ($extensionPayment > 0) {
+                $this->accounting->recordPayment([
+                    'amount' => $extensionPayment,
+                    'method' => $extensionMethod ?? 'cash',
+                    'direction' => 'in',
+                    'reference' => 'EXT-'.$locked->number,
+                    'link_type' => 'contract',
+                    'link_id' => $locked->id,
+                    'notes' => 'دفعة عند تمديد العقد',
+                    'balance_due_on' => $extensionRemaining > 0 ? $extensionDueOn : null,
+                ], $userId);
+            } elseif ($extensionRemaining > 0 && ! empty($extensionDueOn)) {
+                $this->syncBalanceDueOn($locked, $extensionDueOn);
+            }
 
             AuditLog::query()->create([
                 'user_id' => $userId,
@@ -1413,14 +1445,20 @@ class ContractLifecycleService
                     'rent_basis' => $rentBasis,
                     'extension_rent' => $extensionRent,
                     'period_rent' => $totalRent,
+                    'payment_amount' => $extensionPayment,
+                    'remaining' => $extensionRemaining,
+                    'balance_due_on' => $extensionRemaining > 0 ? ($extensionDueOn ?: null) : null,
                     'allowed_km' => $allowedKm,
                     ...$ratePatch,
                 ],
             ]);
 
+            $extensionMoney = $extensionPayment > 0
+                ? " · محصّل {$extensionPayment}" . ($extensionRemaining > 0 ? " ومتبقٍ {$extensionRemaining}" : '')
+                : ($extensionRemaining > 0 ? " · لم يُحصَّل من مبلغ التمديد {$extensionRent}" : '');
             $this->notifyLifecycle(
                 'تم تمديد العقد',
-                "العقد {$locked->number}: النهاية أصبحت {$newEnd->format('Y-m-d H:i')} ({$newDays} يوماً) · تمديد {$extensionRent} + سابق {$previousRent}.",
+                "العقد {$locked->number}: النهاية أصبحت {$newEnd->format('Y-m-d H:i')} ({$newDays} يوماً) · تمديد {$extensionRent} + سابق {$previousRent}{$extensionMoney}.",
                 $locked,
                 $userId,
             );
