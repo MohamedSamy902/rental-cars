@@ -122,7 +122,8 @@ export function useContractLifecycle(onMutated?: () => void) {
 
     if (action === 'handover') {
       const paid = form.payment_amount ? Number(form.payment_amount) : 0
-      const total = Number(selected.final_total || selected.ledger?.contract_total || 0)
+      // دفعة التسليم تُحسب على المتبقي فقط (يشمل أي تمديد غير محصّل)، لا إجمالي العقد.
+      const total = Number(selected.ledger?.balance ?? selected.final_total ?? selected.ledger?.contract_total ?? 0)
       const left = Math.max(0, total - paid)
       if (paid > 0 && left > 0 && !form.balance_due_on) {
         toast.error('حدد تاريخ تحصيل باقي المبلغ')

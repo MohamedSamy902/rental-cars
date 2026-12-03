@@ -165,6 +165,43 @@ class ExtendCollectionTest extends TestCase
         ])->assertStatus(422)->assertJsonPath('message', 'المحصّل عند التمديد لا يزيد عن إيجار مدة التمديد.');
     }
 
+    public function test_handover_after_full_payment_plus_unpaid_extension_uses_remaining(): void
+    {
+        $create = $this->postJson('/api/contracts', [
+            'payment_amount' => 5000,
+            'payment_method' => 'cash',
+            'customer_id' => $this->customer->id,
+            'vehicle_id' => $this->vehicle->id,
+            'starts_at' => now()->toIso8601String(),
+            'planned_ends_at' => now()->addDays(4)->toIso8601String(),
+            'daily_rate' => 1000,
+            'deposit' => 2000,
+        ])->assertCreated();
+        $id = (int) $create->json('data.id');
+        $this->postJson("/api/contracts/{$id}/approve")->assertOk();
+
+        $this->postJson("/api/contracts/{$id}/extend", [
+            'extension_days' => 3,
+            'period_rent' => 2600,
+        ])->assertOk();
+
+        $before = Contract::query()->findOrFail($id);
+        $this->assertSame(2600, app(\App\Services\Contracts\ContractLedgerMath::class)->remainingCollectible($before));
+
+        $due = now()->addDays(7)->toDateString();
+        $this->postJson("/api/contracts/{$id}/handover", [
+            'odometer_out' => 10000,
+            'payment_amount' => 1000,
+            'payment_method' => 'cash',
+            'balance_due_on' => $due,
+        ])->assertOk()->assertJsonPath('data.status', 'active');
+
+        $after = Contract::query()->findOrFail($id);
+        $this->assertSame(1600, app(\App\Services\Contracts\ContractLedgerMath::class)->remainingCollectible($after));
+        $this->assertNotEmpty($after->balance_due_on?->toDateString());
+        $this->assertSame(1, Payment::query()->where('link_id', $id)->where('amount', 1000)->where('paid_at', '>', now()->subMinute())->count());
+    }
+
     public function test_extension_without_payment_keeps_history_visible(): void
     {
         $id = $this->approvedContract();

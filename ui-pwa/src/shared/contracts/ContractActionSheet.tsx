@@ -426,11 +426,36 @@ export function ContractActionSheet({ action, selected, vehicles, saving, form, 
         ) : null}
         {action === 'handover' ? (
           <>
+            {selected?.ledger ? (
+              <div
+                className="rpm-due-banner"
+                role="status"
+                style={{
+                  gridColumn: '1 / -1',
+                  padding: '0.85rem 1rem',
+                  borderRadius: 'var(--radius-sm, 12px)',
+                  border: '1px solid var(--border)',
+                  display: 'grid',
+                  gap: '0.25rem',
+                }}
+              >
+                <strong>
+                  مدفوع سابقاً {formatMoney(selected.ledger.paid)} · متبقي {formatMoney(selected.ledger.balance)} · إجمالي العقد {formatMoney(selected.ledger.contract_total)}
+                </strong>
+                <span className="muted">
+                  {selected.ledger.balance > 0
+                    ? `المتبقي هو ما يمكن تحصيله الآن (يشمل أي تمديد غير محصّل)${selected.balance_due_on ? ` · استحقاق ${formatDate(selected.balance_due_on)}` : ''} — إجمالي العقد للتوضيح فقط.`
+                    : 'مسدد بالكامل — لا يوجد متبقي.'}
+                </span>
+              </div>
+            ) : null}
             <MoneyField
               label="دفعة عند التسليم"
               value={form.payment_amount}
               onChange={(e) => patch({ payment_amount: e.target.value })}
-              hint={`يمكن دفع جزء من الإيجار — تقدير العقد ${formatMoney(estimatedTotal)}`}
+              hint={selected?.ledger
+                ? `المتبقي على العميل ${formatMoney(selected.ledger.balance)} — إجمالي العقد ${formatMoney(selected.ledger.contract_total)} (مدفوع منه ${formatMoney(selected.ledger.paid)})`
+                : `يمكن دفع جزء من الإيجار — تقدير العقد ${formatMoney(estimatedTotal)}`}
             />
             <SelectField
               label="طريقة الدفعة"
@@ -442,7 +467,7 @@ export function ContractActionSheet({ action, selected, vehicles, saving, form, 
               value={form.payment_method}
               onChange={(e) => patch({ payment_method: e.target.value })}
             />
-            {Number(form.payment_amount || 0) > 0 && Number(form.payment_amount || 0) < estimatedTotal ? (
+            {Number(form.payment_amount || 0) > 0 && Number(form.payment_amount || 0) < (selected?.ledger?.balance ?? estimatedTotal) ? (
               <DateField
                 label="تاريخ تحصيل باقي المبلغ"
                 required
