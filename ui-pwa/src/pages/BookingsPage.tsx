@@ -293,7 +293,6 @@ export function BookingsPage() {
         <VehicleListPhoto
           url={b.vehicle?.primary_photo_url}
           alt={b.vehicle ? `${b.vehicle.brand} ${b.vehicle.model}` : 'عربية'}
-          zoomable
         />
       ),
       mobile: 'thumb',
