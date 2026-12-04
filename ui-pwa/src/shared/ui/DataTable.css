@@ -443,7 +443,7 @@
   min-width: 0;
 }
 
-/* الحقول ٢×٢ + صورة على الشمال (عمود ثالث) بطول الصفّين */
+/* الحقول ٢×٢ + صورة على الشمال (عمود ثالث) بطول الصفّين — زي كروت العربيات */
 .rpm-dt-card__body.has-thumb {
   grid-template-columns: minmax(0, 1fr) 5.5rem;
   align-items: stretch;
@@ -458,13 +458,14 @@
   display: grid;
   min-width: 0;
   width: 5.5rem;
-  height: 5.5rem;
-  max-height: 5.5rem;
+  /* نفس ارتفاع صفين من الحقول في كروت الأسطول؛ يمنع تمدد الشريط الطويل في كروت العقود */
+  min-height: 5.5rem;
+  max-height: 8rem;
   border-radius: 12px;
   overflow: hidden;
   background: var(--surface-2);
   border: 1px solid var(--hairline);
-  align-self: start;
+  align-self: stretch;
 }
 
 .rpm-dt-card__thumb > * {
