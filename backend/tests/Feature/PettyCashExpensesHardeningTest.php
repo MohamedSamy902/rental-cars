@@ -196,6 +196,30 @@ class PettyCashExpensesHardeningTest extends TestCase
             ->assertJsonPath('data.payment_method', 'cash');
     }
 
+
+    public function test_1_expense_from_zero_balance_goes_negative(): void
+    {
+        Sanctum::actingAs($this->admin);
+        $this->postJson('/api/petty-cash', [
+            'employee_id' => $this->haitham->id,
+            'balance' => 0,
+        ])->assertCreated();
+
+        $haithamUser = $this->makeUser('هيثم', $this->haitham->id, ['expenses.create', 'expenses.view']);
+        Sanctum::actingAs($haithamUser);
+
+        $this->postJson('/api/expenses', [
+            'title' => 'صرف والرصيد صفر',
+            'scope' => 'general',
+            'amount' => 80,
+            'spent_on' => now()->toDateString(),
+        ])->assertCreated()
+            ->assertJsonPath('data.from_petty_cash', true);
+
+        $account = PettyCashAccount::query()->where('employee_id', $this->haitham->id)->firstOrFail();
+        $this->assertSame(-80, (int) $account->balance);
+    }
+
     public function test_1_expense_from_petty_cash_can_push_balance_below_zero(): void
     {
         Sanctum::actingAs($this->admin);

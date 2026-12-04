@@ -256,6 +256,8 @@ class WorkOrderService
             'work_order',
             null,
             $workOrderId,
+            null,
+            true,
         );
 
         $this->accounting->postCustodySpend(

@@ -489,7 +489,10 @@ class PettyCashService
 
             $opening = $this->resolveOpeningBalanceForWrite($account);
             $beforeBalance = $this->calculateBalanceFromDb($account->id, $opening);
-            if (! $allowNegativeBalance && $amount > $beforeBalance) {
+            // مصروف/صيانة: الرصيد يقدر ينزل تحت الصفر. المخزون وغيره يفضل يرفض لو الرصيد مش مكفي.
+            $mayGoNegative = $allowNegativeBalance
+                || in_array($sourceType, ['expense', 'work_order'], true);
+            if (! $mayGoNegative && $amount > $beforeBalance) {
                 throw new DomainException($insufficientMessage ?: 'رصيد العهدة غير كافٍ.');
             }
 
