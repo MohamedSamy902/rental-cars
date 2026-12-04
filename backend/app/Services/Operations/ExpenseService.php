@@ -7,7 +7,6 @@ use App\Models\AuditLog;
 use App\Models\Expense;
 use App\Models\JournalEntry;
 use App\Models\JournalLine;
-use App\Models\TenantSetting;
 use App\Models\User;
 use App\Models\WorkOrder;
 use App\Services\Accounting\AccountingService;
@@ -24,19 +23,6 @@ class ExpenseService
         private readonly PettyCashService $pettyCash,
     ) {}
 
-    public function shouldAskPettyCashSource(): bool
-    {
-        $ops = TenantSetting::query()->value('operational');
-        if (! is_array($ops) || ! array_key_exists('expense_ask_petty_cash_source', $ops)) {
-            return true;
-        }
-
-        return (bool) $ops['expense_ask_petty_cash_source'];
-    }
-
-    /**
-     * @param  array<string, mixed>  $data
-     */
     public function create(array $data, ?int $userId = null): Expense
     {
         $actor = $this->pettyCash->assertKnownActor($userId);
@@ -80,6 +66,7 @@ class ExpenseService
                     $actor->id,
                     'expense',
                     $expense->id,
+                    allowNegativeBalance: true,
                 );
             }
 
@@ -182,6 +169,7 @@ class ExpenseService
                     $actor->id,
                     'expense',
                     $locked->id,
+                    allowNegativeBalance: true,
                 );
             }
 
@@ -249,8 +237,8 @@ class ExpenseService
      */
     private function resolvePettyCashPolicy(array $data, User $actor): array
     {
-        $askSource = $this->shouldAskPettyCashSource();
-        $fromPetty = $askSource ? ! empty($data['from_petty_cash']) : true;
+        $canChooseSource = $actor->hasPermission('petty_cash.manage') || $actor->hasPermission('hr.custody');
+        $fromPetty = $canChooseSource ? ! empty($data['from_petty_cash']) : true;
 
         if (! $fromPetty) {
             return [false, isset($data['employee_id']) && $data['employee_id'] ? (int) $data['employee_id'] : null];
@@ -264,8 +252,8 @@ class ExpenseService
         if ($requestedEmployeeId < 1) {
             if ($ownEmployeeId > 0) {
                 $requestedEmployeeId = $ownEmployeeId;
-            } elseif (! $askSource) {
-                throw new DomainException('اختر موظف العهدة أو اربط حسابك بموظف — الإعداد يُلزم تسجيل كل المصروفات على العهدة.');
+            } elseif (! $canChooseSource) {
+                throw new DomainException('اربط حسابك بسجل موظف أولاً — تسجيل المصروفات للموظف يتم من عهدته فقط.');
             }
         }
 

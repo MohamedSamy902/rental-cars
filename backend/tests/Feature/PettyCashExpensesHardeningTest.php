@@ -151,8 +151,14 @@ class PettyCashExpensesHardeningTest extends TestCase
         $this->assertSame(1850, (int) $account->balance);
     }
 
-    public function test_1_toggle_on_allows_non_petty_cash_expense(): void
+    public function test_1_employee_is_forced_to_petty_cash_even_if_from_petty_false_is_sent(): void
     {
+        Sanctum::actingAs($this->admin);
+        $this->postJson('/api/petty-cash', [
+            'employee_id' => $this->haitham->id,
+            'balance' => 500,
+        ])->assertCreated();
+
         $haithamUser = $this->makeUser('هيثم', $this->haitham->id, ['expenses.create', 'expenses.view']);
         Sanctum::actingAs($haithamUser);
 
@@ -165,14 +171,59 @@ class PettyCashExpensesHardeningTest extends TestCase
             'payment_method' => 'cash',
         ])->assertCreated();
 
+        $res->assertJsonPath('data.from_petty_cash', true)
+            ->assertJsonPath('data.payment_method', 'petty_cash')
+            ->assertJsonPath('data.employee_id', $this->haitham->id);
+
+        $account = PettyCashAccount::query()->where('employee_id', $this->haitham->id)->firstOrFail();
+        $this->assertSame(380, (int) $account->balance);
+    }
+
+    public function test_1_manager_can_still_record_non_petty_expense_when_requested(): void
+    {
+        Sanctum::actingAs($this->admin);
+
+        $res = $this->postJson('/api/expenses', [
+            'title' => 'مستلزمات مكتب إداري',
+            'scope' => 'general',
+            'amount' => 120,
+            'spent_on' => now()->toDateString(),
+            'from_petty_cash' => false,
+            'payment_method' => 'cash',
+        ])->assertCreated();
+
         $res->assertJsonPath('data.from_petty_cash', false)
             ->assertJsonPath('data.payment_method', 'cash');
     }
 
-    public function test_2_expense_scope_general_vs_vehicle_enforced(): void
+    public function test_1_expense_from_petty_cash_can_push_balance_below_zero(): void
     {
+        Sanctum::actingAs($this->admin);
+        $this->postJson('/api/petty-cash', [
+            'employee_id' => $this->haitham->id,
+            'balance' => 100,
+        ])->assertCreated();
+
         $haithamUser = $this->makeUser('هيثم', $this->haitham->id, ['expenses.create', 'expenses.view']);
         Sanctum::actingAs($haithamUser);
+
+        $this->postJson('/api/expenses', [
+            'title' => 'وقود طارئ',
+            'scope' => 'general',
+            'amount' => 250,
+            'spent_on' => now()->toDateString(),
+            'from_petty_cash' => true,
+            'employee_id' => $this->haitham->id,
+        ])->assertCreated()
+            ->assertJsonPath('data.from_petty_cash', true);
+
+        $account = PettyCashAccount::query()->where('employee_id', $this->haitham->id)->firstOrFail();
+        $this->assertSame(-150, (int) $account->balance);
+    }
+
+    public function test_2_expense_scope_general_vs_vehicle_enforced(): void
+    {
+        Sanctum::actingAs($this->admin);
 
         // scope=general must strip any vehicle_id
         $general = $this->postJson('/api/expenses', [

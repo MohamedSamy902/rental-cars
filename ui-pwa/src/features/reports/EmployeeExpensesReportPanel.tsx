@@ -6,7 +6,7 @@ import { printHtmlDocument } from '@/utils/printHtml'
 import {
   Button, SelectField, DateField, FilterBar, MetricCardGrid, DataTable, EmptyState,
   SkeletonBlock, ErrorState, StatusPill,
-  IconWallet, IconCash, IconReceipt, IconTrend, IconUsers,
+  IconWallet, IconCash, IconReceipt,
   type DataColumn,
 } from '@/shared/ui'
 
@@ -405,10 +405,8 @@ export function EmployeeExpensesReportPanel() {
             label="إجمالي عُهد ومصروفات الموظفين (محسوب من قاعدة البيانات)"
             mobile="wrap"
             items={[
-              { id: 'emps', label: 'عدد الموظفين', value: data.totals.employees_count, icon: <IconUsers size={16} /> },
-              { id: 'topup', label: 'إجمالي الإضافات', value: data.totals.total_topup, format: 'money', tone: 'success', icon: <IconCash size={16} /> },
+              { id: 'topup', label: 'إجمالي العهدة', value: data.totals.total_topup, format: 'money', tone: 'success', icon: <IconCash size={16} /> },
               { id: 'spent', label: 'إجمالي المنصرف', value: data.totals.total_spent, format: 'money', tone: 'warning', icon: <IconReceipt size={16} /> },
-              { id: 'returned', label: 'المرتجع / التسويات', value: data.totals.total_returned, format: 'money', tone: 'info', icon: <IconTrend size={16} /> },
               { id: 'rem', label: 'الباقي مع الموظفين', value: data.totals.total_remaining, format: 'money', tone: 'success', icon: <IconWallet size={16} /> },
             ]}
           />
@@ -429,21 +427,16 @@ export function EmployeeExpensesReportPanel() {
                       <strong>{emp.employee_name}</strong>
                       <span>{emp.job_title || 'موظف'}</span>
                     </div>
-                    <span className="rp-chip tabular-nums">{formatNumber(emp.operations_count)} عملية</span>
                   </header>
 
                   <dl className="rp-emp-card__stats">
                     <div>
-                      <dt>إضافات العهدة</dt>
+                      <dt>إجمالي العهدة</dt>
                       <dd className="tabular-nums rp-amt-in">{formatMoney(emp.total_topup)}</dd>
                     </div>
                     <div>
                       <dt>المنصرف</dt>
                       <dd className="tabular-nums rp-amt-out">{formatMoney(emp.total_spent)}</dd>
-                    </div>
-                    <div>
-                      <dt>المرتجع</dt>
-                      <dd className="tabular-nums">{formatMoney(emp.total_returned)}</dd>
                     </div>
                     <div className="is-balance">
                       <dt>الباقي معه</dt>
@@ -498,10 +491,8 @@ export function EmployeeExpensesReportPanel() {
             label={`ملخص ${selected.employee.name}`}
             mobile="wrap"
             items={[
-              { id: 'opening', label: 'الرصيد السابق', value: selected.summary.opening_balance, format: 'money', icon: <IconWallet size={16} /> },
-              { id: 'topup', label: 'إجمالي الإضافات', value: selected.summary.total_topup, format: 'money', tone: 'success', icon: <IconCash size={16} /> },
+              { id: 'topup', label: 'إجمالي العهدة', value: selected.summary.total_topup, format: 'money', tone: 'success', icon: <IconCash size={16} /> },
               { id: 'spent', label: 'إجمالي المنصرف', value: selected.summary.total_spent, format: 'money', tone: 'warning', icon: <IconReceipt size={16} /> },
-              { id: 'returned', label: 'المرتجع / التسويات', value: selected.summary.total_returned, format: 'money', tone: 'info', icon: <IconTrend size={16} /> },
               { id: 'rem', label: 'الباقي معه', value: selected.summary.remaining_balance, format: 'money', tone: selected.summary.remaining_balance >= 0 ? 'success' : 'danger', icon: <IconWallet size={16} /> },
             ]}
           />
