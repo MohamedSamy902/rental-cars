@@ -330,6 +330,7 @@ export function BookingsPage() {
         )
       },
       sortValue: (b) => b.starts_at,
+      wide: true,
     },
     {
       id: 'deferred',
@@ -351,12 +352,14 @@ export function BookingsPage() {
         )
       },
       sortValue: (b) => Number(b.ledger?.balance ?? 0),
+      mobile: 'fieldBelow',
     },
     {
       id: 'rate',
       header: 'اليومي',
       cell: (b) => formatMoney(b.frozen_daily_rate),
       sortValue: (b) => Number(b.frozen_daily_rate),
+      mobile: 'fieldBelow',
     },
     {
       id: 'deposit',
@@ -369,6 +372,7 @@ export function BookingsPage() {
         />
       ),
       sortValue: (b) => b.deposit?.original_amount ?? b.frozen_agreed_deposit ?? 0,
+      mobile: 'fieldBelow',
     },
     {
       id: 'status',
@@ -383,6 +387,7 @@ export function BookingsPage() {
       cell: (b) => <RentalProgressBar progress={b.progress} compact />,
       sortValue: (b) => b.progress?.percent ?? 0,
       wide: true,
+      mobile: 'fieldBelow',
     },
   ]
 

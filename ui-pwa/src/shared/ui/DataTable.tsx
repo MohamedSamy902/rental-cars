@@ -16,7 +16,7 @@ export type DataColumn<T> = {
   align?: 'start' | 'end' | 'center'
   width?: string
   /** Role of the column in the phone card. Defaults to a key-value field. */
-  mobile?: 'title' | 'subtitle' | 'badge' | 'field' | 'thumb' | 'hidden'
+  mobile?: 'title' | 'subtitle' | 'badge' | 'field' | 'fieldBelow' | 'thumb' | 'hidden'
   /** Spans both columns of the phone card grid */
   wide?: boolean
 }
@@ -338,6 +338,7 @@ function SwipeCard<T>({ row, index, columns, label, onRowClick, actions = [] }: 
   const badge = columns.find((c) => role(c) === 'badge')
   const thumb = columns.find((c) => role(c) === 'thumb')
   const fields = columns.filter((c) => role(c) === 'field')
+  const fieldsBelow = columns.filter((c) => role(c) === 'fieldBelow')
   const canSwipe = actions.length > 0
 
   function onDragEnd(_: unknown, info: PanInfo) {
@@ -420,6 +421,16 @@ function SwipeCard<T>({ row, index, columns, label, onRowClick, actions = [] }: 
               </div>
             ) : null}
           </div>
+        ) : null}
+        {fieldsBelow.length > 0 ? (
+          <dl className="rpm-dt-card__grid rpm-dt-card__grid--below">
+            {fieldsBelow.map((c) => (
+              <div key={c.id} className={`rpm-dt-card__field ${c.wide ? 'is-wide' : ''}`.trim()}>
+                <dt>{c.header}</dt>
+                <dd>{c.cell(row)}</dd>
+              </div>
+            ))}
+          </dl>
         ) : null}
       </motion.article>
     </div>
