@@ -155,11 +155,6 @@ class WorkOrderController extends Controller
             'lines.*.quantity' => 'الكمية',
         ]);
 
-        $usesPetty = collect($data['lines'] ?? [])->contains(fn ($line) => ! empty($line['from_petty_cash']));
-        if ($usesPetty && ! $request->user()?->hasPermission('petty_cash.manage') && ! $request->user()?->hasPermission('hr.custody')) {
-            return response()->json(['message' => 'صرف العهدة يتطلب صلاحية إدارة العهدة.'], 403);
-        }
-
         $fundingError = $this->assertFundedLines($data['lines'] ?? []);
         if ($fundingError !== null) {
             return response()->json(['message' => $fundingError], 422);

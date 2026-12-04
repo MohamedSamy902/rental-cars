@@ -8,6 +8,8 @@ use App\Models\PettyCashAccount;
 use App\Models\Role;
 use App\Models\TenantSetting;
 use App\Models\User;
+use App\Models\Vehicle;
+use App\Models\WorkOrder;
 use App\Services\Accounting\AccountingService;
 use App\Support\PermissionCatalog;
 use Illuminate\Foundation\Testing\RefreshDatabase;
@@ -132,6 +134,99 @@ class PettyCashSelfSpendTest extends TestCase
         ])->assertCreated();
 
         $this->assertSame(2850, (int) $this->otherAccount->fresh()->balance);
+    }
+
+    /**
+     * @return array<string, mixed>
+     */
+    private function maintenancePayload(int $custodyEmployeeId, int $amount = 300): array
+    {
+        $vehicle = Vehicle::query()->first() ?? Vehicle::query()->create([
+            'code' => 'PCS-WO',
+            'plate' => 'ع ه د 1',
+            'brand' => 'هيونداي',
+            'model' => 'إلنترا',
+            'year' => 2024,
+            'category' => 'اقتصادي',
+            'fuel_type' => 'بنزين',
+            'odometer' => 10000,
+            'daily_rate' => 900,
+            'default_deposit' => 3000,
+            'is_active' => true,
+        ]);
+
+        return [
+            'vehicle_id' => $vehicle->id,
+            'odometer' => 10050,
+            'puts_in_maintenance' => false,
+            'labor_cost' => 0,
+            'next_service_on' => now()->addMonths(3)->toDateString(),
+            'lines' => [[
+                'description' => 'زيت وفلتر',
+                'part_source' => 'purchase',
+                'quantity' => 1,
+                'unit_price' => $amount,
+                'from_petty_cash' => true,
+                'petty_cash_employee_id' => $custodyEmployeeId,
+                'petty_cash_amount' => $amount,
+            ]],
+        ];
+    }
+
+    public function test_employee_with_only_self_topup_can_add_custody_then_spend_it_on_maintenance(): void
+    {
+        $employee = Employee::query()->create([
+            'name' => 'فني الصيانة',
+            'job_title' => 'فني',
+            'hired_on' => now()->toDateString(),
+            'base_salary' => 4000,
+            'status' => 'active',
+        ]);
+        $this->actingWith(['petty_cash.self_topup', 'maintenance.create', 'maintenance.view'], $employee->id);
+
+        $this->postJson('/api/petty-cash/self-topup', ['amount' => 1000])->assertSuccessful();
+        $account = PettyCashAccount::query()->where('employee_id', $employee->id)->firstOrFail();
+        $this->assertSame(1000, (int) $account->balance);
+
+        $this->postJson('/api/work-orders', $this->maintenancePayload($employee->id, 300))
+            ->assertCreated();
+
+        $this->assertSame(700, (int) $account->fresh()->balance);
+        $this->assertSame(1, WorkOrder::query()->count());
+    }
+
+    public function test_maintenance_staff_cannot_spend_another_employees_custody(): void
+    {
+        $this->actingWith(['maintenance.create', 'maintenance.view'], $this->self->id);
+
+        $this->postJson('/api/work-orders', $this->maintenancePayload($this->other->id, 300))
+            ->assertStatus(422)
+            ->assertJsonFragment(['message' => 'لا يجوز صرف عهدة موظف آخر — الإدارة فقط تملك هذه الصلاحية.']);
+
+        $this->assertSame(3000, (int) $this->otherAccount->fresh()->balance);
+        $this->assertSame(0, WorkOrder::query()->count());
+    }
+
+    public function test_maintenance_staff_without_linked_employee_cannot_spend_custody(): void
+    {
+        $this->actingWith(['maintenance.create', 'maintenance.view'], null);
+
+        $this->postJson('/api/work-orders', $this->maintenancePayload($this->self->id, 300))
+            ->assertStatus(422)
+            ->assertJsonFragment(['message' => 'حسابك غير مرتبط بموظف — الصرف من عهدة موظف آخر يحتاج صلاحية إدارة العهدة.']);
+
+        $this->assertSame(3000, (int) $this->selfAccount->fresh()->balance);
+        $this->assertSame(0, WorkOrder::query()->count());
+    }
+
+    public function test_manager_can_charge_another_employees_custody_on_maintenance(): void
+    {
+        $this->actingWith(['maintenance.create', 'maintenance.view', 'petty_cash.manage'], null);
+
+        $this->postJson('/api/work-orders', $this->maintenancePayload($this->other->id, 400))
+            ->assertCreated();
+
+        $this->assertSame(2600, (int) $this->otherAccount->fresh()->balance);
     }
 
     public function test_me_includes_employee_id(): void
