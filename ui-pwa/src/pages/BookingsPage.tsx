@@ -10,7 +10,7 @@ import { useSharedAttentionSignals } from '@/shared/lib/useAttentionSignals'
 import { useAuth } from '@/shared/auth/AuthContext'
 import {
   PageHeader, MetricCardGrid, FilterBar, CollapsibleFilters, Button, StatusPill, Fab, DataTable, RentalProgressBar,
-  EmptyState, ErrorState, IconClipboard, IconAlert, IconCheck, IconKey, PhoneActions, VehicleThumb, useToast,
+  EmptyState, ErrorState, IconClipboard, IconAlert, IconCheck, IconKey, PhoneActions, VehicleListPhoto, useToast,
   DateField, SelectField,
   type DataColumn,
 } from '@/shared/ui'
@@ -287,19 +287,26 @@ export function BookingsPage() {
       mobile: 'subtitle',
     },
     {
+      id: 'photo',
+      header: 'صورة',
+      cell: (b) => (
+        <VehicleListPhoto
+          url={b.vehicle?.primary_photo_url}
+          alt={b.vehicle ? `${b.vehicle.brand} ${b.vehicle.model}` : 'عربية'}
+          zoomable
+        />
+      ),
+      mobile: 'thumb',
+      width: '4.25rem',
+    },
+    {
       id: 'vehicle',
       header: 'العربية',
       cell: (b) =>
         b.vehicle ? (
-          <div className="rpm-vehicle-cell">
-            <VehicleThumb
-              url={b.vehicle.primary_photo_url}
-              alt={`${b.vehicle.brand} ${b.vehicle.model}`}
-            />
-            <div className="rpm-vehicle-cell__text">
-              <span className="rpm-table__primary">{b.vehicle.brand} {b.vehicle.model}</span>
-              <span className="rpm-table__sub">{b.vehicle.plate}</span>
-            </div>
+          <div className="rpm-vehicle-cell__text">
+            <span className="rpm-table__primary">{b.vehicle.brand} {b.vehicle.model}</span>
+            <span className="rpm-table__sub">{b.vehicle.plate}</span>
           </div>
         ) : '—',
       sortValue: (b) => (b.vehicle ? `${b.vehicle.brand} ${b.vehicle.model}` : null),

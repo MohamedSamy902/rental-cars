@@ -14,6 +14,7 @@ export { FieldShell, TextField, NumberField, MoneyField, TextAreaField, SelectFi
 export type { SelectOption } from './SelectField'
 export { CreatableChoiceField } from './CreatableChoiceField'
 export { VehicleThumb } from './VehicleThumb'
+export { VehicleListPhoto } from './VehicleListPhoto'
 export { MediaLightbox } from './MediaLightbox'
 export { useMediaLightbox } from './useMediaLightbox'
 export { PlateField, splitPlate, joinPlate } from './PlateField'
