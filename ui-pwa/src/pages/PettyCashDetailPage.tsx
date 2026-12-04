@@ -8,7 +8,7 @@ import { useQueryTab } from '@/shared/lib/useQueryTab'
 import {
   PageHeader, Button, BackNavButton, Sheet, TextAreaField, MoneyField, DateField,
   useToast, SkeletonBlock, ErrorState, StatusPill, MetricCardGrid, FilterBar, DataTable,
-  IconWallet, IconCash, IconTrend, IconReceipt, IconRefresh,
+  IconWallet, IconCash, IconReceipt, IconRefresh,
   type DataColumn,
 } from '@/shared/ui'
 import { ExpenseSheet } from '@/shared/forms/ExpenseSheet'
@@ -374,9 +374,8 @@ export function PettyCashDetailPage() {
       <MetricCardGrid
         label="ملخص العهدة"
         items={[
-          { id: 'topup', label: 'إجمالي المستلم / الإضافات', value: summary.total_topup, format: 'money', tone: 'success', icon: <IconCash size={16} /> },
+          { id: 'topup', label: 'إجمالي العهدة', value: summary.total_topup, format: 'money', tone: 'success', icon: <IconCash size={16} /> },
           { id: 'spent', label: 'إجمالي المنصرف', value: summary.total_spent, format: 'money', tone: 'warning', icon: <IconReceipt size={16} /> },
-          { id: 'returned', label: 'إجمالي المرتجع / التسويات', value: summary.total_returned, format: 'money', tone: 'info', icon: <IconTrend size={16} /> },
           { id: 'balance', label: 'الرصيد المتبقي الحالي', value: summary.balance, format: 'money', tone: summary.balance > 0 ? 'success' : 'warning', icon: <IconWallet size={16} /> },
         ]}
       />

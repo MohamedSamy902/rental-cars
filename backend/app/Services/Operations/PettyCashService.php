@@ -455,6 +455,7 @@ class PettyCashService
         ?int $expenseId = null,
         ?int $workOrderId = null,
         ?string $insufficientMessage = null,
+        bool $allowNegativeBalance = false,
     ): PettyCashMovement {
         $actor = $this->assertKnownActor($userId);
         if ($amount < 1) {
@@ -473,6 +474,7 @@ class PettyCashService
             $expenseId,
             $workOrderId,
             $insufficientMessage,
+            $allowNegativeBalance,
         ) {
             $account = PettyCashAccount::query()
                 ->with('employee:id,name')
@@ -487,7 +489,7 @@ class PettyCashService
 
             $opening = $this->resolveOpeningBalanceForWrite($account);
             $beforeBalance = $this->calculateBalanceFromDb($account->id, $opening);
-            if ($amount > $beforeBalance) {
+            if (! $allowNegativeBalance && $amount > $beforeBalance) {
                 throw new DomainException($insufficientMessage ?: 'رصيد العهدة غير كافٍ.');
             }
 
