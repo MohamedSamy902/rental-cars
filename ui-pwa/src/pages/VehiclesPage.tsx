@@ -12,7 +12,7 @@ import { useAuth } from '@/shared/auth/AuthContext'
 import {
   PageHeader, MetricCardGrid, FilterBar, CollapsibleFilters, Button, StatusPill, Badge, Fab, DataTable,
   useToast, EmptyState, ErrorState, IconEye, IconCalendar, IconClipboard, IconCar, IconCheck, IconKey, IconWrench, IconEdit,
-  Sheet, MoneyField, DateField, TextAreaField, SelectField, AuthMediaImage,
+  Sheet, MoneyField, DateField, TextAreaField, SelectField, VehicleListPhoto,
   type DataColumn, type MenuItem, type SelectOption,
 } from '@/shared/ui'
 import { VehicleFormSheet } from '@/shared/forms/VehicleFormSheet'
@@ -104,16 +104,7 @@ type Vehicle = {
 }
 
 function vehicleListPhoto(v: Vehicle) {
-  if (!v.primary_photo_url) {
-    return <span className="vh-list-photo is-empty" aria-hidden />
-  }
-  return (
-    <AuthMediaImage
-      src={v.primary_photo_url}
-      alt={`${v.brand} ${v.model}`}
-      className="vh-list-photo"
-    />
-  )
+  return <VehicleListPhoto url={v.primary_photo_url} alt={`${v.brand} ${v.model}`} />
 }
 
 const photoColumn: DataColumn<Vehicle> = {
