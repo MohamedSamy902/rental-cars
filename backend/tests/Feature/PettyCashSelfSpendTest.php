@@ -229,6 +229,17 @@ class PettyCashSelfSpendTest extends TestCase
         $this->assertSame(2600, (int) $this->otherAccount->fresh()->balance);
     }
 
+
+    public function test_maintenance_can_push_own_custody_below_zero(): void
+    {
+        $this->actingWith(['maintenance.create', 'maintenance.view'], $this->self->id);
+
+        $this->postJson('/api/work-orders', $this->maintenancePayload($this->self->id, 3500))
+            ->assertCreated();
+
+        $this->assertSame(-500, (int) $this->selfAccount->fresh()->balance);
+    }
+
     public function test_me_includes_employee_id(): void
     {
         $user = $this->actingWith(['expenses.view'], $this->self->id);
