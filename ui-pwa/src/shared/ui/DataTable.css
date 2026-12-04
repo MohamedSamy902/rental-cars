@@ -458,9 +458,7 @@
   display: grid;
   min-width: 0;
   width: 5.5rem;
-  /* نفس ارتفاع صفين من الحقول في كروت الأسطول؛ يمنع تمدد الشريط الطويل في كروت العقود */
   min-height: 5.5rem;
-  max-height: 8rem;
   border-radius: 12px;
   overflow: hidden;
   background: var(--surface-2);
@@ -481,6 +479,13 @@
   grid-template-columns: repeat(2, minmax(0, 1fr));
   gap: 0.5rem;
   margin: 0;
+}
+
+/* حقول تحت صف الصورة: عرض الكارت كامل بدون فراغ جنب الصورة */
+.rpm-dt-card__grid--below {
+  margin-block-start: 0.65rem;
+  padding-inline: 0;
+  width: 100%;
 }
 
 /* Avoid an empty orphan cell when an odd number of metric fields fills the 2-col grid */
