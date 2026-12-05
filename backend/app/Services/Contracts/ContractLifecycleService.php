@@ -932,9 +932,6 @@ class ContractLifecycleService
                 if ($end > $plannedEnd) {
                     $days = $bookedDays;
                     $lateDays = $this->pricing->countStartedDays($plannedEnd, $end);
-                    $suggestedLateFee = $lateDays * max(0, (int) $locked->frozen_daily_rate);
-                    $lateFeeAmount = $lateFeeOverride !== null ? max(0, $lateFeeOverride) : $suggestedLateFee;
-                    $lateFeeApplied = true;
                 } else {
                     $days = min($bookedDays, max(1, $this->pricing->countStartedDays($locked->starts_at, $end)));
                 }
@@ -945,6 +942,17 @@ class ContractLifecycleService
                     $lateDays = $this->pricing->countLateDays($plannedEnd, $end, $threshold, $dayBasis);
                 }
             }
+
+            // رسوم التأخير موحّدة لكل أسس العدّ: مقترحة = أيام التأخير × السعر اليومي، وقابلة للتجاوز يدوياً.
+            // العقود غير handover: لا تُفرض تلقائياً إلا إذا أُرسل late_fee_amount (الواجهة ترسله دائماً عند التأخير).
+            if ($lateDays > 0) {
+                $suggestedLateFee = $lateDays * max(0, (int) $locked->frozen_daily_rate);
+                if ($dayBasis === ContractPricingService::DAY_BASIS_HANDOVER_24H || $lateFeeOverride !== null) {
+                    $lateFeeAmount = $lateFeeOverride !== null ? max(0, $lateFeeOverride) : $suggestedLateFee;
+                    $lateFeeApplied = true;
+                }
+            }
+
             $billableDays = max($days, $minDays);
 
             $rentBasis = $this->pricing->resolveRentBasisFromDays($billableDays);
@@ -955,10 +963,9 @@ class ContractLifecycleService
                 $locked->frozen_half_monthly_rate !== null ? (int) $locked->frozen_half_monthly_rate : null,
                 $locked->frozen_monthly_rate !== null ? (int) $locked->frozen_monthly_rate : null,
             );
-            // عقود المدة من التسليم: «إيجار المدة النهائي» يدوي بالكامل — يقبل الإجمالي المثبّت
-            // (عدد أيام الحجز) أو ما يقابل أيام الاستخدام أو أي مبلغ بينهما/خارجها بلا تقييد بأيام كاملة.
-            // أيام الإغلاق والكيلومترات المسموحة تظل على أيام الاستخدام الفعلية.
-            if ($dayBasis === ContractPricingService::DAY_BASIS_HANDOVER_24H && $periodRentAmountOverride !== null) {
+            // «إيجار المدة النهائي» يدوي بالكامل لكل العقود — يقبل الإجمالي المثبّت أو أي مبلغ معتمد عند الاستلام.
+            // أيام الإغلاق والكيلومترات المسموحة تظل على أيام الاستخدام الفعلية المحسوبة أعلاه.
+            if ($periodRentAmountOverride !== null) {
                 $periodRent = max(0, $periodRentAmountOverride);
             }
             $locked->rent_basis = $rentBasis;
