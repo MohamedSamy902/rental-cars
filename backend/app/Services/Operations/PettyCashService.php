@@ -476,22 +476,64 @@ class PettyCashService
             $insufficientMessage,
             $allowNegativeBalance,
         ) {
+            // مصروف/صيانة: نفتح العهدة تلقائياً إن لم تكن، ونسمح بالرصيد السالب.
+            $mayGoNegative = $allowNegativeBalance
+                || in_array($sourceType, ['expense', 'work_order'], true);
+
             $account = PettyCashAccount::query()
                 ->with('employee:id,name')
                 ->where('employee_id', $employeeId)
-                ->where('is_active', true)
                 ->lockForUpdate()
                 ->first();
 
             if (! $account) {
-                throw new DomainException('لا توجد عهدة نشطة لهذا الموظف.');
+                if (! $mayGoNegative) {
+                    throw new DomainException('لا توجد عهدة نشطة لهذا الموظف.');
+                }
+                $employee = Employee::query()->findOrFail($employeeId);
+                $account = PettyCashAccount::query()->create([
+                    'employee_id' => $employeeId,
+                    'limit_amount' => 0,
+                    'opening_balance' => 0,
+                    'balance' => 0,
+                    'is_active' => true,
+                ]);
+                $account->setRelation('employee', $employee);
+                $this->writeAudit(
+                    $actor->id,
+                    'petty_cash_auto_opened',
+                    $account->id,
+                    [],
+                    [
+                        'balance' => 0,
+                        'employee_id' => $employee->id,
+                        'employee_name' => $employee->name,
+                        'source_type' => $sourceType,
+                        'reason' => 'auto_open_on_spend',
+                    ],
+                );
+            } elseif (! $account->is_active) {
+                if (! $mayGoNegative) {
+                    throw new DomainException('لا توجد عهدة نشطة لهذا الموظف.');
+                }
+                $account->update(['is_active' => true]);
+                $this->writeAudit(
+                    $actor->id,
+                    'petty_cash_reactivated',
+                    $account->id,
+                    ['is_active' => false, 'employee_id' => $account->employee_id, 'employee_name' => $account->employee?->name],
+                    [
+                        'is_active' => true,
+                        'employee_id' => $account->employee_id,
+                        'employee_name' => $account->employee?->name,
+                        'source_type' => $sourceType,
+                        'reason' => 'reactivate_on_spend',
+                    ],
+                );
             }
 
             $opening = $this->resolveOpeningBalanceForWrite($account);
             $beforeBalance = $this->calculateBalanceFromDb($account->id, $opening);
-            // مصروف/صيانة: الرصيد يقدر ينزل تحت الصفر. المخزون وغيره يفضل يرفض لو الرصيد مش مكفي.
-            $mayGoNegative = $allowNegativeBalance
-                || in_array($sourceType, ['expense', 'work_order'], true);
             if (! $mayGoNegative && $amount > $beforeBalance) {
                 throw new DomainException($insufficientMessage ?: 'رصيد العهدة غير كافٍ.');
             }

@@ -240,6 +240,29 @@ class PettyCashSelfSpendTest extends TestCase
         $this->assertSame(-500, (int) $this->selfAccount->fresh()->balance);
     }
 
+    public function test_maintenance_auto_opens_missing_custody_and_goes_negative(): void
+    {
+        $employee = Employee::query()->create([
+            'name' => 'فني بلا عهدة',
+            'job_title' => 'فني',
+            'hired_on' => now()->toDateString(),
+            'base_salary' => 4000,
+            'status' => 'active',
+        ]);
+        $this->assertNull(
+            PettyCashAccount::query()->where('employee_id', $employee->id)->first()
+        );
+
+        $this->actingWith(['maintenance.create', 'maintenance.view'], $employee->id);
+
+        $this->postJson('/api/work-orders', $this->maintenancePayload($employee->id, 450))
+            ->assertCreated();
+
+        $account = PettyCashAccount::query()->where('employee_id', $employee->id)->firstOrFail();
+        $this->assertTrue((bool) $account->is_active);
+        $this->assertSame(-450, (int) $account->balance);
+    }
+
     public function test_me_includes_employee_id(): void
     {
         $user = $this->actingWith(['expenses.view'], $this->self->id);

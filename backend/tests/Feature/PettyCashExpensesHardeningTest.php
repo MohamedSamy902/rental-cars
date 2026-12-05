@@ -245,6 +245,63 @@ class PettyCashExpensesHardeningTest extends TestCase
         $this->assertSame(-150, (int) $account->balance);
     }
 
+    public function test_expense_auto_opens_missing_custody_and_goes_negative(): void
+    {
+        $this->assertNull(
+            PettyCashAccount::query()->where('employee_id', $this->haitham->id)->first()
+        );
+
+        $haithamUser = $this->makeUser('هيثم بلا عهدة', $this->haitham->id, ['expenses.create', 'expenses.view']);
+        Sanctum::actingAs($haithamUser);
+
+        $this->postJson('/api/expenses', [
+            'title' => 'مصروف بلا عهدة مسبقة',
+            'scope' => 'general',
+            'amount' => 180,
+            'spent_on' => now()->toDateString(),
+            'from_petty_cash' => true,
+            'employee_id' => $this->haitham->id,
+        ])->assertCreated()
+            ->assertJsonPath('data.from_petty_cash', true);
+
+        $account = PettyCashAccount::query()->where('employee_id', $this->haitham->id)->firstOrFail();
+        $this->assertTrue((bool) $account->is_active);
+        $this->assertSame(-180, (int) $account->balance);
+        $this->assertTrue(
+            AuditLog::query()->where('action', 'petty_cash_auto_opened')->where('record_id', $account->id)->exists()
+        );
+    }
+
+    public function test_expense_reactivates_inactive_custody_and_goes_negative(): void
+    {
+        $account = PettyCashAccount::query()->create([
+            'employee_id' => $this->haitham->id,
+            'limit_amount' => 0,
+            'opening_balance' => 0,
+            'balance' => 40,
+            'is_active' => false,
+        ]);
+
+        $haithamUser = $this->makeUser('هيثم عهدة موقوفة', $this->haitham->id, ['expenses.create', 'expenses.view']);
+        Sanctum::actingAs($haithamUser);
+
+        $this->postJson('/api/expenses', [
+            'title' => 'مصروف على عهدة موقوفة',
+            'scope' => 'general',
+            'amount' => 100,
+            'spent_on' => now()->toDateString(),
+            'from_petty_cash' => true,
+            'employee_id' => $this->haitham->id,
+        ])->assertCreated();
+
+        $account->refresh();
+        $this->assertTrue((bool) $account->is_active);
+        $this->assertSame(-60, (int) $account->balance);
+        $this->assertTrue(
+            AuditLog::query()->where('action', 'petty_cash_reactivated')->where('record_id', $account->id)->exists()
+        );
+    }
+
     public function test_2_expense_scope_general_vs_vehicle_enforced(): void
     {
         Sanctum::actingAs($this->admin);
