@@ -130,6 +130,12 @@ class PettyCashLedgerService
                 $category = 'settlement';
                 $label = 'رد عهدة / تسوية';
                 $delta = -$amount;
+            } elseif ($type === 'clearance') {
+                $direction = 'out';
+                $category = 'clearance';
+                $label = 'تصفية عهدة';
+                // signed delta zeros the running balance regardless of stored amount.
+                $delta = -$running;
             } elseif ($type === 'adjust') {
                 $delta = $amount - $running;
                 if ($delta >= 0) {
@@ -207,8 +213,17 @@ class PettyCashLedgerService
             }
 
             $beforeRow = $running;
-            $running = ($type === 'adjust') ? $amount : ($running + $delta);
+            if ($type === 'adjust') {
+                $running = $amount;
+            } elseif ($type === 'clearance') {
+                $running = 0;
+            } else {
+                $running = $running + $delta;
+            }
             $performedByName = $movement->performer?->displayName();
+            $signedAmount = $type === 'adjust' || $type === 'clearance'
+                ? $delta
+                : ($direction === 'in' ? $amount : -$amount);
 
             $ledger[] = [
                 'id' => 'm-'.$movement->id,
@@ -223,8 +238,8 @@ class PettyCashLedgerService
                 'category' => $category,
                 'direction' => $direction,
                 'label' => $label,
-                'amount' => abs($type === 'adjust' ? $delta : $amount),
-                'signed_amount' => $type === 'adjust' ? $delta : ($direction === 'in' ? $amount : -$amount),
+                'amount' => abs($type === 'adjust' || $type === 'clearance' ? $delta : $amount),
+                'signed_amount' => $signedAmount,
                 'balance_before' => $beforeRow,
                 'balance_after' => $running,
                 'running_balance' => $running,
@@ -391,11 +406,28 @@ class PettyCashLedgerService
         }
 
         // Compute KPI totals strictly from the returned ledger rows so summary === sum(rows)
+        // بلا فلتر تاريخ: الملخص الظاهر يبدأ من آخر تصفية (إن وُجدت) مع الإبقاء على السجل الكامل.
+        $kpiRows = $visibleLedger;
+        $lastClearedOn = null;
+        $hasDateFilter = ($from !== null && $from !== '') || ($to !== null && $to !== '');
+        if (! $hasDateFilter) {
+            $cutIndex = null;
+            foreach ($visibleLedger as $idx => $row) {
+                if ((string) $row['type'] === 'clearance' || (string) $row['category'] === 'clearance') {
+                    $cutIndex = $idx;
+                    $lastClearedOn = (string) $row['occurred_on'];
+                }
+            }
+            if ($cutIndex !== null) {
+                $kpiRows = array_slice($visibleLedger, $cutIndex + 1);
+            }
+        }
+
         $totalTopup = 0;
         $totalSpent = 0;
         $totalReturned = 0;
         $openingInPeriod = 0;
-        foreach ($visibleLedger as $row) {
+        foreach ($kpiRows as $row) {
             $cat = (string) $row['category'];
             $signed = (int) $row['signed_amount'];
             if ($cat === 'opening') {
@@ -406,6 +438,9 @@ class PettyCashLedgerService
                 $totalSpent -= abs($signed);
             } elseif ($cat === 'settlement') {
                 $totalReturned += abs($signed);
+            } elseif ($cat === 'clearance') {
+                // التصفية نفسها لا تدخل إجماليات الفترة الجديدة.
+                continue;
             } else {
                 $totalSpent += abs($signed);
             }
@@ -414,7 +449,13 @@ class PettyCashLedgerService
 
         $periodRemaining = ($from !== null && $from !== '')
             ? ($openingBeforePeriod + $openingInPeriod + $totalTopup - $totalSpent - $totalReturned)
-            : ($opening + $totalTopup - $totalSpent - $totalReturned);
+            : ($hasDateFilter
+                ? ($opening + $totalTopup - $totalSpent - $totalReturned)
+                : $currentBalance);
+
+        $summaryOpening = ($from !== null && $from !== '')
+            ? ($openingBeforePeriod + $openingInPeriod)
+            : ($lastClearedOn !== null ? 0 : $opening);
 
         return [
             'account' => $account,
@@ -422,12 +463,13 @@ class PettyCashLedgerService
                 'employee_name' => $account->employee?->name,
                 'employee_role' => $account->employee?->job_title,
                 'limit_amount' => (int) $account->limit_amount,
-                'opening_balance' => ($from !== null && $from !== '') ? ($openingBeforePeriod + $openingInPeriod) : $opening,
+                'opening_balance' => $summaryOpening,
                 'total_topup' => $totalTopup,
                 'total_spent' => $totalSpent,
                 'total_returned' => $totalReturned,
                 'balance' => ($from !== null || $to !== null) ? $periodRemaining : $currentBalance,
                 'current_balance' => $currentBalance,
+                'last_cleared_on' => $lastClearedOn,
                 'is_active' => (bool) $account->is_active,
                 'ledger_count' => count($visibleLedger),
             ],
@@ -449,11 +491,13 @@ class PettyCashLedgerService
             'inventory_batch' => 'شراء مخزون',
             'return' => 'رد / استرداد عهدة',
             'adjust' => 'تسوية رصيد',
+            'clearance' => 'تصفية عهدة',
             default => match ($type) {
                 'topup' => 'تغذية عهدة',
                 'reversal' => 'عكس تعديل مصروف',
                 'return' => 'رد عهدة',
                 'adjust' => 'تسوية رصيد',
+                'clearance' => 'تصفية عهدة',
                 default => $movement->work_order_id ? 'أمر شغل #'.$movement->work_order_id : 'صرف عهدة',
             },
         };

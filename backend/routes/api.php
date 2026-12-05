@@ -244,6 +244,7 @@ Route::middleware(['auth:sanctum', 'active'])->group(function () {
     Route::middleware(['feature:petty_cash', 'permission:petty_cash.manage,hr.custody'])->group(function () {
         Route::post('/petty-cash', [OperationsController::class, 'pettyCashStore']);
         Route::post('/petty-cash/{account}/move', [OperationsController::class, 'pettyCashMove']);
+        Route::post('/petty-cash/{account}/clearance', [OperationsController::class, 'pettyCashClearance']);
     });
 
     Route::middleware(['feature:inventory', 'permission:inventory.view'])->group(function () {

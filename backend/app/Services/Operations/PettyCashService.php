@@ -55,6 +55,9 @@ class PettyCashService
                 $running -= $amount;
             } elseif ($type === 'adjust') {
                 $running = $amount;
+            } elseif ($type === 'clearance') {
+                // تصفية: الرصيد يصبح صفراً وتبدأ فترة عدّ جديدة بعده.
+                $running = 0;
             }
         }
 
@@ -65,7 +68,7 @@ class PettyCashService
      * Summarize one or more accounts directly from DB movements in a single query.
      *
      * @param  list<PettyCashAccount>  $accounts
-     * @return array<int, array{opening_balance:int,total_topup:int,total_spent:int,total_returned:int,movements_net:int,balance:int}>
+     * @return array<int, array{opening_balance:int,total_topup:int,total_spent:int,total_returned:int,movements_net:int,balance:int,last_cleared_on:?string,last_clearance_movement_id:?int}>
      */
     public function summarizeAccountsFromDb(array $accounts): array
     {
@@ -78,7 +81,7 @@ class PettyCashService
             ->whereIn('petty_cash_account_id', $ids)
             ->orderBy('moved_on')
             ->orderBy('id')
-            ->get(['id', 'petty_cash_account_id', 'type', 'amount'])
+            ->get(['id', 'petty_cash_account_id', 'type', 'amount', 'moved_on'])
             ->groupBy('petty_cash_account_id');
 
         $out = [];
@@ -89,6 +92,9 @@ class PettyCashService
             $totalTopup = 0;
             $totalSpent = 0;
             $totalReturned = 0;
+            $lastClearedOn = null;
+            $lastClearanceId = null;
+            $periodOpening = $opening;
 
             foreach ($rows as $row) {
                 $amount = (int) $row->amount;
@@ -113,6 +119,15 @@ class PettyCashService
                         $totalReturned += abs($delta);
                     }
                     $running = $amount;
+                } elseif ($type === 'clearance') {
+                    // فترة جديدة: الملخص الظاهر يُصفَّر ويُعاد العدّ من بعد التصفية.
+                    $totalTopup = 0;
+                    $totalSpent = 0;
+                    $totalReturned = 0;
+                    $running = 0;
+                    $periodOpening = 0;
+                    $lastClearedOn = $row->moved_on?->toDateString() ?? (string) $row->moved_on;
+                    $lastClearanceId = (int) $row->id;
                 }
             }
 
@@ -120,12 +135,19 @@ class PettyCashService
             // preserve stored balance transparently without mutating DB on read.
             $stored = (int) $account->balance;
             $effectiveOpening = $opening;
-            if ($opening === 0 && $rows->isEmpty() && $stored !== 0) {
-                $effectiveOpening = $stored;
-                $running = $stored;
-            } elseif ($opening === 0 && $stored !== $running) {
-                $effectiveOpening = $stored - $running;
-                $running = $stored;
+            if ($lastClearanceId === null) {
+                if ($opening === 0 && $rows->isEmpty() && $stored !== 0) {
+                    $effectiveOpening = $stored;
+                    $running = $stored;
+                    $periodOpening = $stored;
+                } elseif ($opening === 0 && $stored !== $running) {
+                    $effectiveOpening = $stored - $running;
+                    $running = $stored;
+                    $periodOpening = $effectiveOpening;
+                }
+            } else {
+                // بعد التصفية: الرصيد المعروض هو ناتج الفترة الحالية فقط (من صفر).
+                $effectiveOpening = $periodOpening;
             }
 
             $out[(int) $account->id] = [
@@ -135,6 +157,8 @@ class PettyCashService
                 'total_returned' => $totalReturned,
                 'movements_net' => $running - $effectiveOpening,
                 'balance' => $running,
+                'last_cleared_on' => $lastClearedOn,
+                'last_clearance_movement_id' => $lastClearanceId,
             ];
         }
 
@@ -438,6 +462,101 @@ class PettyCashService
             return [
                 'movement' => $movement,
                 'account' => $locked->fresh('employee') ?? $locked,
+            ];
+        });
+    }
+
+    /**
+     * تصفية العهدة: تُصفّر الرصيد الظاهر وتبدأ فترة عدّ جديدة من تاريخ التصفية.
+     * إن بقي رصيد موجب يُعاد للصندوق محاسبياً (مثل الرد) دون مسح الحركات السابقة (ك٫١).
+     *
+     * @return array{account: PettyCashAccount, movement: PettyCashMovement, settled_amount: int}
+     */
+    public function clearAccount(
+        PettyCashAccount $account,
+        ?int $userId,
+        ?string $movedOn = null,
+        ?string $notes = null,
+    ): array {
+        $actor = $this->assertKnownActor($userId);
+        $day = $this->resolveMovementDate($movedOn);
+        $this->accounting->ensureChartOfAccounts();
+
+        return DB::transaction(function () use ($account, $actor, $day, $notes) {
+            $locked = PettyCashAccount::query()
+                ->with('employee:id,name')
+                ->whereKey($account->id)
+                ->lockForUpdate()
+                ->firstOrFail();
+
+            $opening = $this->resolveOpeningBalanceForWrite($locked);
+            $beforeBalance = $this->calculateBalanceFromDb($locked->id, $opening);
+
+            if ($beforeBalance < 0) {
+                throw new DomainException(
+                    'لا يمكن تصفية العهدة والرصيد سالب ('.$beforeBalance.'). سدّد العجز أو عدّل الرصيد أولاً.'
+                );
+            }
+
+            $settledAmount = $beforeBalance;
+            $noteText = trim((string) ($notes ?? ''));
+            if ($noteText === '') {
+                $noteText = $settledAmount > 0
+                    ? 'تصفية عهدة — استلام المتبقي '.$settledAmount.' وإعادة العدّ من الصفر'
+                    : 'تصفية عهدة — بدء فترة جديدة من الصفر';
+            }
+
+            $movement = PettyCashMovement::query()->create([
+                'petty_cash_account_id' => $locked->id,
+                'type' => 'clearance',
+                'source_type' => 'clearance',
+                'amount' => $settledAmount,
+                'balance_before' => $beforeBalance,
+                'balance_after' => 0,
+                'moved_on' => $day,
+                'performed_by' => $actor->id,
+                'notes' => $noteText,
+            ]);
+
+            $afterBalance = $this->calculateBalanceFromDb($locked->id, $opening);
+            $locked->update(['balance' => $afterBalance]);
+
+            if ($settledAmount > 0) {
+                $this->accounting->postCustodyMovement(
+                    'petty_clearance:'.$movement->id,
+                    'out',
+                    $settledAmount,
+                    $day,
+                    $actor->id,
+                );
+            }
+
+            $this->writeAudit(
+                $actor->id,
+                'petty_cash_clearance',
+                $locked->id,
+                [
+                    'balance' => $beforeBalance,
+                    'employee_id' => $locked->employee_id,
+                    'employee_name' => $locked->employee?->name,
+                ],
+                [
+                    'balance' => $afterBalance,
+                    'amount' => $settledAmount,
+                    'type' => 'clearance',
+                    'source_type' => 'clearance',
+                    'movement_id' => $movement->id,
+                    'moved_on' => $day,
+                    'employee_id' => $locked->employee_id,
+                    'employee_name' => $locked->employee?->name,
+                    'notes' => $noteText,
+                ],
+            );
+
+            return [
+                'movement' => $movement,
+                'account' => $locked->fresh('employee') ?? $locked,
+                'settled_amount' => $settledAmount,
             ];
         });
     }
