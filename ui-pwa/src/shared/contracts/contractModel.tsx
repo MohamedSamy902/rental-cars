@@ -97,9 +97,9 @@ export type Contract = {
   min_days?: number | null
   excess_km?: number | null
   approved_days?: number
-  /** elapsed_24h / calendar_inclusive = عقود قديمة · handover_24h = المدة من لحظة التسليم */
+  /** elapsed_24h / calendar_inclusive = عقود قديمة · handover_24h = المدة من لحظة التسليم — شيت الاستلام يعمّم إيجار المدة النهائي ورسوم التأخير على الكل */
   rental_day_basis?: 'elapsed_24h' | 'calendar_inclusive' | 'handover_24h' | string | null
-  /** عدد الأيام المحجوزة عند الإنشاء (عقود handover_24h) */
+  /** عدد الأيام المحجوزة عند الإنشاء (عقود handover_24h؛ وإلا approved_days) */
   booked_days?: number | null
   /** بداية الحجز المجدولة قبل أن تُستبدل بلحظة التسليم الفعلية */
   scheduled_starts_at?: string | null

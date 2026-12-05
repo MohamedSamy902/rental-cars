@@ -137,11 +137,12 @@ export function ContractActionSheet({ action, selected, vehicles, saving, form, 
     if (action !== 'return' || !selected) return null
     return returnTiming(selected.planned_ends_at, null)
   }, [action, selected])
-  const handoverContract = isHandoverBasis(selected?.rental_day_basis)
   // إجمالي أيام العقد *بعد* التمديد: approved_days يشمل التمديد وbooked_days الأصلي وحده.
   const bookedDays = Math.max(1, Math.floor(Number(selected?.approved_days || selected?.booked_days || 1)))
-  const usageDays = handoverContract && selected ? startedUsageDays(selected.starts_at, bookedDays, selected.planned_ends_at) : 0
-  const frozenTotal = Math.max(0, Math.round(Number(selected?.period_rent || 0))) || (handoverContract && selected
+  const usageDays = selected
+    ? startedUsageDays(selected.starts_at, bookedDays, selected.planned_ends_at)
+    : 0
+  const frozenTotal = Math.max(0, Math.round(Number(selected?.period_rent || 0))) || (selected
     ? estimatePeriodRentWithBasis(
         bookedDays,
         selected.rent_basis === 'half_monthly' || selected.rent_basis === 'monthly'
@@ -152,7 +153,8 @@ export function ContractActionSheet({ action, selected, vehicles, saving, form, 
         selected.frozen_monthly_rate,
       )
     : 0)
-  const suggestedLateFee = timing?.state === 'late' && handoverContract
+  // رسوم التأخير المقترحة لكل العقود عند الاستلام المتأخر (أيام × سعر اليوم).
+  const suggestedLateFee = timing?.state === 'late'
     ? timing.lateStartedDays * Math.max(0, Math.floor(Number(selected?.frozen_daily_rate || 0)))
     : 0
   // الإجمالي النهائي والمتبقي/الفائض المتوقع بعد الإيجار النهائي والرسوم المكتوبة حالياً.
@@ -174,19 +176,19 @@ export function ContractActionSheet({ action, selected, vehicles, saving, form, 
     : 0
 
   useEffect(() => {
-    if (action !== 'return' || timing?.state !== 'late' || !handoverContract) return
+    if (action !== 'return' || timing?.state !== 'late') return
     if (form.late_fee_amount !== '') return
     patch({ late_fee_amount: String(suggestedLateFee) })
     // eslint-disable-next-line react-hooks/exhaustive-deps -- تعبئة أولية فقط عند فراغ الحقل
-  }, [action, timing, handoverContract, suggestedLateFee, form.late_fee_amount])
+  }, [action, timing, suggestedLateFee, form.late_fee_amount])
 
   useEffect(() => {
-    if (action !== 'return' || !handoverContract) return
+    if (action !== 'return') return
     if (returnRentTouched.current) return
     if (form.period_rent_amount !== '' || frozenTotal <= 0) return
     patch({ period_rent_amount: String(frozenTotal) })
     // eslint-disable-next-line react-hooks/exhaustive-deps -- تعبئة أولية بإجمالي العقد
-  }, [action, handoverContract, frozenTotal, form.period_rent_amount])
+  }, [action, frozenTotal, form.period_rent_amount])
 
   // أول تقدير يملأ الحقل إن كان فارغاً؛ تعديل العداد لاحقاً يحدّثه عبر onChange العداد.
   useEffect(() => {
@@ -369,13 +371,9 @@ export function ContractActionSheet({ action, selected, vehicles, saving, form, 
             </strong>
             <span className="muted">
               النهاية المخططة {selected ? formatDateTime(selected.planned_ends_at) : ''} · وقت الاستلام الآن {formatDateTime(new Date().toISOString())}
-              {timing.state === 'early' && handoverContract ? ' — إيجار المدة في الخانة التالية قابل للتعديل.' : ''}
+              {timing.state === 'early' ? ' — إيجار المدة في الخانة التالية قابل للتعديل.' : ''}
+              {timing.state === 'late' ? ' — رسوم التأخير في الخانة التالية قابلة للتعديل.' : ''}
             </span>
-            {timing.state === 'late' && !handoverContract ? (
-              <span className="muted">
-                أيام التأخير تُضاف إلى مدة الإيجار فيُعاد حساب إجمالي العقد عند التأكيد — الأرقام بالأسفل قبل احتساب أيام التأخير.
-              </span>
-            ) : null}
           </div>
         ) : null}
         {action === 'return' && selected?.ledger ? (
@@ -403,7 +401,7 @@ export function ContractActionSheet({ action, selected, vehicles, saving, form, 
             </span>
           </div>
         ) : null}
-        {action === 'return' && handoverContract ? (
+        {action === 'return' ? (
           <MoneyField
             label="إيجار المدة النهائي"
             value={form.period_rent_amount}
@@ -470,7 +468,7 @@ export function ContractActionSheet({ action, selected, vehicles, saving, form, 
             </span>
           </div>
         ) : null}
-        {action === 'return' && handoverContract && timing?.state === 'late' ? (
+        {action === 'return' && timing?.state === 'late' ? (
           <MoneyField
             label="رسوم التأخير"
             value={form.late_fee_amount}
