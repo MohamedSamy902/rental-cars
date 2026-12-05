@@ -90,7 +90,7 @@ class PettyCashSelfSpendTest extends TestCase
         return $user;
     }
 
-    public function test_staff_cannot_spend_another_employees_petty_cash(): void
+    public function test_staff_expense_for_another_employee_is_forced_onto_own_custody(): void
     {
         $this->actingWith(['expenses.create', 'expenses.view'], $this->self->id);
 
@@ -100,10 +100,28 @@ class PettyCashSelfSpendTest extends TestCase
             'spent_on' => now()->toDateString(),
             'from_petty_cash' => true,
             'employee_id' => $this->other->id,
-        ])->assertStatus(422)
-            ->assertJsonFragment(['message' => 'لا يجوز صرف عهدة موظف آخر — الإدارة فقط تملك هذه الصلاحية.']);
+        ])->assertCreated()
+            ->assertJsonPath('data.employee_id', $this->self->id);
 
         $this->assertSame(3000, (int) $this->otherAccount->fresh()->balance);
+        $this->assertSame(2800, (int) $this->selfAccount->fresh()->balance);
+    }
+
+    public function test_manager_with_petty_manage_still_cannot_pick_other_custody_on_expense(): void
+    {
+        $this->actingWith(['expenses.create', 'expenses.view', 'petty_cash.manage'], $this->self->id);
+
+        $this->postJson('/api/expenses', [
+            'title' => 'وقود لغيري',
+            'amount' => 150,
+            'spent_on' => now()->toDateString(),
+            'from_petty_cash' => true,
+            'employee_id' => $this->other->id,
+        ])->assertCreated()
+            ->assertJsonPath('data.employee_id', $this->self->id);
+
+        $this->assertSame(3000, (int) $this->otherAccount->fresh()->balance);
+        $this->assertSame(2850, (int) $this->selfAccount->fresh()->balance);
     }
 
     public function test_staff_can_spend_own_petty_cash(): void
@@ -121,7 +139,7 @@ class PettyCashSelfSpendTest extends TestCase
         $this->assertSame(2800, (int) $this->selfAccount->fresh()->balance);
     }
 
-    public function test_manager_can_spend_another_employees_petty_cash(): void
+    public function test_manager_without_employee_link_cannot_charge_others_custody_on_expense(): void
     {
         $this->actingWith(['expenses.create', 'expenses.view', 'petty_cash.manage'], null);
 
@@ -131,7 +149,30 @@ class PettyCashSelfSpendTest extends TestCase
             'spent_on' => now()->toDateString(),
             'from_petty_cash' => true,
             'employee_id' => $this->other->id,
-        ])->assertCreated();
+        ])->assertStatus(422)
+            ->assertJsonFragment(['message' => 'اربط حسابك بسجل موظف أولاً — تسجيل المصروفات للموظف يتم من عهدته فقط.']);
+
+        $this->assertSame(3000, (int) $this->otherAccount->fresh()->balance);
+    }
+
+    public function test_super_admin_can_spend_another_employees_petty_cash_on_expense(): void
+    {
+        $role = Role::query()->where('name', 'super_admin')->firstOrFail();
+        $admin = User::factory()->create([
+            'role_id' => $role->id,
+            'employee_id' => null,
+            'is_active' => true,
+        ]);
+        Sanctum::actingAs($admin);
+
+        $this->postJson('/api/expenses', [
+            'title' => 'وقود إداري',
+            'amount' => 150,
+            'spent_on' => now()->toDateString(),
+            'from_petty_cash' => true,
+            'employee_id' => $this->other->id,
+        ])->assertCreated()
+            ->assertJsonPath('data.employee_id', $this->other->id);
 
         $this->assertSame(2850, (int) $this->otherAccount->fresh()->balance);
     }

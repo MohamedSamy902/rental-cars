@@ -237,27 +237,41 @@ class ExpenseService
      */
     private function resolvePettyCashPolicy(array $data, User $actor): array
     {
-        $canChooseSource = $actor->hasPermission('petty_cash.manage') || $actor->hasPermission('hr.custody');
+        $actor->loadMissing('role');
+        $isSuperAdmin = $actor->role?->name === 'super_admin';
+        $canChooseSource = $isSuperAdmin
+            || $actor->hasPermission('petty_cash.manage')
+            || $actor->hasPermission('hr.custody');
         $fromPetty = $canChooseSource ? ! empty($data['from_petty_cash']) : true;
 
         if (! $fromPetty) {
             return [false, isset($data['employee_id']) && $data['employee_id'] ? (int) $data['employee_id'] : null];
         }
 
+        $ownEmployeeId = (int) ($actor->employee_id ?? 0);
+
+        // غير السوبر أدمن: المصروف دائماً على عهدة حسابه هو — بلا اختيار موظف آخر.
+        if (! $isSuperAdmin) {
+            if ($ownEmployeeId < 1) {
+                throw new DomainException('اربط حسابك بسجل موظف أولاً — تسجيل المصروفات للموظف يتم من عهدته فقط.');
+            }
+
+            return [true, $ownEmployeeId];
+        }
+
         $requestedEmployeeId = isset($data['employee_id']) && $data['employee_id']
             ? (int) $data['employee_id']
             : 0;
-        $ownEmployeeId = (int) ($actor->employee_id ?? 0);
 
         if ($requestedEmployeeId < 1) {
             if ($ownEmployeeId > 0) {
                 $requestedEmployeeId = $ownEmployeeId;
-            } elseif (! $canChooseSource) {
-                throw new DomainException('اربط حسابك بسجل موظف أولاً — تسجيل المصروفات للموظف يتم من عهدته فقط.');
+            } else {
+                throw new DomainException('اختر موظف العهدة قبل تسجيل المصروف.');
             }
         }
 
-        return [true, $requestedEmployeeId > 0 ? $requestedEmployeeId : null];
+        return [true, $requestedEmployeeId];
     }
 
     private function assertSpentOnNotFuture(string $spentOn): void
