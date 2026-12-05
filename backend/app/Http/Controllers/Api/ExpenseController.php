@@ -4,7 +4,9 @@ namespace App\Http\Controllers\Api;
 
 use App\Http\Controllers\Controller;
 use App\Models\Expense;
+use App\Models\PettyCashAccount;
 use App\Services\Operations\ExpenseService;
+use App\Services\Operations\PettyCashService;
 use App\Support\PaginationInput;
 use App\Support\SmartSearch;
 use DomainException;
@@ -13,16 +15,20 @@ use Illuminate\Http\Request;
 
 class ExpenseController extends Controller
 {
-    public function __construct(private readonly ExpenseService $service) {}
+    public function __construct(
+        private readonly ExpenseService $service,
+        private readonly PettyCashService $pettyCash,
+    ) {}
 
     public function index(Request $request): JsonResponse
     {
         $q = Expense::query()->with(['vehicle', 'employee', 'workOrder', 'recorder.role', 'recorder.employee']);
 
+        $employeeId = $request->integer('employee_id') ?: null;
         if ($vehicleId = $request->integer('vehicle_id')) {
             $q->where('vehicle_id', $vehicleId);
         }
-        if ($employeeId = $request->integer('employee_id')) {
+        if ($employeeId) {
             $q->where('employee_id', $employeeId);
         }
         if ($scope = $request->string('scope')->toString()) {
@@ -54,22 +60,9 @@ class ExpenseController extends Controller
             });
         }
 
-        // Compute summary totals from the exact same filtered DB query (not a single page in JS).
-        $monthStart = now()->timezone(config('app.timezone', 'Africa/Cairo'))->startOfMonth()->toDateString();
-        $monthEnd = now()->timezone(config('app.timezone', 'Africa/Cairo'))->endOfMonth()->toDateString();
-
         $summaryBase = clone $q;
-        $totalAmount = (int) (clone $summaryBase)->sum('amount');
-        $pettyAmount = (int) (clone $summaryBase)->where('from_petty_cash', true)->sum('amount');
-        $monthQuery = (clone $summaryBase)->whereDate('spent_on', '>=', $monthStart)->whereDate('spent_on', '<=', $monthEnd);
-        $monthTotal = (int) (clone $monthQuery)->sum('amount');
-        $monthCount = (int) (clone $monthQuery)->count();
         $totalCount = (int) (clone $summaryBase)->count();
-        $topCategoryRow = (clone $summaryBase)
-            ->selectRaw('category, SUM(amount) as cat_total')
-            ->groupBy('category')
-            ->orderByDesc('cat_total')
-            ->first();
+        $custody = $this->custodySummaryForIndex($employeeId);
 
         $perPage = PaginationInput::perPage($request, 50, PaginationInput::MAX_PER_PAGE);
         $page = PaginationInput::page($request);
@@ -86,14 +79,11 @@ class ExpenseController extends Controller
         return response()->json([
             'data' => $data,
             'summary' => [
-                'total' => $totalAmount,
-                'petty_total' => $pettyAmount,
-                'non_petty_total' => $totalAmount - $pettyAmount,
+                // نفس كروت صفحة العهدة: إجمالي العهدة · إجمالي المنصرف · الرصيد المتبقي
+                'total_topup' => $custody['total_topup'],
+                'total_spent' => $custody['total_spent'],
+                'balance' => $custody['balance'],
                 'count' => $totalCount,
-                'month_total' => $monthTotal,
-                'month_count' => $monthCount,
-                'top_category' => $topCategoryRow?->category,
-                'top_category_total' => (int) ($topCategoryRow?->cat_total ?? 0),
             ],
             'meta' => [
                 'current_page' => $rows->currentPage(),
@@ -101,6 +91,41 @@ class ExpenseController extends Controller
                 'total' => $rows->total(),
             ],
         ]);
+    }
+
+    /**
+     * @return array{total_topup:int,total_spent:int,balance:int}
+     */
+    private function custodySummaryForIndex(?int $employeeId): array
+    {
+        $accountsQuery = PettyCashAccount::query()->orderBy('id');
+        if ($employeeId) {
+            $accountsQuery->where('employee_id', $employeeId);
+        }
+        $accounts = $accountsQuery->get()->all();
+        if ($accounts === []) {
+            return [
+                'total_topup' => 0,
+                'total_spent' => 0,
+                'balance' => 0,
+            ];
+        }
+
+        $byId = $this->pettyCash->summarizeAccountsFromDb($accounts);
+        $totalTopup = 0;
+        $totalSpent = 0;
+        $balance = 0;
+        foreach ($byId as $row) {
+            $totalTopup += (int) $row['total_topup'];
+            $totalSpent += (int) $row['total_spent'];
+            $balance += (int) $row['balance'];
+        }
+
+        return [
+            'total_topup' => $totalTopup,
+            'total_spent' => $totalSpent,
+            'balance' => $balance,
+        ];
     }
 
     public function store(Request $request): JsonResponse

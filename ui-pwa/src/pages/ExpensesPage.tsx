@@ -7,7 +7,7 @@ import { useQueryTab } from '@/shared/lib/useQueryTab'
 import {
   PageHeader, Button, Fab, FilterBar, MetricCardGrid, useToast, DataTable, Badge, EmptyState,
   SelectField, DateField,
-  IconReceipt, IconCalendar, IconWallet, IconChart, IconEdit, type DataColumn,
+  IconReceipt, IconWallet, IconCash, IconEdit, type DataColumn,
 } from '@/shared/ui'
 import { ExpenseSheet, type ExpenseEditInitial } from '@/shared/forms/ExpenseSheet'
 import './pages.css'
@@ -22,14 +22,10 @@ type Expense = ExpenseEditInitial & {
 }
 
 type ExpenseSummary = {
-  total: number
-  petty_total: number
-  non_petty_total: number
+  total_topup: number
+  total_spent: number
+  balance: number
   count: number
-  month_total: number
-  month_count: number
-  top_category?: string | null
-  top_category_total?: number
 }
 
 type EmployeeOption = { id: number; name: string; job_title?: string | null }
@@ -93,12 +89,10 @@ export function ExpensesPage() {
   const canReport = can('reports.view') || can('accounting.view') || can('expenses.view') || can('petty_cash.view')
   const [rows, setRows] = useState<Expense[]>([])
   const [summary, setSummary] = useState<ExpenseSummary>({
-    total: 0,
-    petty_total: 0,
-    non_petty_total: 0,
+    total_topup: 0,
+    total_spent: 0,
+    balance: 0,
     count: 0,
-    month_total: 0,
-    month_count: 0,
   })
   const [employees, setEmployees] = useState<EmployeeOption[]>([])
   const [employeeId, setEmployeeId] = useState('')
@@ -230,18 +224,11 @@ export function ExpensesPage() {
       {canCreate ? <Fab label="مصروف جديد" onClick={openCreate} /> : null}
 
       <MetricCardGrid
-        label="ملخص المصروفات"
+        label="ملخص العهدة"
         items={[
-          { id: 'month', label: 'مصروفات هذا الشهر', value: summary.month_total, format: 'money', tone: 'warning', icon: <IconCalendar size={16} />, hint: `${summary.month_count} حركة` },
-          { id: 'total', label: 'إجمالي السجلات المطابقة', value: summary.total, format: 'money', icon: <IconReceipt size={16} />, hint: `${summary.count} بند` },
-          { id: 'petty', label: 'من العهدة', value: summary.petty_total, format: 'money', tone: 'info', icon: <IconWallet size={16} /> },
-          {
-            id: 'top',
-            label: 'أعلى تصنيف',
-            value: summary.top_category || '—',
-            icon: <IconChart size={16} />,
-            hint: summary.top_category_total ? formatMoney(summary.top_category_total) : undefined,
-          },
+          { id: 'topup', label: 'إجمالي العهدة', value: summary.total_topup, format: 'money', tone: 'success', icon: <IconCash size={16} /> },
+          { id: 'spent', label: 'إجمالي المنصرف', value: summary.total_spent, format: 'money', tone: 'warning', icon: <IconReceipt size={16} /> },
+          { id: 'balance', label: 'الرصيد المتبقي الحالي', value: summary.balance, format: 'money', tone: summary.balance > 0 ? 'success' : 'warning', icon: <IconWallet size={16} /> },
         ]}
       />
 

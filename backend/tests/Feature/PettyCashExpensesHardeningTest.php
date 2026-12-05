@@ -650,11 +650,46 @@ class PettyCashExpensesHardeningTest extends TestCase
         $this->assertSame('محمد المدير', $tenEgp['performed_by_name']);
         $this->assertStringContainsString('مصروف #', (string) $tenEgp['source_label']);
 
-        // 3) Expenses index also supports employee_id + date filter + server summary
+        // 3) Expenses index also supports employee_id + date filter + custody summary cards
         $expList = $this->getJson("/api/expenses?employee_id={$this->haitham->id}&from={$d2}&to={$today}")
             ->assertOk();
-        $expList->assertJsonPath('summary.total', 110)
-            ->assertJsonPath('summary.count', 2);
+        // كروت الملخص من رصيد العهدة الكامل (زي صفحة العهدة)، والفلتر الزمني يخص القائمة فقط
+        $expList->assertJsonPath('summary.count', 2)
+            ->assertJsonPath('summary.total_topup', 1900)
+            ->assertJsonPath('summary.total_spent', 310)
+            ->assertJsonPath('summary.balance', 1590);
+    }
+
+    public function test_expenses_index_summary_matches_custody_cards(): void
+    {
+        Sanctum::actingAs($this->admin);
+        $this->postJson('/api/petty-cash', [
+            'employee_id' => $this->haitham->id,
+            'balance' => 1000,
+        ])->assertCreated();
+        $this->postJson('/api/petty-cash', [
+            'employee_id' => $this->otherEmployee->id,
+            'balance' => 500,
+        ])->assertCreated();
+
+        $this->postJson('/api/expenses', [
+            'title' => 'بنزين',
+            'scope' => 'general',
+            'amount' => 200,
+            'spent_on' => now()->toDateString(),
+            'from_petty_cash' => true,
+            'employee_id' => $this->haitham->id,
+        ])->assertCreated();
+
+        $all = $this->getJson('/api/expenses')->assertOk();
+        $all->assertJsonPath('summary.total_topup', 1500)
+            ->assertJsonPath('summary.total_spent', 200)
+            ->assertJsonPath('summary.balance', 1300);
+
+        $one = $this->getJson("/api/expenses?employee_id={$this->haitham->id}")->assertOk();
+        $one->assertJsonPath('summary.total_topup', 1000)
+            ->assertJsonPath('summary.total_spent', 200)
+            ->assertJsonPath('summary.balance', 800);
     }
 
     public function test_7_petty_cash_has_no_ceiling_even_with_legacy_limit_amount(): void
