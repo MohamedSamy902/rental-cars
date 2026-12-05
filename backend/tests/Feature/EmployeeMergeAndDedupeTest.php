@@ -168,6 +168,37 @@ class EmployeeMergeAndDedupeTest extends TestCase
         $this->assertSame(1, Employee::query()->where('name', 'هيثم صلاح')->count());
     }
 
+    public function test_merge_clears_super_admin_employee_link_instead_of_attaching(): void
+    {
+        $orphan = Employee::query()->create([
+            'name' => 'مكرر',
+            'hired_on' => now()->toDateString(),
+            'base_salary' => 0,
+            'status' => 'active',
+        ]);
+        $keep = Employee::query()->create([
+            'name' => 'أساسي',
+            'hired_on' => now()->toDateString(),
+            'base_salary' => 0,
+            'status' => 'active',
+        ]);
+        $adminRole = Role::query()->where('name', 'super_admin')->firstOrFail();
+        $mislinked = User::factory()->create([
+            'name' => 'مدير بالغلط',
+            'phone' => '01070003333',
+            'role_id' => $adminRole->id,
+            'employee_id' => $orphan->id,
+            'is_active' => true,
+        ]);
+
+        $this->postJson('/api/employees/merge', [
+            'from_employee_id' => $orphan->id,
+            'to_employee_id' => $keep->id,
+        ])->assertOk();
+
+        $this->assertNull($mislinked->fresh()->employee_id);
+    }
+
     public function test_non_super_admin_cannot_merge(): void
     {
         $ops = User::factory()->create([

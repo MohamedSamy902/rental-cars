@@ -57,9 +57,17 @@ class EmployeeMergeService
                 'petty_cash_movements' => 0,
             ];
 
+            // Super-admin system accounts must stay without HR employee_id.
+            $clearedSuper = User::query()
+                ->where('employee_id', $from->id)
+                ->whereHas('role', fn ($q) => $q->where('name', 'super_admin'))
+                ->update(['employee_id' => null]);
+
             $counts['users'] = User::query()
                 ->where('employee_id', $from->id)
+                ->whereDoesntHave('role', fn ($q) => $q->where('name', 'super_admin'))
                 ->update(['employee_id' => $to->id]);
+            $counts['users'] += $clearedSuper;
 
             $counts['expenses'] = Expense::query()
                 ->where('employee_id', $from->id)
