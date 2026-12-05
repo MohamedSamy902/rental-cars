@@ -4,8 +4,10 @@ namespace App\Services\Inventory;
 
 use App\Models\InventoryBatch;
 use App\Models\InventoryItem;
+use App\Models\User;
 use App\Services\Accounting\AccountingService;
 use App\Services\Operations\PettyCashService;
+use App\Support\PettyCashSpendGuard;
 use App\Support\SmartSearch;
 use DomainException;
 use Illuminate\Contracts\Pagination\LengthAwarePaginator;
@@ -143,8 +145,15 @@ class InventoryService
         return DB::transaction(function () use ($data, $userId) {
             $fromPetty = (bool) ($data['from_petty_cash'] ?? false);
             $employeeId = isset($data['petty_cash_employee_id']) ? (int) $data['petty_cash_employee_id'] : 0;
-            if ($fromPetty && $employeeId < 1) {
-                throw new DomainException('شراء المخزون من العهدة يتطلب تحديد الموظف صاحب العهدة.');
+            if ($fromPetty) {
+                $actor = $userId ? User::query()->find($userId) : null;
+                if (! $actor) {
+                    throw new DomainException('تعذّر التحقق من صلاحية الصرف من العهدة.');
+                }
+                $employeeId = PettyCashSpendGuard::resolveEmployeeId(
+                    $actor,
+                    $employeeId > 0 ? $employeeId : null,
+                );
             }
 
             $batch = InventoryBatch::query()->create([

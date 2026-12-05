@@ -68,8 +68,9 @@ function spentOnValue(raw: string | undefined): string {
 
 export function ExpenseSheet({ open, onClose, onSaved, custodyEmployee, initial }: Props) {
   const toast = useToast()
-  const { user, can } = useAuth()
-  const canManagePetty = can('petty_cash.manage')
+  const { user, isIntegrator } = useAuth()
+  /** اختيار موظف العهدة للسوبر أدمن فقط — غير كده العهدة مربوطة بحساب المستخدم تلقائياً */
+  const canPickCustodyEmployee = isIntegrator
   const ownEmployeeId = user?.employee_id ?? null
   const editing = Boolean(initial?.id)
   const [saving, setSaving] = useState(false)
@@ -96,7 +97,7 @@ export function ExpenseSheet({ open, onClose, onSaved, custodyEmployee, initial 
     if (!open) return
 
     const resolveEmployeeId = (existingEmp?: number | null) => {
-      if (canManagePetty) {
+      if (canPickCustodyEmployee) {
         if (existingEmp) return String(existingEmp)
         if (custodyEmployee?.id) return String(custodyEmployee.id)
         return ownEmployeeId ? String(ownEmployeeId) : ''
@@ -135,14 +136,14 @@ export function ExpenseSheet({ open, onClose, onSaved, custodyEmployee, initial 
     void api<{ data: VehicleOption[] }>('/vehicles?per_page=30')
       .then((r) => setVehicles(r.data))
       .catch(() => setVehicles([]))
-    if (canManagePetty) {
+    if (canPickCustodyEmployee) {
       void api<{ data: EmployeeOption[] }>('/employees/lookup')
         .then((r) => setEmployees(r.data || []))
         .catch(() => setEmployees([]))
     } else {
       setEmployees([])
     }
-  }, [open, custodyEmployee?.id, initial, canManagePetty, ownEmployeeId])
+  }, [open, custodyEmployee?.id, initial, canPickCustodyEmployee, ownEmployeeId])
 
   useEffect(() => {
     if (!open || form.category !== 'صيانة' || form.scope !== 'vehicle' || !form.vehicle_id) {
@@ -169,11 +170,18 @@ export function ExpenseSheet({ open, onClose, onSaved, custodyEmployee, initial 
       return
     }
 
+    if (effectiveFromPetty && !canPickCustodyEmployee && !ownEmployeeId) {
+      setErrors({ employee_id: 'حسابك غير مرتبط بموظف — لا يمكن تسجيل مصروف من العهدة.' })
+      return
+    }
+
     setSaving(true)
     try {
       const linkedVehicle = form.scope === 'vehicle' && form.vehicle_id ? Number(form.vehicle_id) : null
       const resolvedEmpId = effectiveFromPetty
-        ? (canManagePetty ? (form.employee_id ? Number(form.employee_id) : (ownEmployeeId || undefined)) : (ownEmployeeId || undefined))
+        ? (canPickCustodyEmployee
+          ? (form.employee_id ? Number(form.employee_id) : (ownEmployeeId || undefined))
+          : (ownEmployeeId || undefined))
         : undefined
 
       const payload = {
@@ -295,29 +303,22 @@ export function ExpenseSheet({ open, onClose, onSaved, custodyEmployee, initial 
         ) : null}
 
         {effectiveFromPetty ? (
-          canManagePetty ? (
+          canPickCustodyEmployee ? (
             <SelectField
               label="موظف العهدة (من دفع)"
               required
               value={form.employee_id}
               error={errors.employee_id}
-              hint="المصروف يُخصم من عهدة الموظف المختار."
+              hint="للسوبر أدمن فقط — المصروف يُخصم من عهدة الموظف المختار."
               options={[
                 { value: '', label: 'اختر الموظف…' },
                 ...employees.map((e) => ({ value: String(e.id), label: e.name })),
               ]}
               onChange={(e) => setForm({ ...form, employee_id: e.target.value })}
             />
-          ) : (
-            <TextField
-              label="موظف العهدة (من دفع)"
-              value={custodyEmployee?.name || user?.display_name || user?.name || (ownEmployeeId ? `موظف #${ownEmployeeId}` : 'غير مرتبط بموظف')}
-              disabled
-              onChange={() => undefined}
-              hint="المصروف يُخصم من عهدتك فقط — لا يمكن اختيار موظف آخر."
-              error={errors.employee_id}
-            />
-          )
+          ) : errors.employee_id ? (
+            <p className="rpm-field__error" role="alert">{errors.employee_id}</p>
+          ) : null
         ) : (
           <SelectField
             label="طريقة الدفع"

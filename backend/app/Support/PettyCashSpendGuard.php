@@ -6,11 +6,49 @@ use App\Models\User;
 use DomainException;
 
 /**
- * صرف العهدة: الموظف يصرف على عهدته المرتبطة بحسابه فقط.
- * إدارة العهدة (`petty_cash.manage`) وحدها تخصم عهدة موظف آخر.
+ * صرف العهدة: غير السوبر أدمن يصرف على عهدة حسابه فقط.
+ * السوبر أدمن وحده يختار/يخصم عهدة أي موظف.
  */
 final class PettyCashSpendGuard
 {
+    public static function isSuperAdmin(?User $actor): bool
+    {
+        if (! $actor) {
+            return false;
+        }
+        $actor->loadMissing('role');
+
+        return $actor->role?->name === 'super_admin';
+    }
+
+    /**
+     * يحدد موظف العهدة المسموح صرفه للحساب الحالي.
+     * غير السوبر أدمن: دائماً employee_id المرتبط بحسابه.
+     */
+    public static function resolveEmployeeId(User $actor, ?int $requestedEmployeeId): int
+    {
+        $actor->loadMissing('role');
+        $own = (int) ($actor->employee_id ?? 0);
+
+        if (! self::isSuperAdmin($actor)) {
+            if ($own < 1) {
+                throw new DomainException('حسابك غير مرتبط بموظف — الصرف من العهدة يتم على عهدتك فقط.');
+            }
+
+            return $own;
+        }
+
+        $requested = (int) ($requestedEmployeeId ?? 0);
+        if ($requested < 1) {
+            if ($own > 0) {
+                return $own;
+            }
+            throw new DomainException('اختر موظف العهدة قبل الصرف.');
+        }
+
+        return $requested;
+    }
+
     public static function assertMayCharge(?User $actor, int $custodyEmployeeId): void
     {
         if ($custodyEmployeeId < 1) {
@@ -21,17 +59,17 @@ final class PettyCashSpendGuard
             throw new DomainException('تعذّر التحقق من صلاحية الصرف من العهدة.');
         }
 
-        if ($actor->hasPermission('petty_cash.manage')) {
+        if (self::isSuperAdmin($actor)) {
             return;
         }
 
         $own = (int) ($actor->employee_id ?? 0);
         if ($own < 1) {
-            throw new DomainException('حسابك غير مرتبط بموظف — الصرف من عهدة موظف آخر يحتاج صلاحية إدارة العهدة.');
+            throw new DomainException('حسابك غير مرتبط بموظف — الصرف من العهدة يتم على عهدتك فقط.');
         }
 
         if ($own !== $custodyEmployeeId) {
-            throw new DomainException('لا يجوز صرف عهدة موظف آخر — الإدارة فقط تملك هذه الصلاحية.');
+            throw new DomainException('لا يجوز صرف عهدة موظف آخر — السوبر أدمن فقط يختار موظف العهدة.');
         }
     }
 

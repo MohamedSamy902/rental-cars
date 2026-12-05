@@ -12,6 +12,7 @@ use App\Models\WorkOrder;
 use App\Services\Accounting\AccountingService;
 use App\Services\Accounting\PaymentMethodNormalizer;
 use App\Support\CivilDate;
+use App\Support\PettyCashSpendGuard;
 use DomainException;
 use Illuminate\Support\Facades\DB;
 
@@ -237,7 +238,9 @@ class ExpenseService
      */
     private function resolvePettyCashPolicy(array $data, User $actor): array
     {
-        $canChooseSource = $actor->hasPermission('petty_cash.manage') || $actor->hasPermission('hr.custody');
+        $canChooseSource = PettyCashSpendGuard::isSuperAdmin($actor)
+            || $actor->hasPermission('petty_cash.manage')
+            || $actor->hasPermission('hr.custody');
         $fromPetty = $canChooseSource ? ! empty($data['from_petty_cash']) : true;
 
         if (! $fromPetty) {
@@ -246,18 +249,9 @@ class ExpenseService
 
         $requestedEmployeeId = isset($data['employee_id']) && $data['employee_id']
             ? (int) $data['employee_id']
-            : 0;
-        $ownEmployeeId = (int) ($actor->employee_id ?? 0);
+            : null;
 
-        if ($requestedEmployeeId < 1) {
-            if ($ownEmployeeId > 0) {
-                $requestedEmployeeId = $ownEmployeeId;
-            } elseif (! $canChooseSource) {
-                throw new DomainException('اربط حسابك بسجل موظف أولاً — تسجيل المصروفات للموظف يتم من عهدته فقط.');
-            }
-        }
-
-        return [true, $requestedEmployeeId > 0 ? $requestedEmployeeId : null];
+        return [true, PettyCashSpendGuard::resolveEmployeeId($actor, $requestedEmployeeId)];
     }
 
     private function assertSpentOnNotFuture(string $spentOn): void

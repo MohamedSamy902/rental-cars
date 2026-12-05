@@ -5,6 +5,7 @@ namespace App\Services\Maintenance;
 use App\Models\InventoryBatch;
 use App\Models\JournalEntry;
 use App\Models\JournalLine;
+use App\Models\User;
 use App\Models\Vehicle;
 use App\Models\WorkOrder;
 use App\Models\WorkOrderLine;
@@ -12,6 +13,7 @@ use App\Services\Accounting\AccountingService;
 use App\Services\Fleet\VehicleAvailabilityService;
 use App\Services\Inventory\FifoConsumptionService;
 use App\Services\Operations\PettyCashService;
+use App\Support\PettyCashSpendGuard;
 use Carbon\Carbon;
 use DomainException;
 use Illuminate\Support\Facades\DB;
@@ -96,6 +98,14 @@ class WorkOrderService
         $itemId = isset($line['inventory_item_id']) ? (int) $line['inventory_item_id'] : null;
         if ($itemId !== null && $itemId < 1) {
             $itemId = null;
+        }
+
+        if ($fromPetty && $source !== 'stock') {
+            $actor = $userId ? User::query()->find($userId) : null;
+            if (! $actor) {
+                throw new DomainException('تعذّر التحقق من صلاحية الصرف من العهدة.');
+            }
+            $pettyEmployeeId = PettyCashSpendGuard::resolveEmployeeId($actor, $pettyEmployeeId);
         }
 
         if ($source === 'stock') {
