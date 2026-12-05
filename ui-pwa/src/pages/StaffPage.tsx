@@ -246,13 +246,22 @@ export function StaffPage() {
         toast.success('تم تحديث الموظف.')
       } else {
         payload.password = userForm.password
-        // Always auto-create/link HR employee record behind the scenes.
-        payload.create_employee = true
-        payload.job_title = userForm.job_title || null
-        payload.hired_on = userForm.hired_on || null
-        payload.base_salary = userForm.base_salary ? Number(userForm.base_salary) : 0
+        const normalizedName = (userForm.name || '').trim().replace(/\s+/g, ' ')
+        const existingHr = employees.find(
+          (e) => e.status === 'active' && (e.name || '').trim().replace(/\s+/g, ' ') === normalizedName,
+        )
+        if (existingHr) {
+          // Link login to the existing HR row — never create a duplicate «هيثم صلاح».
+          payload.employee_id = existingHr.id
+          payload.create_employee = false
+        } else {
+          payload.create_employee = true
+          payload.job_title = userForm.job_title || null
+          payload.hired_on = userForm.hired_on || null
+          payload.base_salary = userForm.base_salary ? Number(userForm.base_salary) : 0
+        }
         await api('/staff', { method: 'POST', json: payload })
-        toast.success('تم إضافة الموظف.')
+        toast.success(existingHr ? 'تم إضافة حساب الدخول وربطه بالموظف الموجود.' : 'تم إضافة الموظف.')
       }
 
       setUserSheet(false)

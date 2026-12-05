@@ -61,6 +61,7 @@ class AuditNarrator
             'petty_cash_reversal' => "قام {$who} بعكس حركة مصروف على عهدة الموظف".$this->employeeRef($after).$this->moneyRef($after).$this->balanceChangeRef($before, $after),
             'expense_created' => "قام {$who} بتسجيل مصروف".$this->expenseTitleRef($after).$this->moneyRef($after),
             'expense_updated' => "قام {$who} بتعديل مصروف".$this->expenseTitleRef($after ?: $before).$this->moneyRef($after),
+            'employee_merged' => "قام {$who} بدمج موظف مكرر في السجل الأساسي".$this->employeeMergeRef($before, $after),
             'work_order_opened' => "قام {$who} بفتح أمر شغل صيانة".$this->vehicleRef($after),
             'work_order_closed' => "قام {$who} بإغلاق أمر شغل صيانة".$this->vehicleRef($after),
             'vehicle_updated' => "قام {$who} بتعديل بيانات السيارة".$this->vehicleRef($after),
@@ -301,6 +302,21 @@ class AuditNarrator
             if (is_string($resolved) && $resolved !== '') {
                 return " {$resolved}";
             }
+        }
+
+        return '';
+    }
+
+    /**
+     * @param  array<string, mixed>  $before
+     * @param  array<string, mixed>  $after
+     */
+    private function employeeMergeRef(array $before, array $after): string
+    {
+        $fromId = $before['from_employee_id'] ?? $after['merged_employee_id'] ?? null;
+        $toId = $before['to_employee_id'] ?? $after['kept_employee_id'] ?? null;
+        if ($fromId !== null && $toId !== null) {
+            return ' (من #'.(int) $fromId.' إلى #'.(int) $toId.')';
         }
 
         return '';

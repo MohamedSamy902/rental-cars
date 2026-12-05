@@ -9,13 +9,21 @@ use App\Models\PayrollLine;
 use App\Models\PettyCashAccount;
 use App\Models\SalaryAdvance;
 use App\Models\User;
+use App\Services\Hr\EmployeeMergeService;
+use App\Support\EmployeeName;
 use App\Support\PaginationInput;
+use App\Support\PettyCashSpendGuard;
 use App\Support\SmartSearch;
+use DomainException;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 
 class EmployeeController extends Controller
 {
+    public function __construct(
+        private readonly EmployeeMergeService $mergeService,
+    ) {}
+
     public function index(Request $request): JsonResponse
     {
         $q = Employee::query()->latest('id');
@@ -157,6 +165,22 @@ class EmployeeController extends Controller
             'status' => 'الحالة',
         ]);
 
+        $data['name'] = EmployeeName::normalize($data['name']);
+        if ($data['name'] === '') {
+            return response()->json([
+                'message' => 'اسم الموظف مطلوب.',
+                'errors' => ['name' => ['اسم الموظف مطلوب.']],
+            ], 422);
+        }
+
+        if (($data['status'] ?? 'active') === 'active'
+            && $this->mergeService->findActiveByName($data['name'])) {
+            return response()->json([
+                'message' => 'يوجد موظف نشط بنفس الاسم. افتح سجله أو ادمجه بدل إنشاء مكرر.',
+                'errors' => ['name' => ['يوجد موظف نشط بنفس الاسم.']],
+            ], 422);
+        }
+
         $employee = Employee::query()->create([
             ...$data,
             'status' => $data['status'] ?? 'active',
@@ -166,6 +190,39 @@ class EmployeeController extends Controller
             'data' => $employee,
             'message' => 'تم تسجيل الموظف في الموارد البشرية.',
         ], 201);
+    }
+
+    /**
+     * Super-admin only: merge duplicate HR employee into the kept one (login/custody).
+     */
+    public function merge(Request $request): JsonResponse
+    {
+        $actor = $request->user();
+        if (! PettyCashSpendGuard::isSuperAdmin($actor)) {
+            return response()->json(['message' => 'دمج الموظفين متاح لمدير النظام فقط.'], 403);
+        }
+
+        $data = $request->validate([
+            'from_employee_id' => ['required', 'integer', 'different:to_employee_id', 'exists:employees,id'],
+            'to_employee_id' => ['required', 'integer', 'exists:employees,id'],
+        ], [], [
+            'from_employee_id' => 'الموظف المكرر',
+            'to_employee_id' => 'الموظف الأساسي',
+        ]);
+
+        $from = Employee::query()->findOrFail((int) $data['from_employee_id']);
+        $to = Employee::query()->findOrFail((int) $data['to_employee_id']);
+
+        try {
+            $result = $this->mergeService->mergeInto($from, $to, $actor);
+        } catch (DomainException $e) {
+            return response()->json(['message' => $e->getMessage()], 422);
+        }
+
+        return response()->json([
+            'data' => $result,
+            'message' => 'تم دمج الموظف المكرر في السجل الأساسي مع نقل العهدة والحركات.',
+        ]);
     }
 
     public function update(Request $request, Employee $employee): JsonResponse

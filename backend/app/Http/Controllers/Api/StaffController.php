@@ -8,7 +8,9 @@ use App\Models\Permission;
 use App\Models\Role;
 use App\Models\User;
 use App\Services\Access\RoleAssignmentGuard;
+use App\Services\Hr\EmployeeMergeService;
 use App\Support\AuthSession;
+use App\Support\EmployeeName;
 use App\Support\PaginationInput;
 use App\Support\PermissionCatalog;
 use App\Support\SmartSearch;
@@ -20,6 +22,10 @@ use Illuminate\Validation\Rule;
 
 class StaffController extends Controller
 {
+    public function __construct(
+        private readonly EmployeeMergeService $employeeMerge,
+    ) {}
+
     public function index(Request $request): JsonResponse
     {
         // المديرون الأعلى لا يظهرون أبداً في قائمة الموظفين (حسابات نظام بلا employee_id).
@@ -108,42 +114,57 @@ class StaffController extends Controller
             return response()->json(['message' => $e->getMessage()], 403);
         }
 
-        $user = DB::transaction(function () use ($data, $directKeys) {
-            $employeeId = $data['employee_id'] ?? null;
+        try {
+            $user = DB::transaction(function () use ($data, $directKeys) {
+                $employeeId = $data['employee_id'] ?? null;
+                $displayName = EmployeeName::normalize((string) $data['name']);
 
-            if (! empty($data['create_employee']) && ! $employeeId) {
-                $employee = Employee::query()->create([
-                    'name' => $data['name'],
-                    'job_title' => $data['job_title'] ?? null,
-                    'hired_on' => $data['hired_on'] ?? now()->toDateString(),
-                    'base_salary' => $data['base_salary'] ?? 0,
-                    'status' => 'active',
+                if ($employeeId) {
+                    $linked = Employee::query()->find((int) $employeeId);
+                    if (! $linked || $linked->trashed()) {
+                        throw new DomainException('الموظف المرتبط غير موجود.');
+                    }
+                } elseif (! empty($data['create_employee'])) {
+                    // Never create a second active HR row for the same name — reuse then link.
+                    $employee = $this->employeeMerge->resolveOrCreateForStaff($displayName, [
+                        'job_title' => $data['job_title'] ?? null,
+                        'hired_on' => $data['hired_on'] ?? now()->toDateString(),
+                        'base_salary' => $data['base_salary'] ?? 0,
+                    ]);
+                    $employeeId = $employee->id;
+                } else {
+                    // Even without the flag: if an active HR row already exists with this name, link it.
+                    $existing = $this->employeeMerge->findActiveByName($displayName);
+                    if ($existing) {
+                        $employeeId = $existing->id;
+                    }
+                }
+
+                $email = isset($data['email']) && is_string($data['email']) && trim($data['email']) !== ''
+                    ? trim($data['email'])
+                    : null;
+
+                $created = User::query()->create([
+                    'name' => $displayName !== '' ? $displayName : $data['name'],
+                    'email' => $email,
+                    'phone' => trim((string) $data['phone']),
+                    'password' => $data['password'],
+                    'role_id' => $data['role_id'],
+                    'employee_id' => $employeeId,
+                    'is_active' => $data['is_active'] ?? true,
+                    'session_minutes' => $data['session_minutes'] ?? null,
                 ]);
-                $employeeId = $employee->id;
-            }
 
-            $email = isset($data['email']) && is_string($data['email']) && trim($data['email']) !== ''
-                ? trim($data['email'])
-                : null;
+                if ($directKeys !== []) {
+                    $permIds = Permission::query()->whereIn('key', $directKeys)->pluck('id')->all();
+                    $created->directPermissions()->sync($permIds);
+                }
 
-            $created = User::query()->create([
-                'name' => $data['name'],
-                'email' => $email,
-                'phone' => trim((string) $data['phone']),
-                'password' => $data['password'],
-                'role_id' => $data['role_id'],
-                'employee_id' => $employeeId,
-                'is_active' => $data['is_active'] ?? true,
-                'session_minutes' => $data['session_minutes'] ?? null,
-            ]);
-
-            if ($directKeys !== []) {
-                $permIds = Permission::query()->whereIn('key', $directKeys)->pluck('id')->all();
-                $created->directPermissions()->sync($permIds);
-            }
-
-            return $created->load(['role:id,name,label', 'directPermissions:id,key']);
-        });
+                return $created->load(['role:id,name,label', 'directPermissions:id,key']);
+            });
+        } catch (DomainException $e) {
+            return response()->json(['message' => $e->getMessage()], 422);
+        }
 
         return response()->json([
             'data' => $this->present($user),

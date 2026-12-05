@@ -117,6 +117,8 @@ Route::middleware(['auth:sanctum', 'active'])->group(function () {
         Route::post('/employees', [EmployeeController::class, 'store']);
         Route::post('/payroll/draft', [PayrollController::class, 'draft']);
     });
+    Route::post('/employees/merge', [EmployeeController::class, 'merge'])
+        ->middleware('permission:hr.update,hr.salaries,staff.manage');
     Route::put('/employees/{employee}', [EmployeeController::class, 'update'])
         ->middleware('permission:hr.update,hr.salaries');
     Route::post('/payroll/{payrollRun}/approve', [PayrollController::class, 'approve'])
