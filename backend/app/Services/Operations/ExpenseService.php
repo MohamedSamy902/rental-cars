@@ -12,6 +12,7 @@ use App\Models\WorkOrder;
 use App\Services\Accounting\AccountingService;
 use App\Services\Accounting\PaymentMethodNormalizer;
 use App\Support\CivilDate;
+use App\Support\PettyCashSpendGuard;
 use DomainException;
 use Illuminate\Support\Facades\DB;
 
@@ -237,9 +238,7 @@ class ExpenseService
      */
     private function resolvePettyCashPolicy(array $data, User $actor): array
     {
-        $actor->loadMissing('role');
-        $isSuperAdmin = $actor->role?->name === 'super_admin';
-        $canChooseSource = $isSuperAdmin
+        $canChooseSource = PettyCashSpendGuard::isSuperAdmin($actor)
             || $actor->hasPermission('petty_cash.manage')
             || $actor->hasPermission('hr.custody');
         $fromPetty = $canChooseSource ? ! empty($data['from_petty_cash']) : true;
@@ -248,30 +247,11 @@ class ExpenseService
             return [false, isset($data['employee_id']) && $data['employee_id'] ? (int) $data['employee_id'] : null];
         }
 
-        $ownEmployeeId = (int) ($actor->employee_id ?? 0);
-
-        // غير السوبر أدمن: المصروف دائماً على عهدة حسابه هو — بلا اختيار موظف آخر.
-        if (! $isSuperAdmin) {
-            if ($ownEmployeeId < 1) {
-                throw new DomainException('اربط حسابك بسجل موظف أولاً — تسجيل المصروفات للموظف يتم من عهدته فقط.');
-            }
-
-            return [true, $ownEmployeeId];
-        }
-
         $requestedEmployeeId = isset($data['employee_id']) && $data['employee_id']
             ? (int) $data['employee_id']
-            : 0;
+            : null;
 
-        if ($requestedEmployeeId < 1) {
-            if ($ownEmployeeId > 0) {
-                $requestedEmployeeId = $ownEmployeeId;
-            } else {
-                throw new DomainException('اختر موظف العهدة قبل تسجيل المصروف.');
-            }
-        }
-
-        return [true, $requestedEmployeeId];
+        return [true, PettyCashSpendGuard::resolveEmployeeId($actor, $requestedEmployeeId)];
     }
 
     private function assertSpentOnNotFuture(string $spentOn): void

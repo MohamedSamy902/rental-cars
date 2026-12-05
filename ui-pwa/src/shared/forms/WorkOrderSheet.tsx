@@ -63,8 +63,9 @@ const emptyForm = {
 
 export function WorkOrderSheet({ open, onClose, onSaved, vehicle, custodyEmployee }: Props) {
   const toast = useToast()
-  const { user, can } = useAuth()
-  const canManagePetty = can('petty_cash.manage')
+  const { user, isIntegrator } = useAuth()
+  /** اختيار موظف العهدة للسوبر أدمن فقط — غير كده العهدة مربوطة بحساب المستخدم تلقائياً */
+  const canPickCustodyEmployee = isIntegrator
   const ownEmployeeId = user?.employee_id ?? null
   const [vehicles, setVehicles] = useState<VehicleOption[]>([])
   const [items, setItems] = useState<Item[]>([])
@@ -123,7 +124,7 @@ export function WorkOrderSheet({ open, onClose, onSaved, vehicle, custodyEmploye
 
   useEffect(() => {
     if (!open) return
-    const defaultEmployeeId = canManagePetty
+    const defaultEmployeeId = canPickCustodyEmployee
       ? (lockCustody && custodyEmployee?.id ? String(custodyEmployee.id) : '')
       : (ownEmployeeId ? String(ownEmployeeId) : '')
     setForm({
@@ -146,7 +147,7 @@ export function WorkOrderSheet({ open, onClose, onSaved, vehicle, custodyEmploye
           toast.error((e as ApiError).message || 'تعذّر تحميل أصناف المخزون.')
         }),
     ]
-    if (canManagePetty) {
+    if (canPickCustodyEmployee) {
       requests.push(
         api<{ data: EmployeeOption[] }>('/employees/lookup')
           .then((r) => setEmployees(r.data || []))
@@ -159,7 +160,7 @@ export function WorkOrderSheet({ open, onClose, onSaved, vehicle, custodyEmploye
       requests.push(api<{ data: VehicleOption[] }>('/vehicles?per_page=30').then((r) => setVehicles(r.data)))
     }
     Promise.all(requests).catch((e) => toast.error((e as ApiError).message))
-  }, [open, lockedId, lockedOdometer, lockCustody, custodyEmployee?.id, toast, canManagePetty, ownEmployeeId])
+  }, [open, lockedId, lockedOdometer, lockCustody, custodyEmployee?.id, toast, canPickCustodyEmployee, ownEmployeeId])
 
   function togglePreset(label: string) {
     setSelectedItems((prev) => (
@@ -204,10 +205,10 @@ export function WorkOrderSheet({ open, onClose, onSaved, vehicle, custodyEmploye
       if (!form.inventory_item_id) next.inventory_item_id = 'اختر صنف المخزون.'
       else if (!selectedItem) next.inventory_item_id = 'الصنف غير متاح أو نفد رصيده.'
     } else if (form.funding === 'custody') {
-      if (!canManagePetty && !ownEmployeeId) {
-        next.employee_id = 'حسابك غير مرتبط بموظف — إدارة العهدة فقط تخصم عهدة الغير.'
-      } else if (!form.employee_id) {
-        next.employee_id = canManagePetty ? 'اختر موظف العهدة.' : 'تعذّر تحديد عهدتك.'
+      if (!canPickCustodyEmployee && !ownEmployeeId) {
+        next.employee_id = 'حسابك غير مرتبط بموظف — الصرف من العهدة يتم على عهدتك فقط.'
+      } else if (canPickCustodyEmployee && !form.employee_id) {
+        next.employee_id = 'اختر موظف العهدة.'
       }
       if (!form.unit_price || Number(form.unit_price) < 1) next.unit_price = 'المبلغ لازم يكون أكبر من صفر.'
     }
@@ -240,7 +241,7 @@ export function WorkOrderSheet({ open, onClose, onSaved, vehicle, custodyEmploye
       unit_price: fromStock ? undefined : Number(form.unit_price || 0),
       from_petty_cash: !fromStock,
       petty_cash_employee_id: !fromStock
-        ? Number(canManagePetty ? form.employee_id : ownEmployeeId)
+        ? Number(canPickCustodyEmployee ? form.employee_id : ownEmployeeId)
         : undefined,
       petty_cash_amount: !fromStock
         ? Number(form.unit_price || 0) * Number(form.quantity || 1)
@@ -399,8 +400,8 @@ export function WorkOrderSheet({ open, onClose, onSaved, vehicle, custodyEmploye
           value={form.funding}
           onChange={(e) => {
             const funding = e.target.value as 'stock' | 'custody'
-            if (funding === 'custody' && !canManagePetty && !ownEmployeeId) {
-              toast.error('حسابك غير مرتبط بموظف — إدارة العهدة فقط تخصم عهدة الغير.')
+            if (funding === 'custody' && !canPickCustodyEmployee && !ownEmployeeId) {
+              toast.error('حسابك غير مرتبط بموظف — الصرف من العهدة يتم على عهدتك فقط.')
               return
             }
             setForm({
@@ -408,7 +409,7 @@ export function WorkOrderSheet({ open, onClose, onSaved, vehicle, custodyEmploye
               funding,
               inventory_item_id: '',
               employee_id: funding === 'custody'
-                ? (canManagePetty
+                ? (canPickCustodyEmployee
                   ? (custodyEmployee?.id ? String(custodyEmployee.id) : '')
                   : String(ownEmployeeId))
                 : '',
@@ -418,7 +419,7 @@ export function WorkOrderSheet({ open, onClose, onSaved, vehicle, custodyEmploye
           }}
           options={[
             { value: 'stock', label: 'من المخزون (سعر مسجّل تلقائياً)' },
-            { value: 'custody', label: 'شراء من عهدة موظف' },
+            { value: 'custody', label: canPickCustodyEmployee ? 'شراء من عهدة موظف' : 'شراء من عهدتي' },
           ]}
         />
 
@@ -449,12 +450,12 @@ export function WorkOrderSheet({ open, onClose, onSaved, vehicle, custodyEmploye
           />
         ) : (
           <>
-            {canManagePetty ? (
+            {canPickCustodyEmployee ? (
               <SelectField
                 label="موظف العهدة"
                 required
                 error={fieldErrors.employee_id}
-                hint="الإدارة فقط تختار عهدة موظف آخر"
+                hint="للسوبر أدمن فقط — يُخصم من عهدة الموظف المختار."
                 options={[
                   { value: '', label: 'اختر…' },
                   ...employees.map((e) => ({ value: String(e.id), label: e.name })),
@@ -465,16 +466,9 @@ export function WorkOrderSheet({ open, onClose, onSaved, vehicle, custodyEmploye
                   setFieldErrors((prev) => ({ ...prev, employee_id: '' }))
                 }}
               />
-            ) : (
-              <TextField
-                label="موظف العهدة"
-                value={custodyEmployee?.name || user?.name || `موظف #${ownEmployeeId}`}
-                disabled
-                onChange={() => undefined}
-                hint="يُخصم من عهدتك فقط — لا يمكن اختيار موظف آخر"
-                error={fieldErrors.employee_id}
-              />
-            )}
+            ) : fieldErrors.employee_id ? (
+              <p className="rpm-field__error" role="alert">{fieldErrors.employee_id}</p>
+            ) : null}
             <MoneyField
               label="سعر شراء الوحدة"
               required

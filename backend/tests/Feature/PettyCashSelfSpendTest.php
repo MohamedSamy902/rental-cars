@@ -150,7 +150,7 @@ class PettyCashSelfSpendTest extends TestCase
             'from_petty_cash' => true,
             'employee_id' => $this->other->id,
         ])->assertStatus(422)
-            ->assertJsonFragment(['message' => 'اربط حسابك بسجل موظف أولاً — تسجيل المصروفات للموظف يتم من عهدته فقط.']);
+            ->assertJsonFragment(['message' => 'حسابك غير مرتبط بموظف — الصرف من العهدة يتم على عهدتك فقط.']);
 
         $this->assertSame(3000, (int) $this->otherAccount->fresh()->balance);
     }
@@ -236,16 +236,16 @@ class PettyCashSelfSpendTest extends TestCase
         $this->assertSame(1, WorkOrder::query()->count());
     }
 
-    public function test_maintenance_staff_cannot_spend_another_employees_custody(): void
+    public function test_maintenance_staff_spend_for_another_is_forced_onto_own_custody(): void
     {
         $this->actingWith(['maintenance.create', 'maintenance.view'], $this->self->id);
 
         $this->postJson('/api/work-orders', $this->maintenancePayload($this->other->id, 300))
-            ->assertStatus(422)
-            ->assertJsonFragment(['message' => 'لا يجوز صرف عهدة موظف آخر — الإدارة فقط تملك هذه الصلاحية.']);
+            ->assertCreated();
 
         $this->assertSame(3000, (int) $this->otherAccount->fresh()->balance);
-        $this->assertSame(0, WorkOrder::query()->count());
+        $this->assertSame(2700, (int) $this->selfAccount->fresh()->balance);
+        $this->assertSame(1, WorkOrder::query()->count());
     }
 
     public function test_maintenance_staff_without_linked_employee_cannot_spend_custody(): void
@@ -254,15 +254,32 @@ class PettyCashSelfSpendTest extends TestCase
 
         $this->postJson('/api/work-orders', $this->maintenancePayload($this->self->id, 300))
             ->assertStatus(422)
-            ->assertJsonFragment(['message' => 'حسابك غير مرتبط بموظف — الصرف من عهدة موظف آخر يحتاج صلاحية إدارة العهدة.']);
+            ->assertJsonFragment(['message' => 'حسابك غير مرتبط بموظف — الصرف من العهدة يتم على عهدتك فقط.']);
 
         $this->assertSame(3000, (int) $this->selfAccount->fresh()->balance);
         $this->assertSame(0, WorkOrder::query()->count());
     }
 
-    public function test_manager_can_charge_another_employees_custody_on_maintenance(): void
+    public function test_manager_with_petty_manage_cannot_charge_others_on_maintenance_without_own_link(): void
     {
         $this->actingWith(['maintenance.create', 'maintenance.view', 'petty_cash.manage'], null);
+
+        $this->postJson('/api/work-orders', $this->maintenancePayload($this->other->id, 400))
+            ->assertStatus(422)
+            ->assertJsonFragment(['message' => 'حسابك غير مرتبط بموظف — الصرف من العهدة يتم على عهدتك فقط.']);
+
+        $this->assertSame(3000, (int) $this->otherAccount->fresh()->balance);
+    }
+
+    public function test_super_admin_can_charge_another_employees_custody_on_maintenance(): void
+    {
+        $role = Role::query()->where('name', 'super_admin')->firstOrFail();
+        $admin = User::factory()->create([
+            'role_id' => $role->id,
+            'employee_id' => null,
+            'is_active' => true,
+        ]);
+        Sanctum::actingAs($admin);
 
         $this->postJson('/api/work-orders', $this->maintenancePayload($this->other->id, 400))
             ->assertCreated();
