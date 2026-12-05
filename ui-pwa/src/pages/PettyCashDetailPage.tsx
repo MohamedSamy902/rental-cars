@@ -35,6 +35,7 @@ type Summary = {
   total_returned: number
   balance: number
   current_balance?: number
+  last_cleared_on?: string | null
   is_active: boolean
   ledger_count: number
 }
@@ -89,6 +90,7 @@ const categoryLabel: Record<string, string> = {
   maintenance: 'صيانة',
   inventory: 'مخزون',
   settlement: 'تسوية',
+  clearance: 'تصفية',
   reversal: 'عكس تعديل',
   opening: 'افتتاحي',
 }
@@ -112,6 +114,8 @@ export function PettyCashDetailPage() {
   const [moveMode, setMoveMode] = useState<'topup' | 'return' | 'self_topup'>('topup')
   const [saving, setSaving] = useState(false)
   const [move, setMove] = useState({ amount: '', moved_on: todayCivilIso(), notes: '' })
+  const [clearanceOpen, setClearanceOpen] = useState(false)
+  const [clearance, setClearance] = useState({ moved_on: todayCivilIso(), notes: '' })
   const [expenseOpen, setExpenseOpen] = useState(false)
   const [woOpen, setWoOpen] = useState(false)
 
@@ -156,7 +160,7 @@ export function PettyCashDetailPage() {
       topup: ledger.filter((r) => r.category === 'topup').length,
       expense: ledger.filter((r) => r.category === 'expense' || r.category === 'inventory' || r.category === 'reversal').length,
       maintenance: ledger.filter((r) => r.category === 'maintenance').length,
-      settlement: ledger.filter((r) => r.category === 'settlement').length,
+      settlement: ledger.filter((r) => r.category === 'settlement' || r.category === 'clearance').length,
     }
     return [
       { id: 'all', label: `الكل (${counts.all})` },
@@ -172,6 +176,8 @@ export function PettyCashDetailPage() {
     return ledger.filter((r) => {
       if (chip === 'expense') {
         if (!['expense', 'inventory', 'reversal'].includes(r.category)) return false
+      } else if (chip === 'settlement') {
+        if (!['settlement', 'clearance'].includes(r.category)) return false
       } else if (chip !== 'all' && r.category !== chip) {
         return false
       }
@@ -301,6 +307,33 @@ export function PettyCashDetailPage() {
     }
   }
 
+  async function saveClearance() {
+    if (!account) return
+    const current = Number(summary?.current_balance ?? summary?.balance ?? 0)
+    if (current < 0) {
+      toast.error('لا يمكن التصفية والرصيد سالب — سدّد العجز أولاً.')
+      return
+    }
+    setSaving(true)
+    try {
+      const res = await api<{ message?: string }>(`/petty-cash/${account.id}/clearance`, {
+        method: 'POST',
+        json: {
+          moved_on: clearance.moved_on || todayCivilIso(),
+          notes: clearance.notes || undefined,
+        },
+      })
+      toast.success(res.message || 'تم تصفية العهدة.')
+      setClearanceOpen(false)
+      setClearance({ moved_on: todayCivilIso(), notes: '' })
+      await load()
+    } catch (e) {
+      toast.error((e as ApiError).message)
+    } finally {
+      setSaving(false)
+    }
+  }
+
   if (loading) return <div className="rpm-stack"><SkeletonBlock rows={8} /></div>
   if (error || !account || !summary) {
     return (
@@ -350,6 +383,17 @@ export function PettyCashDetailPage() {
                 سحب / استرداد من العهدة
               </Button>
             ) : null}
+            {canManagePetty ? (
+              <Button
+                variant="secondary"
+                onClick={() => {
+                  setClearance({ moved_on: todayCivilIso(), notes: '' })
+                  setClearanceOpen(true)
+                }}
+              >
+                تصفية العهدة
+              </Button>
+            ) : null}
             {canSpendOnThisAccount ? (
               <>
                 <Button variant="accent" onClick={() => setExpenseOpen(true)}>مصروف من العهدة</Button>
@@ -372,7 +416,9 @@ export function PettyCashDetailPage() {
       </div>
 
       <MetricCardGrid
-        label="ملخص العهدة"
+        label={summary.last_cleared_on
+          ? `ملخص العهدة · من بعد التصفية ${formatDate(summary.last_cleared_on)}`
+          : 'ملخص العهدة'}
         items={[
           { id: 'topup', label: 'إجمالي العهدة', value: summary.total_topup, format: 'money', tone: 'success', icon: <IconCash size={16} /> },
           { id: 'spent', label: 'إجمالي المنصرف', value: summary.total_spent, format: 'money', tone: 'warning', icon: <IconReceipt size={16} /> },
@@ -446,6 +492,39 @@ export function PettyCashDetailPage() {
             </Button>
           ) : null}
           <TextAreaField label="ملاحظات" value={move.notes} onChange={(e) => setMove({ ...move, notes: e.target.value })} />
+        </div>
+      </Sheet>
+
+      <Sheet
+        open={clearanceOpen}
+        title="تصفية العهدة"
+        onClose={() => setClearanceOpen(false)}
+        footer={
+          <>
+            <Button loading={saving} onClick={() => void saveClearance()}>تأكيد التصفية</Button>
+            <Button variant="secondary" onClick={() => setClearanceOpen(false)}>إلغاء</Button>
+          </>
+        }
+      >
+        <div className="rpm-form-grid">
+          <p className="muted" style={{ gridColumn: '1 / -1', margin: 0 }}>
+            التصفية تصفّر الرصيد الظاهر وتبدأ عدّ «إجمالي العهدة / المنصرف / المتبقي» من تاريخ التصفية.
+            {Number(summary.current_balance ?? summary.balance ?? 0) > 0
+              ? ` المتبقي الحالي ${formatMoney(summary.current_balance ?? summary.balance)} يُستلم للصندوق ويصبح الرصيد صفراً.`
+              : ' الرصيد الحالي صفر — الفترة الجديدة تبدأ فوراً.'}
+            {' '}السجل السابق يبقى ظاهراً للتدقيق بلا حذف.
+          </p>
+          <DateField
+            label="تاريخ التصفية"
+            required
+            value={clearance.moved_on}
+            onChange={(e) => setClearance({ ...clearance, moved_on: e.target.value })}
+          />
+          <TextAreaField
+            label="ملاحظات"
+            value={clearance.notes}
+            onChange={(e) => setClearance({ ...clearance, notes: e.target.value })}
+          />
         </div>
       </Sheet>
 
