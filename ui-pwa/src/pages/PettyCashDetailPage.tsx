@@ -8,7 +8,7 @@ import { useQueryTab } from '@/shared/lib/useQueryTab'
 import {
   PageHeader, Button, BackNavButton, Sheet, TextAreaField, MoneyField, DateField,
   useToast, SkeletonBlock, ErrorState, StatusPill, MetricCardGrid, FilterBar, DataTable,
-  IconWallet, IconCash, IconReceipt, IconRefresh,
+  IconWallet, IconCash, IconReceipt,
   type DataColumn,
 } from '@/shared/ui'
 import { ExpenseSheet } from '@/shared/forms/ExpenseSheet'
@@ -354,25 +354,49 @@ export function PettyCashDetailPage() {
     <div className="rpm-stack pcd">
       <PageHeader
         title={`عهدة · ${employeeName}`}
-        subtitle={`${employeeRole} · سجل كامل لحركات الدخول والخروج (من قاعدة البيانات)`}
-        action={
-          <>
-            <BackNavButton to="/petty-cash" label="رجوع للعهدة" />
+        subtitle={`${employeeRole} · سجل كامل لحركات الدخول والخروج`}
+        action={<BackNavButton to="/petty-cash" label="رجوع للعهدة" />}
+      />
+
+      <div className="pcd-identity">
+        <div className="pcd-identity__main">
+          <div>
+            <p className="pcd-identity__role">{employeeRole}</p>
+            <h2>{employeeName}</h2>
+          </div>
+          <StatusPill
+            status={account.is_active ? 'active' : 'cancelled'}
+            label={account.is_active ? 'عهدة نشطة' : 'موقوفة'}
+          />
+        </div>
+        {(canTopupThisAccount || canManagePetty || canSpendOnThisAccount) ? (
+          <div className="pcd-actions" role="toolbar" aria-label="إجراءات العهدة">
+            {canSpendOnThisAccount ? (
+              <Button size="sm" variant="accent" onClick={() => setExpenseOpen(true)}>
+                مصروف
+              </Button>
+            ) : null}
+            {canSpendOnThisAccount ? (
+              <Button size="sm" variant="secondary" onClick={() => setWoOpen(true)}>
+                صيانة
+              </Button>
+            ) : null}
             {canTopupThisAccount ? (
               <Button
+                size="sm"
                 variant="secondary"
-                iconStart={<IconRefresh size={16} />}
                 onClick={() => {
                   setMoveMode(canManagePetty ? 'topup' : 'self_topup')
                   setMove({ amount: '', moved_on: todayCivilIso(), notes: '' })
                   setMoveOpen(true)
                 }}
               >
-                {canManagePetty ? 'تغذية العهدة' : 'إضافة عهدة'}
+                {canManagePetty ? 'تغذية' : 'إضافة'}
               </Button>
             ) : null}
             {canManagePetty ? (
               <Button
+                size="sm"
                 variant="secondary"
                 onClick={() => {
                   setMoveMode('return')
@@ -380,39 +404,23 @@ export function PettyCashDetailPage() {
                   setMoveOpen(true)
                 }}
               >
-                سحب / استرداد من العهدة
+                سحب
               </Button>
             ) : null}
             {canManagePetty ? (
               <Button
+                size="sm"
                 variant="secondary"
                 onClick={() => {
                   setClearance({ moved_on: todayCivilIso(), notes: '' })
                   setClearanceOpen(true)
                 }}
               >
-                تصفية العهدة
+                تصفية
               </Button>
             ) : null}
-            {canSpendOnThisAccount ? (
-              <>
-                <Button variant="accent" onClick={() => setExpenseOpen(true)}>مصروف من العهدة</Button>
-                <Button onClick={() => setWoOpen(true)}>صيانة من العهدة</Button>
-              </>
-            ) : null}
-          </>
-        }
-      />
-
-      <div className="pcd-identity">
-        <div>
-          <p className="pcd-identity__role">{employeeRole}</p>
-          <h2>{employeeName}</h2>
-        </div>
-        <StatusPill
-          status={account.is_active ? 'active' : 'cancelled'}
-          label={account.is_active ? 'عهدة نشطة' : 'موقوفة'}
-        />
+          </div>
+        ) : null}
       </div>
 
       <MetricCardGrid
