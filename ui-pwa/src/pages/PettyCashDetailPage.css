@@ -30,26 +30,29 @@
 
 .pcd-actions {
   display: grid;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap: 0.45rem;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 0.4rem;
 }
 
 .pcd-actions .rpm-btn {
   width: 100%;
   justify-content: center;
-  min-height: 2.35rem;
-  border-radius: 12px;
+  min-height: 2.2rem;
+  padding-inline: 0.55rem;
+  border-radius: 11px;
+  font-size: 0.82rem;
 }
 
 @media (min-width: 720px) {
   .pcd-actions {
-    grid-template-columns: repeat(auto-fit, minmax(7.5rem, max-content));
+    grid-template-columns: repeat(auto-fit, minmax(6.75rem, max-content));
     justify-content: start;
   }
 
   .pcd-actions .rpm-btn {
     width: auto;
-    min-width: 7.5rem;
+    min-width: 6.75rem;
+    font-size: 0.875rem;
   }
 }
 
