@@ -548,6 +548,7 @@ class OperationsController extends Controller
                 $arr['total_topup'] = $sum['total_topup'];
                 $arr['total_spent'] = $sum['total_spent'];
                 $arr['total_returned'] = $sum['total_returned'];
+                $arr['last_cleared_on'] = $sum['last_cleared_on'] ?? null;
             }
 
             return $arr;
@@ -678,6 +679,37 @@ class OperationsController extends Controller
         }
 
         return response()->json(['data' => $result, 'message' => 'تم تسجيل حركة العهدة.']);
+    }
+
+    public function pettyCashClearance(Request $request, PettyCashAccount $account): JsonResponse
+    {
+        $data = $request->validate([
+            'moved_on' => ['nullable', 'date'],
+            'notes' => ['nullable', 'string', 'max:500'],
+        ], [], [
+            'moved_on' => 'تاريخ التصفية',
+            'notes' => 'ملاحظات',
+        ]);
+
+        try {
+            $result = $this->pettyCash->clearAccount(
+                $account,
+                $request->user()?->id,
+                $data['moved_on'] ?? null,
+                $data['notes'] ?? null,
+            );
+        } catch (DomainException $e) {
+            return response()->json(['message' => $e->getMessage()], 422);
+        }
+
+        $settled = (int) ($result['settled_amount'] ?? 0);
+
+        return response()->json([
+            'data' => $result,
+            'message' => $settled > 0
+                ? 'تم تصفية العهدة واستلام المتبقي '.$settled.' — العدّ يبدأ من الصفر.'
+                : 'تم تصفية العهدة — العدّ يبدأ من الصفر.',
+        ]);
     }
 
     public function storeVehicleDocument(Request $request, Vehicle $vehicle): JsonResponse
