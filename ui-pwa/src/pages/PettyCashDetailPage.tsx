@@ -8,7 +8,7 @@ import { useQueryTab } from '@/shared/lib/useQueryTab'
 import {
   PageHeader, Button, BackNavButton, Sheet, TextAreaField, MoneyField, DateField,
   useToast, SkeletonBlock, ErrorState, StatusPill, MetricCardGrid, FilterBar, DataTable,
-  IconWallet, IconCash, IconReceipt, IconRefresh,
+  IconWallet, IconCash, IconReceipt,
   type DataColumn,
 } from '@/shared/ui'
 import { ExpenseSheet } from '@/shared/forms/ExpenseSheet'
@@ -385,7 +385,6 @@ export function PettyCashDetailPage() {
               <Button
                 size="sm"
                 variant="secondary"
-                iconStart={<IconRefresh size={14} />}
                 onClick={() => {
                   setMoveMode(canManagePetty ? 'topup' : 'self_topup')
                   setMove({ amount: '', moved_on: todayCivilIso(), notes: '' })

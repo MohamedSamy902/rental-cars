@@ -36,11 +36,14 @@
 
 .pcd-actions .rpm-btn {
   width: 100%;
+  height: 2.35rem;
+  min-height: 2.35rem;
   justify-content: center;
-  min-height: 2.2rem;
-  padding-inline: 0.55rem;
+  padding-block: 0;
+  padding-inline: 0.45rem;
   border-radius: 11px;
-  font-size: 0.82rem;
+  font-size: 0.8rem;
+  white-space: nowrap;
 }
 
 @media (min-width: 720px) {
