@@ -926,23 +926,28 @@ class ContractLifecycleService
             $lateFeeApplied = false;
 
             if ($dayBasis === ContractPricingService::DAY_BASIS_HANDOVER_24H) {
-                // مدة من لحظة التسليم: كل ٢٤ ساعة يوم. التأخير يُعرض بوضوح ورسومه تُحدَّد عند الاستلام.
+                // مدة من لحظة التسليم: كل ٢٤ ساعة يوم. التأخير لا يزيد أيام الإيجار تلقائياً.
                 $bookedDays = max(1, (int) ($locked->approved_days ?: $locked->booked_days ?: 1));
                 $lateDays = 0;
                 if ($end > $plannedEnd) {
                     $days = $bookedDays;
                     $lateDays = $this->pricing->countStartedDays($plannedEnd, $end);
-                    $suggestedLateFee = $lateDays * max(0, (int) $locked->frozen_daily_rate);
-                    $lateFeeAmount = $lateFeeOverride !== null ? max(0, $lateFeeOverride) : $suggestedLateFee;
+                    // رسوم التأخير اختيارية: لا تُفرض تلقائياً (ساعات قليلة ≠ يوم كامل يُحاسب وحده).
+                    $lateFeeAmount = $lateFeeOverride !== null ? max(0, $lateFeeOverride) : 0;
                     $lateFeeApplied = true;
                 } else {
                     $days = min($bookedDays, max(1, $this->pricing->countStartedDays($locked->starts_at, $end)));
                 }
             } else {
-                $days = $this->pricing->countRentalDays($locked->starts_at, $end, $threshold, $dayBasis);
                 $lateDays = 0;
                 if ($end > $plannedEnd) {
+                    // بلا تمديد تلقائي لأيام الإيجار عند التأخير — نحسب حتى النهاية المخططة فقط.
+                    $days = $this->pricing->countRentalDays($locked->starts_at, $plannedEnd, $threshold, $dayBasis);
                     $lateDays = $this->pricing->countLateDays($plannedEnd, $end, $threshold, $dayBasis);
+                    $lateFeeAmount = $lateFeeOverride !== null ? max(0, $lateFeeOverride) : 0;
+                    $lateFeeApplied = true;
+                } else {
+                    $days = $this->pricing->countRentalDays($locked->starts_at, $end, $threshold, $dayBasis);
                 }
             }
             $billableDays = max($days, $minDays);
@@ -955,10 +960,8 @@ class ContractLifecycleService
                 $locked->frozen_half_monthly_rate !== null ? (int) $locked->frozen_half_monthly_rate : null,
                 $locked->frozen_monthly_rate !== null ? (int) $locked->frozen_monthly_rate : null,
             );
-            // عقود المدة من التسليم: «إيجار المدة النهائي» يدوي بالكامل — يقبل الإجمالي المثبّت
-            // (عدد أيام الحجز) أو ما يقابل أيام الاستخدام أو أي مبلغ بينهما/خارجها بلا تقييد بأيام كاملة.
-            // أيام الإغلاق والكيلومترات المسموحة تظل على أيام الاستخدام الفعلية.
-            if ($dayBasis === ContractPricingService::DAY_BASIS_HANDOVER_24H && $periodRentAmountOverride !== null) {
+            // «إيجار المدة النهائي» يدوي عند الإرسال لأي أساس عدّ — وإلا يبقى المحسوب من أيام الحجز/الاستخدام بلا أيام تأخير.
+            if ($periodRentAmountOverride !== null) {
                 $periodRent = max(0, $periodRentAmountOverride);
             }
             $locked->rent_basis = $rentBasis;
@@ -994,12 +997,14 @@ class ContractLifecycleService
             }
 
             if ($lateFeeApplied) {
-                // رسوم التأخير تُثبَّت ضمن رسوم أخرى (حساب 4300) فتنعكس على الإجمالي والمحاسبة والفاتورة.
-                $note = 'رسوم تأخير '.$lateDays.' يوم';
-                $existingNote = trim((string) ($locked->other_fees_description ?? ''));
-                $locked->other_fees = (int) $locked->other_fees + $lateFeeAmount;
-                $locked->other_fees_description = $existingNote === '' ? $note : $existingNote.' · '.$note;
+                // رسوم التأخير اختيارية؛ تُثبَّت ضمن رسوم أخرى (حساب 4300) فقط عند مبلغ > 0.
                 $locked->late_fee_amount = $lateFeeAmount;
+                if ($lateFeeAmount > 0) {
+                    $note = 'رسوم تأخير '.$lateDays.' يوم';
+                    $existingNote = trim((string) ($locked->other_fees_description ?? ''));
+                    $locked->other_fees = (int) $locked->other_fees + $lateFeeAmount;
+                    $locked->other_fees_description = $existingNote === '' ? $note : $existingNote.' · '.$note;
+                }
             }
 
             $locked->fill([
@@ -1038,12 +1043,11 @@ class ContractLifecycleService
                 ->sum('amount');
             $netPaid = max(0, $paidIn - $paidOut);
 
-            // فائض الدفع عند الإنهاء المبكر أو تخفيض الإجمالي: إما رد نقدي/تحويل فوري على العقد
-            // أو ترحيل لرصيد العميل الدائن (الافتراضي credit للتوافق مع مسارات API و٣٫٥).
+            // فائض الدفع عند تخفيض الإجمالي (مبكر/متأخر بعد تعديل الإيجار أو الرسوم): رد فوري أو رصيد دائن.
             $isEarlyReturn = $end < $plannedEnd;
             $surplus = max(0, $netPaid - $finalInt);
             $appliedSurplusAction = null;
-            if ($surplus > 0 && ($isEarlyReturn || $periodRentAmountOverride !== null || $surplusAction === 'refund')) {
+            if ($surplus > 0) {
                 if ($surplusAction === 'refund') {
                     $appliedSurplusAction = 'refund';
                     $this->accounting->recordPayment([
