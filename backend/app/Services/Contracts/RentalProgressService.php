@@ -143,9 +143,11 @@ class RentalProgressService
         $remainingLabel = '';
 
         if ($remainingHours < 0) {
-            $overdueDays = (int) max(1, ceil(abs($remainingHours) / 24));
+            $overdueAbs = abs($remainingHours);
+            // أيام محاسبة (كتل ٢٤س مبدوءة) تبقى لـ overdue_days؛ النص الظاهر = أيام + ساعات دقيقة مثل المتبقي.
+            $overdueDays = (int) max(1, ceil($overdueAbs / 24));
             $tone = 'danger';
-            $remainingLabel = "متأخر {$overdueDays} يوم";
+            $remainingLabel = $this->formatOverdue($overdueAbs);
             $percent = 100;
             $message = 'متأخر عن الموعد.';
         } elseif ($remainingHours <= self::WARNING_HOURS) {
@@ -216,16 +218,38 @@ class RentalProgressService
 
     private function formatRemaining(float $hours): string
     {
-        $totalHours = (int) floor($hours);
-        $days = intdiv(max(0, $totalHours), 24);
-        $remHours = max(0, $totalHours) % 24;
-
-        if ($days > 0) {
-            return 'متبقي ' . $this->daysText($days)
-                . ($remHours > 0 ? ' و' . $this->hoursText($remHours) : '');
+        $parts = $this->daysAndHoursParts($hours);
+        if ($parts['days'] > 0) {
+            return 'متبقي '.$this->daysText($parts['days'])
+                .($parts['hours'] > 0 ? ' و'.$this->hoursText($parts['hours']) : '');
         }
 
-        return 'متبقي ' . $this->hoursText((int) max(1, round($hours)));
+        return 'متبقي '.$this->hoursText((int) max(1, round($hours)));
+    }
+
+    /** تأخير ظاهر بنفس دقة «متبقي»: أيام + ساعات (بلا تقريب كل ساعة ليوم). */
+    private function formatOverdue(float $hours): string
+    {
+        $parts = $this->daysAndHoursParts($hours);
+        if ($parts['days'] > 0) {
+            return 'متأخر '.$this->daysText($parts['days'])
+                .($parts['hours'] > 0 ? ' و'.$this->hoursText($parts['hours']) : '');
+        }
+
+        return 'متأخر '.$this->hoursText((int) max(1, round($hours)));
+    }
+
+    /**
+     * @return array{days: int, hours: int}
+     */
+    private function daysAndHoursParts(float $hours): array
+    {
+        $totalHours = (int) floor(max(0, $hours));
+
+        return [
+            'days' => intdiv($totalHours, 24),
+            'hours' => $totalHours % 24,
+        ];
     }
 
     private function daysText(int $days): string

@@ -138,6 +138,11 @@ type Dash = {
     planned_ends_at: string
     customer?: { full_name: string }
     vehicle?: { brand: string; model: string; plate: string }
+    progress?: {
+      remaining_label?: string | null
+      tone?: string | null
+      overdue_days?: number
+    } | null
   }[]
 }
 
@@ -1145,6 +1150,9 @@ export function DashboardPage() {
                       returns.map((c) => {
                         const st = contractStatusPill(c.status)
                         const overdue = new Date(c.planned_ends_at).getTime() < Date.now()
+                        const lateLabel = overdue
+                          ? (c.progress?.remaining_label || 'متأخر')
+                          : st.label
                         return (
                           <tr key={c.id}>
                             <td>
@@ -1162,7 +1170,7 @@ export function DashboardPage() {
                             </td>
                             <td>
                               <Badge tone={overdue ? 'danger' : st.tone}>
-                                {overdue ? 'متأخر' : st.label}
+                                {lateLabel}
                               </Badge>
                             </td>
                             <td className="db-table__time">
