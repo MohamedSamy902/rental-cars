@@ -664,6 +664,119 @@ class ContractController extends Controller
     }
 
     /**
+     * إزالة رسوم/أيام التأخير التلقائية بعد الإقفال — سوبر أدمن فقط.
+     */
+    public function correctAutoLate(Request $request, Contract $contract): JsonResponse
+    {
+        $data = $request->validate([
+            'surplus_action' => ['nullable', 'in:credit,refund'],
+            'dry_run' => ['sometimes', 'boolean'],
+        ], [], [
+            'surplus_action' => 'تسوية الفائض',
+        ]);
+
+        $service = app(\App\Services\Contracts\ContractAutoLateCloseCorrectionService::class);
+        try {
+            if ($request->boolean('dry_run')) {
+                $preview = $service->preview($contract);
+                if (! $preview) {
+                    return response()->json(['message' => 'العقد لا يطابق نمط التأخير التلقائي.'], 422);
+                }
+
+                return response()->json(['data' => $preview]);
+            }
+
+            $result = $service->apply(
+                $contract,
+                $data['surplus_action'] ?? 'credit',
+                $request->user()?->id,
+            );
+        } catch (DomainException $e) {
+            return response()->json(['message' => $e->getMessage()], 422);
+        }
+
+        unset($result['contract']);
+
+        return response()->json([
+            'data' => [
+                'correction' => $result,
+                'contract' => $this->presentContract(
+                    $contract->fresh(['customer', 'vehicle', 'deposit', 'inspections.damages', 'vehicleSwaps'])
+                ),
+            ],
+            'message' => 'تم تصحيح رسوم/أيام التأخير التلقائية.',
+        ]);
+    }
+
+    /**
+     * قائمة العقود المكتملة المرشحة لتصحيح التأخير التلقائي — سوبر أدمن فقط.
+     */
+    public function autoLateCorrectionCandidates(): JsonResponse
+    {
+        $service = app(\App\Services\Contracts\ContractAutoLateCloseCorrectionService::class);
+        $rows = $service->candidates()
+            ->map(fn ($c) => $service->preview($c))
+            ->filter()
+            ->values();
+
+        return response()->json([
+            'data' => $rows,
+            'meta' => [
+                'count' => $rows->count(),
+                'total_delta' => (int) $rows->sum('delta_final'),
+            ],
+        ]);
+    }
+
+    /**
+     * تطبيق تصحيح التأخير التلقائي على كل المرشحين (أو قائمة ids) — سوبر أدمن فقط.
+     */
+    public function applyAutoLateCorrections(Request $request): JsonResponse
+    {
+        $data = $request->validate([
+            'surplus_action' => ['nullable', 'in:credit,refund'],
+            'contract_ids' => ['nullable', 'array'],
+            'contract_ids.*' => ['integer', 'exists:contracts,id'],
+            'confirm' => ['required', 'in:تصحيح التأخير التلقائي'],
+        ], [], [
+            'surplus_action' => 'تسوية الفائض',
+            'confirm' => 'تأكيد التنفيذ',
+        ]);
+
+        $service = app(\App\Services\Contracts\ContractAutoLateCloseCorrectionService::class);
+        $surplus = $data['surplus_action'] ?? 'credit';
+        $candidates = $service->candidates();
+        if (! empty($data['contract_ids'])) {
+            $ids = array_map('intval', $data['contract_ids']);
+            $candidates = $candidates->whereIn('id', $ids)->values();
+        }
+
+        $applied = [];
+        $failed = [];
+        foreach ($candidates as $contract) {
+            try {
+                $result = $service->apply($contract, $surplus, $request->user()?->id);
+                unset($result['contract']);
+                $applied[] = $result;
+            } catch (DomainException $e) {
+                $failed[] = [
+                    'contract_id' => (int) $contract->id,
+                    'number' => (string) $contract->number,
+                    'message' => $e->getMessage(),
+                ];
+            }
+        }
+
+        return response()->json([
+            'data' => [
+                'applied' => $applied,
+                'failed' => $failed,
+            ],
+            'message' => 'تم تطبيق التصحيح على '.count($applied).' عقداً.',
+        ]);
+    }
+
+    /**
      * تصحيح عداد العودة / رسوم كم الزيادة بعد الإقفال — سوبر أدمن فقط (middleware integrator).
      */
     public function correctReturn(Request $request, Contract $contract): JsonResponse

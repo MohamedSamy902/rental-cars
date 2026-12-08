@@ -646,32 +646,58 @@ class AccountingService
         int $newExcessAmount,
         ?int $userId = null,
     ): ?JournalEntry {
-        $delta = $previousExcessAmount - $newExcessAmount;
+        return $this->postContractCloseIncomeAdjustment(
+            $contract,
+            '4100',
+            $previousExcessAmount - $newExcessAmount,
+            'تصحيح رسوم كم زيادة للعقد '.$contract->number,
+            $userId,
+            'contract_close_excess_adj',
+        );
+    }
+
+    /**
+     * قيد تصحيحي تزايدي على حساب إيراد بعد الإقفال (ك٫١).
+     * $delta الموجب = تخفيض الإيراد (مدين حساب الإيراد / دائن 1200).
+     */
+    public function postContractCloseIncomeAdjustment(
+        Contract $contract,
+        string $incomeAccountCode,
+        int $delta,
+        string $narration,
+        ?int $userId = null,
+        string $sourcePrefix = 'contract_close_income_adj',
+    ): ?JournalEntry {
         if ($delta === 0) {
             return null;
         }
 
+        $allowed = ['4000', '4100', '4200', '4300', '4400'];
+        if (! in_array($incomeAccountCode, $allowed, true)) {
+            throw new DomainException('حساب إيراد التصحيح غير مسموح.');
+        }
+
         $when = now();
         $this->assertMonthOpen((int) $when->format('Y'), (int) $when->format('n'));
+        $this->ensureChartOfAccounts();
 
-        return DB::transaction(function () use ($contract, $delta, $userId, $when) {
-            $source = 'contract_close_excess_adj:'.$contract->id.':'.$when->format('YmdHisu');
+        return DB::transaction(function () use ($contract, $incomeAccountCode, $delta, $narration, $userId, $when, $sourcePrefix) {
+            $source = $sourcePrefix.':'.$contract->id.':'.$when->format('YmdHisu');
             $abs = abs($delta);
             $ar = $this->accountByCode('1200');
-            $excess = $this->accountByCode('4100');
+            $income = $this->accountByCode($incomeAccountCode);
 
             $entry = JournalEntry::query()->create([
                 'entry_date' => $when->toDateString(),
-                'narration' => 'تصحيح رسوم كم زيادة للعقد '.$contract->number,
+                'narration' => $narration,
                 'source' => $source,
                 'posted_by' => $userId,
             ]);
 
             if ($delta > 0) {
-                // تخفيض: عكس جزء من إيراد 4100
                 JournalLine::query()->create([
                     'journal_entry_id' => $entry->id,
-                    'account_id' => $excess->id,
+                    'account_id' => $income->id,
                     'debit' => $abs,
                     'credit' => 0,
                     'vehicle_id' => $contract->vehicle_id,
@@ -696,7 +722,7 @@ class AccountingService
                 ]);
                 JournalLine::query()->create([
                     'journal_entry_id' => $entry->id,
-                    'account_id' => $excess->id,
+                    'account_id' => $income->id,
                     'debit' => 0,
                     'credit' => $abs,
                     'vehicle_id' => $contract->vehicle_id,

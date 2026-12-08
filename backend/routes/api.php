@@ -205,15 +205,18 @@ Route::middleware(['auth:sanctum', 'active'])->group(function () {
 
     Route::get('/contracts', [ContractController::class, 'index'])->middleware('permission:contracts.view');
     Route::post('/contracts', [ContractController::class, 'store'])->middleware('permission:contracts.create');
+    Route::post('/contracts/soft-purge-all', [ContractController::class, 'softPurgeAll'])->middleware('integrator');
+    Route::get('/contracts/auto-late-corrections', [ContractController::class, 'autoLateCorrectionCandidates'])->middleware('integrator');
+    Route::post('/contracts/auto-late-corrections/apply', [ContractController::class, 'applyAutoLateCorrections'])->middleware('integrator');
     Route::get('/contracts/{contract}', [ContractController::class, 'show'])->middleware('permission:contracts.view');
     Route::post('/contracts/{contract}/approve', [ContractController::class, 'approve'])->middleware('permission:contracts.approve');
     Route::post('/contracts/{contract}/pricing', [ContractController::class, 'updatePricing'])->middleware('permission:contracts_price.override');
     Route::post('/contracts/{contract}/vehicle-value', [ContractController::class, 'updateVehicleValue'])
         ->middleware('permission:contracts.update');
-    Route::post('/contracts/soft-purge-all', [ContractController::class, 'softPurgeAll'])->middleware('integrator');
     Route::post('/contracts/{contract}/handover', [ContractController::class, 'handover'])->middleware('permission:contracts.update');
     Route::post('/contracts/{contract}/return', [ContractController::class, 'returnVehicle'])->middleware('permission:contracts.update');
     Route::post('/contracts/{contract}/correct-return', [ContractController::class, 'correctReturn'])->middleware('integrator');
+    Route::post('/contracts/{contract}/correct-auto-late', [ContractController::class, 'correctAutoLate'])->middleware('integrator');
     Route::post('/contracts/{contract}/cancel', [ContractController::class, 'cancel'])->middleware('permission:contracts_cancel.approve');
     Route::post('/contracts/{contract}/extend', [ContractController::class, 'extend'])->middleware('permission:contracts_extend.execute');
     Route::post('/contracts/{contract}/swap', [ContractController::class, 'swap'])->middleware('permission:contracts_swap.execute');
