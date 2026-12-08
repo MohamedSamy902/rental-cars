@@ -84,6 +84,11 @@ echo "==> تنظيف DEMO + تنظيف استحقاق الملاك المترا�
 "$PHP_BIN" artisan owners:ensure-dues-counts-from 2026-11-01 2>/dev/null || echo "تنبيه: owners:ensure-dues-counts-from تُخطّي أو غير متاح بعد"
 "$PHP_BIN" artisan rpm:enrich-live-demo 2>/dev/null || echo "تنبيه: rpm:enrich-live-demo تُخطّي أو غير متاح بعد"
 
+# تصحيح تأخير تلقائي قديم على المكتملات — آمن/idempotent (بعد التصحيح لا مرشحين). فائض → رصيد دائن.
+echo "==> تصحيح رسوم/أيام التأخير التلقائية (إن وُجد مرشحون)"
+"$PHP_BIN" artisan contracts:correct-auto-late-closes --apply --force --surplus=credit \
+  2>/dev/null || echo "تنبيه: contracts:correct-auto-late-closes تُخطّي أو غير متاح بعد"
+
 "$PHP_BIN" artisan config:cache
 "$PHP_BIN" artisan route:cache
 "$PHP_BIN" artisan view:cache 2>/dev/null || true
