@@ -49,13 +49,13 @@ export function describeDuration(ms: number): string {
   return minuteText
 }
 
-/** مقارنة وقت الاستلام (الفعلي أو الآن) بالنهاية المخططة. */
+/** مقارنة وقت الاستلام (الفعلي أو الآن) بالنهاية المخططة — نفس حدّ الباك (أي زيادة = متأخر، بلا مهلة ٦٠ث). */
 export function returnTiming(plannedEndsAt: string, returnedAt: string | Date | null | undefined): ReturnTiming | null {
   const planned = new Date(plannedEndsAt).getTime()
   const at = (returnedAt ? new Date(returnedAt) : new Date()).getTime()
   if (!Number.isFinite(planned) || !Number.isFinite(at)) return null
   const diff = at - planned
-  if (Math.abs(diff) < 60_000) return { state: 'on_time', lateStartedDays: 0, label: 'في الموعد' }
+  if (diff === 0) return { state: 'on_time', lateStartedDays: 0, label: 'في الموعد' }
   if (diff < 0) return { state: 'early', lateStartedDays: 0, label: describeDuration(-diff) }
-  return { state: 'late', lateStartedDays: Math.ceil(diff / 86_400_000), label: describeDuration(diff) }
+  return { state: 'late', lateStartedDays: Math.max(1, Math.ceil(diff / 86_400_000)), label: describeDuration(diff) }
 }

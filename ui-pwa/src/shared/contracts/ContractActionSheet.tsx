@@ -14,6 +14,7 @@ import {
   unitRateForBasis,
 } from './extendPricing'
 import { estimateReturnExcess, excessPreviewHint } from './returnExcessPreview'
+import { estimateReturnFinalTotal } from './returnClosePreview'
 import { isHandoverBasis, returnTiming, startedUsageDays } from './contractTiming'
 
 type Form = {
@@ -155,17 +156,17 @@ export function ContractActionSheet({ action, selected, vehicles, saving, form, 
   const suggestedLateFee = timing?.state === 'late'
     ? timing.lateStartedDays * Math.max(0, Math.floor(Number(selected?.frozen_daily_rate || 0)))
     : 0
-  // الإجمالي النهائي والمتبقي/الفائض المتوقع بعد الإيجار النهائي والرسوم المكتوبة حالياً.
-  const returnExpectedTotal = (() => {
-    if (!selected?.ledger) return 0
-    const rent = form.period_rent_amount !== ''
-      ? Number(form.period_rent_amount)
-      : Number(selected.ledger.contract_total || 0)
-    const fees = Number(form.late_fee_amount || 0)
-      + Number(form.excess_km_amount || 0)
-      + Number(form.damage_fee || 0)
-    return Math.max(0, Math.round(rent + fees))
-  })()
+  // الإجمالي النهائي بنفس معادلة الباك — أساس المتبقي/الفائض في الشيت.
+  const returnExpectedTotal = selected
+    ? estimateReturnFinalTotal({
+        selected,
+        periodRent: form.period_rent_amount !== '' ? Number(form.period_rent_amount) : frozenTotal,
+        lateFee: Number(form.late_fee_amount || 0),
+        excessKmAmount: Number(form.excess_km_amount || 0),
+        damageFee: Number(form.damage_fee || 0),
+        hasManualExcessTotal: form.excess_km_amount !== '',
+      })
+    : 0
   const returnOwed = selected?.ledger
     ? Math.max(0, returnExpectedTotal - Number(selected.ledger.paid || 0))
     : 0
@@ -407,7 +408,7 @@ export function ContractActionSheet({ action, selected, vehicles, saving, form, 
               returnRentTouched.current = true
               patch({ period_rent_amount: e.target.value })
             }}
-            hint={`إجمالي مبلغ العقد (${formatNumber(bookedDays)} يوم): ${formatMoney(frozenTotal)} — أيام الاستخدام: ${formatNumber(usageDays)} يوم. التأخير لا يزيد الإيجار تلقائياً؛ الرقم هنا هو النهائي.`}
+            hint={`اكتب هنا قيمة إيجار المدة النهائية اللي هتحاسب عليها العميل (مش مبلغ القبض). معبّأ بـ ${formatMoney(frozenTotal)} لـ ${formatNumber(bookedDays)} يوم · أيام الاستخدام الآن ${formatNumber(usageDays)}. التأخير لا يزيد الإيجار لوحده — عدّل الرقم لو الإنهاء المبكر يخفّض الإيجار. القبض/الرد يتحدد من المتبقي أو الفائض تحت.`}
           />
         ) : null}
         {action === 'return' && returnSurplus > 0 ? (
@@ -471,7 +472,7 @@ export function ContractActionSheet({ action, selected, vehicles, saving, form, 
             label="رسوم التأخير"
             value={form.late_fee_amount}
             onChange={(e) => patch({ late_fee_amount: e.target.value })}
-            hint={`افتراضي 0 — لا تُحسب زيادة لوحدها. مقترح إرشادي فقط ${formatMoney(suggestedLateFee)} (مدة التأخير ${timing.label} · إن حاب تحاسب يوم كامل: ${formatNumber(timing.lateStartedDays)} × ${formatMoney(selected?.frozen_daily_rate || 0)}). اكتب المبلغ بنفسك إن لزم.`}
+            hint={`افتراضي 0 — مش بتتحاسب لوحدها. اكتب المبلغ لو هتحصّل تأخير. مقترح إرشادي فقط ${formatMoney(suggestedLateFee)} (مدة ${timing.label} ≈ ${formatNumber(timing.lateStartedDays)} × ${formatMoney(selected?.frozen_daily_rate || 0)}).`}
           />
         ) : null}
         {action === 'return' ? (

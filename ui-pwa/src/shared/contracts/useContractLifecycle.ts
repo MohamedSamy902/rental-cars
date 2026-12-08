@@ -2,6 +2,8 @@ import { useState } from 'react'
 import { api, type ApiError } from '@/shared/api/client'
 import { useToast } from '@/shared/ui'
 import { type ActionKind, type Contract, type VehicleOption } from './contractModel'
+import { estimateReturnFinalTotal } from './returnClosePreview'
+import { estimatePeriodRentWithBasis, resolveBasisAfterExtension } from './extendPricing'
 
 const emptyForm = {
   odometer_out: '', odometer_in: '', damage_fee: '', excess_km_amount: '', late_fee_amount: '', period_rent_amount: '', reason: '', planned_ends_at: '',
@@ -141,15 +143,27 @@ export function useContractLifecycle(onMutated?: () => void) {
       }
     }
     if (action === 'return') {
-      // المتبقي على العميل بعد الإيجار النهائي والرسوم: إن اختار المشغّل أنه لم يستلمه يلزم تاريخ تحصيل.
+      // المتبقي بعد الإجمالي النهائي (نفس معادلة الباك): إن لم يُستلم يلزم تاريخ تحصيل.
       const paid = Number(selected.ledger?.paid || 0)
-      const rent = form.period_rent_amount !== ''
-        ? Number(form.period_rent_amount)
-        : Number(selected.ledger?.contract_total || 0)
-      const fees = Number(form.late_fee_amount || 0)
-        + Number(form.excess_km_amount || 0)
-        + Number(form.damage_fee || 0)
-      const owed = Math.max(0, Math.round(rent + fees) - paid)
+      const bookedDays = Math.max(1, Math.floor(Number(selected.approved_days || selected.booked_days || 1)))
+      const frozenTotal = Math.max(0, Math.round(Number(selected.period_rent || 0))) || estimatePeriodRentWithBasis(
+        bookedDays,
+        selected.rent_basis === 'half_monthly' || selected.rent_basis === 'monthly'
+          ? selected.rent_basis
+          : resolveBasisAfterExtension(selected.rent_basis, bookedDays, bookedDays),
+        selected.frozen_daily_rate || 0,
+        selected.frozen_half_monthly_rate,
+        selected.frozen_monthly_rate,
+      )
+      const expected = estimateReturnFinalTotal({
+        selected,
+        periodRent: form.period_rent_amount !== '' ? Number(form.period_rent_amount) : frozenTotal,
+        lateFee: Number(form.late_fee_amount || 0),
+        excessKmAmount: Number(form.excess_km_amount || 0),
+        damageFee: Number(form.damage_fee || 0),
+        hasManualExcessTotal: form.excess_km_amount !== '',
+      })
+      const owed = Math.max(0, expected - paid)
       if (owed > 0 && form.remaining_collected !== '1' && !form.balance_due_on) {
         toast.error('حدّد تاريخ تحصيل المتبقي إن لم تستلمه')
         return

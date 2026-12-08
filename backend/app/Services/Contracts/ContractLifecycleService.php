@@ -1043,12 +1043,11 @@ class ContractLifecycleService
                 ->sum('amount');
             $netPaid = max(0, $paidIn - $paidOut);
 
-            // فائض الدفع عند الإنهاء المبكر أو تخفيض الإجمالي: إما رد نقدي/تحويل فوري على العقد
-            // أو ترحيل لرصيد العميل الدائن (الافتراضي credit للتوافق مع مسارات API و٣٫٥).
+            // فائض الدفع عند تخفيض الإجمالي (مبكر/متأخر بعد تعديل الإيجار أو الرسوم): رد فوري أو رصيد دائن.
             $isEarlyReturn = $end < $plannedEnd;
             $surplus = max(0, $netPaid - $finalInt);
             $appliedSurplusAction = null;
-            if ($surplus > 0 && ($isEarlyReturn || $periodRentAmountOverride !== null || $surplusAction === 'refund')) {
+            if ($surplus > 0) {
                 if ($surplusAction === 'refund') {
                     $appliedSurplusAction = 'refund';
                     $this->accounting->recordPayment([
