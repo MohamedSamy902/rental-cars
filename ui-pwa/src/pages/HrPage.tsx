@@ -102,10 +102,12 @@ const HrPageTabs = ['all', 'advances', 'payroll', 'custody'] as const
 export function HrPage() {
   const toast = useToast()
   const navigate = useNavigate()
-  const { can } = useAuth()
+  const { can, isIntegrator } = useAuth()
   const canSalaries = can('hr.salaries') || can('hr.view') || can('hr.payroll_approve')
   const canAdvances = can('hr.advances') || can('hr.salaries')
   const canCustody = can('hr.custody') || can('hr.view')
+  /** اختيار موظف من الدليل للسوبر أدمن فقط */
+  const canBrowseEmployees = isIntegrator
   const now = useMemo(() => new Date(), [])
   const [payrolls, setPayrolls] = useState<Payroll[]>([])
   const [employees, setEmployees] = useState<{ id: number; name: string }[]>([])
@@ -129,11 +131,16 @@ export function HrPage() {
   async function load() {
     setLoading(true)
     try {
-      const tasks: Array<Promise<void>> = [
-        api<{ data: { id: number; name: string }[] }>('/employees/lookup')
-          .then((emp) => { setEmployees(emp.data) })
-          .catch(() => { setEmployees([]) }),
-      ]
+      const tasks: Array<Promise<void>> = []
+      if (canBrowseEmployees) {
+        tasks.push(
+          api<{ data: { id: number; name: string }[] }>('/employees/lookup')
+            .then((emp) => { setEmployees(emp.data) })
+            .catch(() => { setEmployees([]) }),
+        )
+      } else {
+        setEmployees([])
+      }
       if (canSalaries) {
         tasks.push(
           api<{ data: Payroll[] }>('/payroll').then((p) => { setPayrolls(p.data) }).catch(() => { setPayrolls([]) }),
@@ -350,8 +357,8 @@ export function HrPage() {
         subtitle="سلف · كشف الرواتب · تسليم العهد والأصول"
         action={
           <>
-            {canAdvances ? <Button variant="secondary" onClick={() => setAdvanceOpen(true)}>سلفة</Button> : null}
-            {canCustody ? <Button variant="secondary" onClick={() => setAssignOpen(true)}>تسليم عهدة</Button> : null}
+            {canAdvances && canBrowseEmployees ? <Button variant="secondary" onClick={() => setAdvanceOpen(true)}>سلفة</Button> : null}
+            {canCustody && canBrowseEmployees ? <Button variant="secondary" onClick={() => setAssignOpen(true)}>تسليم عهدة</Button> : null}
             {canSalaries ? <Button onClick={() => void draftPayroll()}>إعداد رواتب الشهر</Button> : null}
           </>
         }
@@ -382,7 +389,7 @@ export function HrPage() {
       <section className="rpm-panel">
         <div className="rpm-panel__head">
           <h3>سلف {periodLabel(now.getFullYear(), now.getMonth() + 1)}</h3>
-          {canAdvances ? <Button size="sm" variant="secondary" onClick={() => setAdvanceOpen(true)}>تسجيل سلفة</Button> : null}
+          {canAdvances && canBrowseEmployees ? <Button size="sm" variant="secondary" onClick={() => setAdvanceOpen(true)}>تسجيل سلفة</Button> : null}
         </div>
         {!loading && advances.length === 0 ? <EmptyState title="لا سلف هذا الشهر" description="سجّل سلفة الموظف هنا لتُخصم تلقائياً من كشف رواتب الشهر." /> : null}
         <div className="rpm-card-list">
@@ -411,7 +418,7 @@ export function HrPage() {
       <section className="rpm-panel">
         <div className="rpm-panel__head">
           <h3>تسليم العهد والأصول للموظفين</h3>
-          <Button size="sm" variant="secondary" onClick={() => setAssignOpen(true)}>تسليم جديد</Button>
+          {canBrowseEmployees ? <Button size="sm" variant="secondary" onClick={() => setAssignOpen(true)}>تسليم جديد</Button> : null}
         </div>
         {!loading && assignments.length === 0 ? <EmptyState title="لا تسليمات بعد" description="سلّم معدة أو هاتف أو سيارة خدمة أو مستنداً للموظف، ثم أكّد استلام الأدمن." /> : null}
         <div className="rpm-card-list">

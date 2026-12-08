@@ -15,6 +15,7 @@ use App\Services\Accounting\ReportQueryService;
 use App\Services\Fleet\OccupancyService;
 use App\Services\Fleet\VehicleAvailabilityService;
 use App\Services\Operations\EmployeeExpenseReportService;
+use App\Support\PettyCashSpendGuard;
 use Carbon\Carbon;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
@@ -177,12 +178,32 @@ class ReportController extends Controller
             'to' => 'إلى تاريخ',
         ]);
 
+        $actor = $request->user();
+        $employeeId = isset($validated['employee_id']) ? (int) $validated['employee_id'] : null;
+        if (! PettyCashSpendGuard::canBrowseEmployeeDirectory($actor)) {
+            $own = (int) ($actor?->employee_id ?? 0);
+            $employeeId = $own > 0 ? $own : 0;
+            if ($employeeId < 1) {
+                return response()->json([
+                    'data' => [
+                        'employees' => [],
+                        'totals' => [
+                            'total_topup' => 0,
+                            'total_spent' => 0,
+                            'total_remaining' => 0,
+                        ],
+                        'selected' => null,
+                    ],
+                ]);
+            }
+        }
+
         return response()->json([
             'data' => $this->employeeExpenses->report(
-                isset($validated['employee_id']) ? (int) $validated['employee_id'] : null,
+                $employeeId,
                 $validated['from'] ?? null,
                 $validated['to'] ?? null,
-                (bool) $request->user()?->hasPermission('contracts.view'),
+                (bool) $actor?->hasPermission('contracts.view'),
             ),
         ]);
     }

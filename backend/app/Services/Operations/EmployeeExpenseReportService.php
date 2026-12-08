@@ -45,7 +45,8 @@ class EmployeeExpenseReportService
         )));
 
         $employees = Employee::query()
-            ->when($allEmployeeIds !== [], fn ($q) => $q->whereIn('id', $allEmployeeIds))
+            ->when($employeeId, fn ($q) => $q->where('id', $employeeId))
+            ->when(! $employeeId && $allEmployeeIds !== [], fn ($q) => $q->whereIn('id', $allEmployeeIds))
             ->orderBy('name')
             ->get(['id', 'name', 'job_title', 'status']);
 
