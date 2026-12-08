@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useState } from 'react'
 import { Link } from 'react-router-dom'
 import { api, type ApiError } from '@/shared/api/client'
+import { useAuth } from '@/shared/auth/AuthContext'
 import { formatDate, formatDateTime, formatMoney, formatNumber } from '@/shared/lib/format'
 import { printHtmlDocument } from '@/utils/printHtml'
 import {
@@ -186,6 +187,8 @@ function printEmployeeReport(sel: SelectedEmployeeReport) {
 }
 
 export function EmployeeExpensesReportPanel() {
+  const { isIntegrator, user } = useAuth()
+  const canBrowseEmployees = isIntegrator
   const [data, setData] = useState<ReportPayload | null>(null)
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState('')
@@ -194,6 +197,13 @@ export function EmployeeExpensesReportPanel() {
   const [dateTo, setDateTo] = useState('')
   const [dateChip, setDateChip] = useState('all')
   const [search, setSearch] = useState('')
+
+  useEffect(() => {
+    if (canBrowseEmployees) return
+    // موظف عادي: التقرير على عهدته فقط بلا دليل زملاء
+    const own = user?.employee_id ? String(user.employee_id) : ''
+    setEmployeeId(own)
+  }, [canBrowseEmployees, user?.employee_id])
 
   const load = useCallback(async () => {
     setLoading(true)
@@ -351,22 +361,26 @@ export function EmployeeExpensesReportPanel() {
               <Button size="sm" variant="secondary" onClick={() => printEmployeeReport(selected)}>
                 طباعة التقرير
               </Button>
-              <Button size="sm" variant="ghost" onClick={() => setEmployeeId('')}>
-                كل الموظفين
-              </Button>
+              {canBrowseEmployees ? (
+                <Button size="sm" variant="ghost" onClick={() => setEmployeeId('')}>
+                  كل الموظفين
+                </Button>
+              ) : null}
             </div>
           ) : null}
         </div>
         <div className="rp-section__body" style={{ marginBlockStart: '0.75rem' }}>
           <div className="rpm-form-grid">
-            <SelectField
-              label="الموظف"
-              searchable
-              searchPlaceholder="ابحث باسم الموظف (مثلاً هيثم)…"
-              value={employeeId}
-              onChange={(e) => { setEmployeeId(e.target.value); setSearch('') }}
-              options={employeeOptions}
-            />
+            {canBrowseEmployees ? (
+              <SelectField
+                label="الموظف"
+                searchable
+                searchPlaceholder="ابحث باسم الموظف (مثلاً هيثم)…"
+                value={employeeId}
+                onChange={(e) => { setEmployeeId(e.target.value); setSearch('') }}
+                options={employeeOptions}
+              />
+            ) : null}
             <DateField
               label="من تاريخ"
               value={dateFrom}

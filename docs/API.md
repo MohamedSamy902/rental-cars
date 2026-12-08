@@ -227,7 +227,7 @@ Query شائع: `?per_page=50&page=1&search=...`
 ### الموظفون (HR سجل تشغيلي)
 | Method | Path |
 |--------|------|
-| GET | `/employees/lookup` | `{id,name,job_title}` نشطون فقط |
+| GET | `/employees/lookup` | `{id,name,job_title}` نشطون — **سوبر أدمن فقط**؛ غير ذلك `data: []` |
 | GET | `/employees` | قائمة مصفحة `?search=&status=` |
 | GET | `/employees/{employee}` | ملف كامل (حساب · سلف · عهدة · رواتب · تقييمات) — واجهة `/staff/:id` |
 | POST | `/employees` | إنشاء |

@@ -7,7 +7,7 @@ use DomainException;
 
 /**
  * صرف العهدة: غير السوبر أدمن يصرف على عهدة حسابه فقط.
- * السوبر أدمن وحده يختار/يخصم عهدة أي موظف.
+ * السوبر أدمن وحده يختار/يخصم عهدة أي موظف ويرى دليل/قوائم كل الموظفين.
  */
 final class PettyCashSpendGuard
 {
@@ -19,6 +19,12 @@ final class PettyCashSpendGuard
         $actor->loadMissing('role');
 
         return $actor->role?->name === 'super_admin';
+    }
+
+    /** دليل الموظفين الكامل (lookup / فلتر «كل الموظفين») — سوبر أدمن فقط. */
+    public static function canBrowseEmployeeDirectory(?User $actor): bool
+    {
+        return self::isSuperAdmin($actor);
     }
 
     /**

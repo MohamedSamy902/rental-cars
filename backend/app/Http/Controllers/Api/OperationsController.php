@@ -22,6 +22,7 @@ use App\Services\Operations\AuditNarrator;
 use App\Services\Operations\PettyCashLedgerService;
 use App\Services\Operations\PettyCashService;
 use App\Support\PaginationInput;
+use App\Support\PettyCashSpendGuard;
 use App\Support\PublicAppUrl;
 use App\Support\VehiclePrimaryPhoto;
 use Carbon\Carbon;
@@ -522,11 +523,8 @@ class OperationsController extends Controller
     public function pettyCashIndex(Request $request): JsonResponse
     {
         $user = $request->user();
-        $canViewAll = (bool) (
-            $user?->hasPermission('petty_cash.view')
-            || $user?->hasPermission('petty_cash.manage')
-            || $user?->hasPermission('hr.custody')
-        );
+        // قائمة عهد كل الموظفين = سوبر أدمن فقط؛ غير كده عهدة حسابه فقط.
+        $canViewAll = PettyCashSpendGuard::canBrowseEmployeeDirectory($user);
 
         $q = PettyCashAccount::query()->with('employee')->orderByDesc('id');
         if (! $canViewAll) {
@@ -567,11 +565,7 @@ class OperationsController extends Controller
     public function pettyCashShow(Request $request, PettyCashAccount $account): JsonResponse
     {
         $user = $request->user();
-        $canViewAll = (bool) (
-            $user?->hasPermission('petty_cash.view')
-            || $user?->hasPermission('petty_cash.manage')
-            || $user?->hasPermission('hr.custody')
-        );
+        $canViewAll = PettyCashSpendGuard::canBrowseEmployeeDirectory($user);
         if (! $canViewAll) {
             $ownEmpId = (int) ($user?->employee_id ?? 0);
             abort_unless($ownEmpId > 0 && $ownEmpId === (int) $account->employee_id, 403, 'يمكنك عرض عهدتك فقط.');
@@ -611,11 +605,17 @@ class OperationsController extends Controller
         $limit = array_key_exists('limit_amount', $data) ? (int) ($data['limit_amount'] ?? 0) : null;
 
         try {
+            $actor = $request->user();
+            if (! $actor) {
+                throw new DomainException('تعذّر التحقق من صلاحية فتح العهدة.');
+            }
+            // غير السوبر أدمن: فتح/تغذية عهدته فقط (قائمة الموظفين للسوبر أدمن).
+            $employeeId = PettyCashSpendGuard::resolveEmployeeId($actor, (int) $data['employee_id']);
             $row = $this->pettyCash->openOrTopup(
-                (int) $data['employee_id'],
+                $employeeId,
                 $topup,
                 $limit,
-                $request->user()?->id,
+                $actor->id,
                 $data['moved_on'] ?? null,
                 $data['notes'] ?? null,
                 'manual_topup',
@@ -896,8 +896,13 @@ class OperationsController extends Controller
         ]);
     }
 
-    public function employeesLookup(): JsonResponse
+    public function employeesLookup(Request $request): JsonResponse
     {
+        // دليل الموظفين الكامل للسوبر أدمن فقط — صلاحية المصروفات/العهدة لا تكشف زملاء العمل.
+        if (! PettyCashSpendGuard::canBrowseEmployeeDirectory($request->user())) {
+            return response()->json(['data' => []]);
+        }
+
         return response()->json([
             'data' => Employee::query()->where('status', 'active')->orderBy('name')->get(['id', 'name', 'job_title']),
         ]);

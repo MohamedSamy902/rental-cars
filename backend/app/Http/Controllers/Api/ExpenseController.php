@@ -8,6 +8,7 @@ use App\Models\PettyCashAccount;
 use App\Services\Operations\ExpenseService;
 use App\Services\Operations\PettyCashService;
 use App\Support\PaginationInput;
+use App\Support\PettyCashSpendGuard;
 use App\Support\SmartSearch;
 use DomainException;
 use Illuminate\Http\JsonResponse;
@@ -24,7 +25,15 @@ class ExpenseController extends Controller
     {
         $q = Expense::query()->with(['vehicle', 'employee', 'workOrder', 'recorder.role', 'recorder.employee']);
 
-        $employeeId = $request->integer('employee_id') ?: null;
+        $actor = $request->user();
+        $requestedEmployeeId = $request->integer('employee_id') ?: null;
+        // غير السوبر أدمن: مصروفات/ملخص عهدته فقط — بلا تصفّح زملاء عبر الفلتر.
+        if (! PettyCashSpendGuard::canBrowseEmployeeDirectory($actor)) {
+            $own = (int) ($actor?->employee_id ?? 0);
+            $employeeId = $own > 0 ? $own : -1;
+        } else {
+            $employeeId = $requestedEmployeeId;
+        }
         if ($vehicleId = $request->integer('vehicle_id')) {
             $q->where('vehicle_id', $vehicleId);
         }

@@ -83,10 +83,12 @@ const columns: DataColumn<Expense>[] = [
 
 export function ExpensesPage() {
   const toast = useToast()
-  const { can } = useAuth()
+  const { can, isIntegrator } = useAuth()
   const canView = can('expenses.view') || can('hr.expenses')
   const canCreate = can('expenses.create') || can('hr.expenses')
   const canReport = can('reports.view') || can('accounting.view') || can('expenses.view') || can('petty_cash.view')
+  /** فلتر/دليل كل الموظفين للسوبر أدمن فقط */
+  const canBrowseEmployees = isIntegrator
   const [rows, setRows] = useState<Expense[]>([])
   const [summary, setSummary] = useState<ExpenseSummary>({
     total_topup: 0,
@@ -125,11 +127,15 @@ export function ExpensesPage() {
   }, [search])
 
   useEffect(() => {
-    if (!canView) return
+    if (!canView || !canBrowseEmployees) {
+      setEmployees([])
+      setEmployeeId('')
+      return
+    }
     void api<{ data: EmployeeOption[] }>('/employees/lookup')
       .then((r) => setEmployees(r.data || []))
       .catch(() => setEmployees([]))
-  }, [canView])
+  }, [canView, canBrowseEmployees])
 
   async function load(nextPage = page) {
     setLoading(true)
@@ -234,20 +240,22 @@ export function ExpensesPage() {
 
       <section className="rpm-panel" aria-label="فلاتر المصروفات">
         <div className="rpm-form-grid">
-          <SelectField
-            label="الموظف"
-            searchable
-            searchPlaceholder="ابحث باسم الموظف…"
-            value={employeeId}
-            onChange={(e) => { setEmployeeId(e.target.value); setPage(1) }}
-            options={[
-              { value: '', label: 'كل الموظفين' },
-              ...employees.map((emp) => ({
-                value: String(emp.id),
-                label: emp.job_title ? `${emp.name} · ${emp.job_title}` : emp.name,
-              })),
-            ]}
-          />
+          {canBrowseEmployees ? (
+            <SelectField
+              label="الموظف"
+              searchable
+              searchPlaceholder="ابحث باسم الموظف…"
+              value={employeeId}
+              onChange={(e) => { setEmployeeId(e.target.value); setPage(1) }}
+              options={[
+                { value: '', label: 'كل الموظفين' },
+                ...employees.map((emp) => ({
+                  value: String(emp.id),
+                  label: emp.job_title ? `${emp.name} · ${emp.job_title}` : emp.name,
+                })),
+              ]}
+            />
+          ) : null}
           <DateField
             label="من تاريخ"
             value={dateFrom}

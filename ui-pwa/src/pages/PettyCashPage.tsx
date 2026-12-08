@@ -42,9 +42,11 @@ const columns: DataColumn<Account>[] = [
 
 export function PettyCashPage() {
   const toast = useToast()
-  const { user, can } = useAuth()
+  const { user, can, isIntegrator } = useAuth()
   const canView = can('petty_cash.view') || can('petty_cash.manage') || can('petty_cash.self_topup') || can('hr.custody')
   const canManage = can('petty_cash.manage') || can('hr.custody')
+  /** فتح عهدة لموظف من الدليل = سوبر أدمن فقط */
+  const canOpenForEmployee = isIntegrator && canManage
   const canSelfTopup = can('petty_cash.self_topup') && Boolean(user?.employee_id)
   const navigate = useNavigate()
   const location = useLocation()
@@ -93,14 +95,17 @@ export function PettyCashPage() {
   }, [canView, page])
 
   async function openCreate() {
+    if (!canOpenForEmployee) {
+      toast.error('اختيار موظف من الدليل للسوبر أدمن فقط.')
+      return
+    }
     setForm({ employee_id: '', balance: '', moved_on: todayCivilIso(), notes: '' })
     setOpen(true)
     try {
       const res = await api<{ data: Employee[] }>('/employees/lookup')
       setEmployees(res.data)
     } catch {
-      const res = await api<{ data: Employee[] }>('/employees')
-      setEmployees(res.data)
+      setEmployees([])
     }
   }
 
@@ -198,13 +203,15 @@ export function PettyCashPage() {
     }
   }
 
-  const primaryAction = canManage ? (
+  const primaryAction = canOpenForEmployee ? (
     <>
       {canSelfTopup ? <Button variant="secondary" onClick={openSelfTopup}>إضافة عهدة لنفسي</Button> : null}
       <Button onClick={() => void openCreate()}>عهدة جديدة</Button>
     </>
   ) : canSelfTopup ? (
     <Button onClick={openSelfTopup}>إضافة عهدة</Button>
+  ) : canManage ? (
+    <span className="muted" style={{ fontSize: '0.9rem' }}>عرض عهدتك فقط — فتح عهدة لموظف آخر للسوبر أدمن.</span>
   ) : null
 
   return (
@@ -213,9 +220,9 @@ export function PettyCashPage() {
         title="العهدة النقدية"
         subtitle="الرصيد يُحسب تلقائياً من قاعدة البيانات = السابق + الإضافات − المصروفات"
         action={primaryAction}
-        mobileFab={canManage || canSelfTopup}
+        mobileFab={canOpenForEmployee || canSelfTopup}
       />
-      {canManage ? (
+      {canOpenForEmployee ? (
         <Fab label="عهدة جديدة" onClick={() => void openCreate()} />
       ) : canSelfTopup ? (
         <Fab label="إضافة عهدة" onClick={openSelfTopup} />
