@@ -239,14 +239,14 @@ class ContractDurationHandoverTest extends TestCase
         $this->assertSame(0, (int) $contract->final_total);
     }
 
-    public function test_late_return_default_late_fee_is_late_days_times_rate(): void
+    public function test_late_return_does_not_auto_charge_late_fee(): void
     {
         Carbon::setTestNow('2026-12-01 09:00:00');
         $id = $this->createByDuration(2, '2026-12-01');
         Carbon::setTestNow('2026-12-01 10:00:00');
         $this->handover($id);
 
-        // نهاية متوقعة 3/12 10:00 — استلام 4/12 13:00 = تأخير 1 يوم و3 ساعات
+        // نهاية متوقعة 3/12 10:00 — استلام 4/12 13:00 = تأخير ساعات/أيام؛ بلا late_fee_amount لا تُفرض زيادة.
         Carbon::setTestNow('2026-12-04 13:00:00');
         $this->postJson("/api/contracts/{$id}/return", ['odometer_in' => 1100])->assertOk();
 
@@ -254,8 +254,31 @@ class ContractDurationHandoverTest extends TestCase
         $this->assertSame(2, (int) $contract->approved_days);
         $this->assertSame(2000, (int) $contract->period_rent);
         $this->assertSame(2, (int) $contract->tagged_late_days);
-        $this->assertSame(2000, (int) $contract->late_fee_amount);
-        $this->assertSame(4000, (int) $contract->final_total);
+        $this->assertSame(0, (int) $contract->late_fee_amount);
+        $this->assertSame(2000, (int) $contract->final_total);
+    }
+
+    public function test_short_late_hours_keep_booked_rent_without_fee(): void
+    {
+        Carbon::setTestNow('2026-12-01 09:00:00');
+        $id = $this->createByDuration(2, '2026-12-01');
+        Carbon::setTestNow('2026-12-01 10:00:00');
+        $this->handover($id);
+
+        // نهاية 3/12 10:00 — استلام بعد 3 ساعات و25 دقيقة فقط
+        Carbon::setTestNow('2026-12-03 13:25:00');
+        $this->postJson("/api/contracts/{$id}/return", [
+            'odometer_in' => 1100,
+            'late_fee_amount' => 0,
+            'period_rent_amount' => 2000,
+        ])->assertOk();
+
+        $contract = Contract::query()->findOrFail($id);
+        $this->assertSame(2, (int) $contract->approved_days);
+        $this->assertSame(2000, (int) $contract->period_rent);
+        $this->assertSame(1, (int) $contract->tagged_late_days);
+        $this->assertSame(0, (int) $contract->late_fee_amount);
+        $this->assertSame(2000, (int) $contract->final_total);
     }
 
     public function test_late_fee_override_is_final_even_zero(): void

@@ -137,11 +137,10 @@ export function ContractActionSheet({ action, selected, vehicles, saving, form, 
     if (action !== 'return' || !selected) return null
     return returnTiming(selected.planned_ends_at, null)
   }, [action, selected])
-  const handoverContract = isHandoverBasis(selected?.rental_day_basis)
   // إجمالي أيام العقد *بعد* التمديد: approved_days يشمل التمديد وbooked_days الأصلي وحده.
   const bookedDays = Math.max(1, Math.floor(Number(selected?.approved_days || selected?.booked_days || 1)))
-  const usageDays = handoverContract && selected ? startedUsageDays(selected.starts_at, bookedDays, selected.planned_ends_at) : 0
-  const frozenTotal = Math.max(0, Math.round(Number(selected?.period_rent || 0))) || (handoverContract && selected
+  const usageDays = selected ? startedUsageDays(selected.starts_at, bookedDays, selected.planned_ends_at) : 0
+  const frozenTotal = Math.max(0, Math.round(Number(selected?.period_rent || 0))) || (selected
     ? estimatePeriodRentWithBasis(
         bookedDays,
         selected.rent_basis === 'half_monthly' || selected.rent_basis === 'monthly'
@@ -152,7 +151,8 @@ export function ContractActionSheet({ action, selected, vehicles, saving, form, 
         selected.frozen_monthly_rate,
       )
     : 0)
-  const suggestedLateFee = timing?.state === 'late' && handoverContract
+  // مقترح فقط للعرض — لا يُفرَض تلقائياً؛ الافتراضي 0 حتى يكتب المشغّل مبلغاً.
+  const suggestedLateFee = timing?.state === 'late'
     ? timing.lateStartedDays * Math.max(0, Math.floor(Number(selected?.frozen_daily_rate || 0)))
     : 0
   // الإجمالي النهائي والمتبقي/الفائض المتوقع بعد الإيجار النهائي والرسوم المكتوبة حالياً.
@@ -174,19 +174,19 @@ export function ContractActionSheet({ action, selected, vehicles, saving, form, 
     : 0
 
   useEffect(() => {
-    if (action !== 'return' || timing?.state !== 'late' || !handoverContract) return
+    if (action !== 'return' || timing?.state !== 'late') return
     if (form.late_fee_amount !== '') return
-    patch({ late_fee_amount: String(suggestedLateFee) })
-    // eslint-disable-next-line react-hooks/exhaustive-deps -- تعبئة أولية فقط عند فراغ الحقل
-  }, [action, timing, handoverContract, suggestedLateFee, form.late_fee_amount])
+    patch({ late_fee_amount: '0' })
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- تعبئة أولية بصفر؛ المقترح في التلميح فقط
+  }, [action, timing, form.late_fee_amount])
 
   useEffect(() => {
-    if (action !== 'return' || !handoverContract) return
+    if (action !== 'return') return
     if (returnRentTouched.current) return
     if (form.period_rent_amount !== '' || frozenTotal <= 0) return
     patch({ period_rent_amount: String(frozenTotal) })
     // eslint-disable-next-line react-hooks/exhaustive-deps -- تعبئة أولية بإجمالي العقد
-  }, [action, handoverContract, frozenTotal, form.period_rent_amount])
+  }, [action, frozenTotal, form.period_rent_amount])
 
   // أول تقدير يملأ الحقل إن كان فارغاً؛ تعديل العداد لاحقاً يحدّثه عبر onChange العداد.
   useEffect(() => {
@@ -369,13 +369,9 @@ export function ContractActionSheet({ action, selected, vehicles, saving, form, 
             </strong>
             <span className="muted">
               النهاية المخططة {selected ? formatDateTime(selected.planned_ends_at) : ''} · وقت الاستلام الآن {formatDateTime(new Date().toISOString())}
-              {timing.state === 'early' && handoverContract ? ' — إيجار المدة في الخانة التالية قابل للتعديل.' : ''}
+              {timing.state === 'early' ? ' — إيجار المدة في الخانة التالية قابل للتعديل.' : ''}
+              {timing.state === 'late' ? ' — رسوم التأخير اختيارية (افتراضي 0) ولا تُضاف أيام تلقائياً على الإيجار.' : ''}
             </span>
-            {timing.state === 'late' && !handoverContract ? (
-              <span className="muted">
-                أيام التأخير تُضاف إلى مدة الإيجار فيُعاد حساب إجمالي العقد عند التأكيد — الأرقام بالأسفل قبل احتساب أيام التأخير.
-              </span>
-            ) : null}
           </div>
         ) : null}
         {action === 'return' && selected?.ledger ? (
@@ -403,7 +399,7 @@ export function ContractActionSheet({ action, selected, vehicles, saving, form, 
             </span>
           </div>
         ) : null}
-        {action === 'return' && handoverContract ? (
+        {action === 'return' ? (
           <MoneyField
             label="إيجار المدة النهائي"
             value={form.period_rent_amount}
@@ -411,7 +407,7 @@ export function ContractActionSheet({ action, selected, vehicles, saving, form, 
               returnRentTouched.current = true
               patch({ period_rent_amount: e.target.value })
             }}
-            hint={`إجمالي مبلغ العقد (${formatNumber(bookedDays)} يوم): ${formatMoney(frozenTotal)} — أيام الاستخدام: ${formatNumber(usageDays)} يوم. الرقم هنا هو إجمالي إيجار المدة النهائي؛ خليه زي ما هو (الإجمالي الكامل) أو نزّله لما يقابل أيام الاستخدام أو أي مبلغ تريده — مش لازم يكون مقابل أيام كاملة.`}
+            hint={`إجمالي مبلغ العقد (${formatNumber(bookedDays)} يوم): ${formatMoney(frozenTotal)} — أيام الاستخدام: ${formatNumber(usageDays)} يوم. التأخير لا يزيد الإيجار تلقائياً؛ الرقم هنا هو النهائي.`}
           />
         ) : null}
         {action === 'return' && returnSurplus > 0 ? (
@@ -470,12 +466,12 @@ export function ContractActionSheet({ action, selected, vehicles, saving, form, 
             </span>
           </div>
         ) : null}
-        {action === 'return' && handoverContract && timing?.state === 'late' ? (
+        {action === 'return' && timing?.state === 'late' ? (
           <MoneyField
             label="رسوم التأخير"
             value={form.late_fee_amount}
             onChange={(e) => patch({ late_fee_amount: e.target.value })}
-            hint={`المقترح ${formatMoney(suggestedLateFee)} — مدة التأخير ${timing.label} · محاسبة ${formatNumber(timing.lateStartedDays)} يوم × ${formatMoney(selected?.frozen_daily_rate || 0)}. الرقم المكتوب هو النهائي؛ اكتب 0 لعدم التحصيل أو أي مبلغ أقل.`}
+            hint={`افتراضي 0 — لا تُحسب زيادة لوحدها. مقترح إرشادي فقط ${formatMoney(suggestedLateFee)} (مدة التأخير ${timing.label} · إن حاب تحاسب يوم كامل: ${formatNumber(timing.lateStartedDays)} × ${formatMoney(selected?.frozen_daily_rate || 0)}). اكتب المبلغ بنفسك إن لزم.`}
           />
         ) : null}
         {action === 'return' ? (
