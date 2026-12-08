@@ -89,6 +89,39 @@ class RentalProgressServiceTest extends TestCase
         $this->assertStringContainsString('متأخر', $p['remaining_label']);
     }
 
+    public function test_overdue_label_uses_exact_days_and_hours(): void
+    {
+        $now = now();
+
+        $twoHours = $this->makeContract([
+            'status' => 'active',
+            'starts_at' => $now->copy()->subDays(3),
+            'planned_ends_at' => $now->copy()->subHours(2)->subMinutes(5),
+        ]);
+        $p = $this->service->forContract($twoHours, $now);
+        $this->assertSame('danger', $p['tone']);
+        $this->assertSame('متأخر ساعتان', $p['remaining_label']);
+        $this->assertSame(1, $p['overdue_days']);
+
+        $oneDaySixHours = $this->makeContract([
+            'status' => 'active',
+            'starts_at' => $now->copy()->subDays(5),
+            'planned_ends_at' => $now->copy()->subDay()->subHours(6)->subMinutes(2),
+        ]);
+        $p = $this->service->forContract($oneDaySixHours, $now);
+        $this->assertSame('متأخر يوم و6 ساعات', $p['remaining_label']);
+        $this->assertSame(2, $p['overdue_days']);
+
+        $fiveDaysThreeHours = $this->makeContract([
+            'status' => 'active',
+            'starts_at' => $now->copy()->subDays(20),
+            'planned_ends_at' => $now->copy()->subDays(5)->subHours(3)->subMinutes(2),
+        ]);
+        $p = $this->service->forContract($fiveDaysThreeHours, $now);
+        $this->assertSame('متأخر 5 أيام و3 ساعات', $p['remaining_label']);
+        $this->assertSame(6, $p['overdue_days']);
+    }
+
     public function test_license_limits_effective_end(): void
     {
         $c = $this->makeContract([

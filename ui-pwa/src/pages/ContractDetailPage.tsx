@@ -519,12 +519,23 @@ export function ContractDetailPage() {
               label: 'وقت الاستلام الفعلي',
               value: row.actual_ends_at ? formatDateTime(row.actual_ends_at) : '—',
             },
-            ...((row.late_fee_amount ?? 0) > 0 || (row.tagged_late_days ?? 0) > 0
-              ? [{
-                  label: 'رسوم التأخير',
-                  value: `${formatMoney(row.late_fee_amount || 0)}${(row.tagged_late_days ?? 0) > 0 ? ` · ${formatNumber(row.tagged_late_days || 0)} يوم تأخير` : ''}`,
-                }]
-              : []),
+            ...((() => {
+              const lateT = returnTiming(row.planned_ends_at, row.actual_ends_at || null)
+              if ((row.late_fee_amount ?? 0) <= 0 && (row.tagged_late_days ?? 0) <= 0 && lateT?.state !== 'late') {
+                return []
+              }
+              const parts: string[] = []
+              if ((row.late_fee_amount ?? 0) > 0 || (row.tagged_late_days ?? 0) > 0) {
+                parts.push(formatMoney(row.late_fee_amount || 0))
+              }
+              if (lateT?.state === 'late') {
+                parts.push(`المدة ${lateT.label}`)
+              }
+              if ((row.tagged_late_days ?? 0) > 0) {
+                parts.push(`${formatNumber(row.tagged_late_days || 0)} يوم محاسبة`)
+              }
+              return [{ label: 'رسوم التأخير', value: parts.join(' · ') || '—' }]
+            })()),
             { label: 'التأمين المتفق', value: formatDepositAmount(row.frozen_agreed_deposit || 0, row.frozen_deposit_currency) },
             {
               label: 'سعر اليوم المثبّت',

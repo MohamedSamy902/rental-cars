@@ -475,7 +475,7 @@ export function ContractActionSheet({ action, selected, vehicles, saving, form, 
             label="رسوم التأخير"
             value={form.late_fee_amount}
             onChange={(e) => patch({ late_fee_amount: e.target.value })}
-            hint={`المقترح ${formatMoney(suggestedLateFee)} (${formatNumber(timing.lateStartedDays)} يوم × ${formatMoney(selected?.frozen_daily_rate || 0)}) — الرقم المكتوب هو النهائي؛ اكتب 0 لعدم التحصيل أو أي مبلغ أقل.`}
+            hint={`المقترح ${formatMoney(suggestedLateFee)} — مدة التأخير ${timing.label} · محاسبة ${formatNumber(timing.lateStartedDays)} يوم × ${formatMoney(selected?.frozen_daily_rate || 0)}. الرقم المكتوب هو النهائي؛ اكتب 0 لعدم التحصيل أو أي مبلغ أقل.`}
           />
         ) : null}
         {action === 'return' ? (
