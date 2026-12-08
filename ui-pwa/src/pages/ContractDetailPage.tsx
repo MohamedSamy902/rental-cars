@@ -47,6 +47,19 @@ export function ContractDetailPage() {
   const [correctExcess, setCorrectExcess] = useState('')
   const [correctNotes, setCorrectNotes] = useState('')
   const [correctSaving, setCorrectSaving] = useState(false)
+  const [autoLateOpen, setAutoLateOpen] = useState(false)
+  const [autoLatePreview, setAutoLatePreview] = useState<{
+    old_final_total: number
+    new_final_total: number
+    removed_auto_late_fee: number
+    days_deflated: boolean
+    old_approved_days: number
+    new_approved_days: number
+    delta_final: number
+  } | null>(null)
+  const [autoLateSurplus, setAutoLateSurplus] = useState<'credit' | 'refund'>('credit')
+  const [autoLateSaving, setAutoLateSaving] = useState(false)
+  const [autoLateLoading, setAutoLateLoading] = useState(false)
   const [refundOpen, setRefundOpen] = useState(false)
   const [refundAmount, setRefundAmount] = useState('')
   const [refundMethod, setRefundMethod] = useState('cash')
@@ -132,7 +145,46 @@ export function ContractDetailPage() {
   const canEditVehicleValue = can('contracts.update')
     && (row.status === 'pending' || row.status === 'approved')
   const canCorrectReturn = isIntegrator && row.status === 'completed'
+  const canCorrectAutoLate = isIntegrator && row.status === 'completed'
   const canRefundCredit = can('payments.create') || can('contracts.update')
+
+  async function openAutoLateCorrection() {
+    if (!row) return
+    setAutoLateLoading(true)
+    setAutoLatePreview(null)
+    setAutoLateSurplus('credit')
+    setAutoLateOpen(true)
+    try {
+      const res = await api<{ data: NonNullable<typeof autoLatePreview> }>(
+        `/contracts/${row.id}/correct-auto-late?dry_run=1`,
+        { method: 'POST', json: { dry_run: true } },
+      )
+      setAutoLatePreview(res.data)
+    } catch (e) {
+      toast.error((e as ApiError).message || 'العقد لا يطابق نمط التأخير التلقائي.')
+      setAutoLateOpen(false)
+    } finally {
+      setAutoLateLoading(false)
+    }
+  }
+
+  async function applyAutoLateCorrection() {
+    if (!row || !autoLatePreview) return
+    setAutoLateSaving(true)
+    try {
+      await api(`/contracts/${row.id}/correct-auto-late`, {
+        method: 'POST',
+        json: { surplus_action: autoLateSurplus },
+      })
+      toast.success('تم تصحيح رسوم/أيام التأخير التلقائية.')
+      setAutoLateOpen(false)
+      await load()
+    } catch (e) {
+      toast.error((e as ApiError).message || 'تعذّر التصحيح.')
+    } finally {
+      setAutoLateSaving(false)
+    }
+  }
 
   function openRefundCredit() {
     if (!settlement || settlement.refundable_credit <= 0) return
@@ -622,6 +674,11 @@ export function ContractDetailPage() {
               تصحيح عداد / كم الزيادة
             </Button>
           ) : null}
+          {canCorrectAutoLate ? (
+            <Button variant="secondary" onClick={() => void openAutoLateCorrection()}>
+              تصحيح تأخير تلقائي
+            </Button>
+          ) : null}
           {canEditVehicleValue ? (
             <Button
               variant="secondary"
@@ -763,6 +820,58 @@ export function ContractDetailPage() {
             value={correctNotes}
             onChange={(e) => setCorrectNotes(e.target.value)}
           />
+        </div>
+      </Sheet>
+
+      <Sheet
+        open={autoLateOpen}
+        onClose={() => !autoLateSaving && setAutoLateOpen(false)}
+        title="تصحيح تأخير تلقائي"
+        footer={(
+          <div className="rpm-actions-row">
+            <Button variant="secondary" disabled={autoLateSaving} onClick={() => setAutoLateOpen(false)}>إلغاء</Button>
+            <Button
+              disabled={autoLateSaving || autoLateLoading || !autoLatePreview}
+              onClick={() => void applyAutoLateCorrection()}
+            >
+              {autoLateSaving ? 'جارٍ التصحيح…' : 'تطبيق التصحيح'}
+            </Button>
+          </div>
+        )}
+      >
+        <div className="rpm-form-grid">
+          <p className="muted" style={{ gridColumn: '1 / -1', margin: 0 }}>
+            يزيل رسوم التأخير التلقائية (يوم × سعر يومي) ويخفّض أيام الإيجار المُضخَّمة إن وُجدت، بقيد تعويضي بلا مسح قيد الإقفال. فائض المدفوع يُرحَّل رصيداً دائناً أو يُردّ للعميل.
+          </p>
+          {autoLateLoading ? (
+            <p className="muted" style={{ gridColumn: '1 / -1' }}>جارٍ معاينة التصحيح…</p>
+          ) : autoLatePreview ? (
+            <>
+              <DetailList
+                rows={[
+                  { label: 'الإجمالي الحالي', value: formatMoney(autoLatePreview.old_final_total) },
+                  { label: 'الإجمالي بعد التصحيح', value: formatMoney(autoLatePreview.new_final_total) },
+                  { label: 'رسوم تأخير تُزال', value: formatMoney(autoLatePreview.removed_auto_late_fee) },
+                  {
+                    label: 'الأيام',
+                    value: autoLatePreview.days_deflated
+                      ? `${autoLatePreview.old_approved_days} → ${autoLatePreview.new_approved_days}`
+                      : 'بدون تغيير',
+                  },
+                  { label: 'التخفيض', value: formatMoney(autoLatePreview.delta_final) },
+                ]}
+              />
+              <SelectField
+                label="تسوية فائض المدفوع"
+                value={autoLateSurplus}
+                onChange={(e) => setAutoLateSurplus(e.target.value === 'refund' ? 'refund' : 'credit')}
+                options={[
+                  { value: 'credit', label: 'رصيد دائن للعميل' },
+                  { value: 'refund', label: 'رد نقدي للعميل الآن' },
+                ]}
+              />
+            </>
+          ) : null}
         </div>
       </Sheet>
 
