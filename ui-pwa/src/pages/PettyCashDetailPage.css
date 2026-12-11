@@ -184,10 +184,63 @@
   line-height: 1.45;
 }
 
-.pcd-clearance__quick {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 0.45rem;
+.pcd-clearance__when {
+  margin: 0;
+  font-size: 0.82rem;
+  line-height: 1.4;
+}
+
+.pcd-clearance__choice {
+  display: grid;
+  grid-template-columns: 1fr;
+  gap: 0.55rem;
+}
+
+@media (min-width: 520px) {
+  .pcd-clearance__choice {
+    grid-template-columns: 1fr 1fr;
+  }
+}
+
+.pcd-clearance__choice-btn {
+  display: grid;
+  gap: 0.2rem;
+  text-align: start;
+  padding-block: 0.85rem;
+  padding-inline: 0.9rem;
+  border-radius: 14px;
+  border: 1px solid var(--border);
+  background: var(--surface-2);
+  color: var(--text);
+  cursor: pointer;
+}
+
+.pcd-clearance__choice-btn strong {
+  font-size: 0.92rem;
+}
+
+.pcd-clearance__choice-btn span {
+  color: var(--text-muted);
+  font-size: 0.78rem;
+  line-height: 1.35;
+}
+
+.pcd-clearance__choice-btn em {
+  font-style: normal;
+  font-size: 0.72rem;
+  font-weight: 700;
+  color: var(--brand, #2563eb);
+}
+
+.pcd-clearance__choice-btn.is-active {
+  border-color: color-mix(in srgb, var(--brand, #2563eb) 55%, var(--border));
+  background: color-mix(in srgb, var(--brand-soft, #dbeafe) 70%, var(--surface));
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--brand, #2563eb) 25%, transparent);
+}
+
+.pcd-clearance__choice-btn:disabled {
+  opacity: 0.55;
+  cursor: not-allowed;
 }
 
 .pcd-clearance__plan {
