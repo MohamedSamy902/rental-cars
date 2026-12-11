@@ -1238,6 +1238,7 @@ class AccountingService
         int $payrollPaid,
         int $ownersPaid,
         int $clientPayouts = 0,
+        int $salaryAdvances = 0,
     ): array {
         $income = $rentRevenue + $feesRevenue;
         $netCollected = $paymentsIn - $clientPayouts;
@@ -1246,7 +1247,8 @@ class AccountingService
         return [
             'uncollected' => $uncollected,
             'net_collected' => $netCollected,
-            'net_operating' => $netCollected - $expenses - $payrollPaid - $ownersPaid,
+            // سلف نقدية خارجة فعلياً تخصم هنا؛ صرف الراتب يبقى بالصافي بعد خصم السلفة من المسير.
+            'net_operating' => $netCollected - $expenses - $payrollPaid - $ownersPaid - $salaryAdvances,
         ];
     }
 
@@ -1311,6 +1313,20 @@ class AccountingService
         ) {
             $ym = CarbonImmutable::parse((string) $expense->spent_on, $tz)->format('Y-m');
             $expensesByYm[$ym] = ($expensesByYm[$ym] ?? 0) + (int) $expense->amount;
+        }
+        // صيانة/قطع من أمر الشغل أو المخزون تُرحَّل قيوداً بلا صف Expense — تُضمّ للبطاقة.
+        foreach ($this->maintenanceSpendOutsideExpensesByYm($rangeStart, $rangeEnd, $tz) as $ym => $amount) {
+            $expensesByYm[$ym] = ($expensesByYm[$ym] ?? 0) + $amount;
+        }
+
+        $advancesByYm = [];
+        foreach (
+            SalaryAdvance::query()
+                ->whereBetween('advanced_on', [$rangeStart, $rangeEnd])
+                ->get(['advanced_on', 'amount']) as $advance
+        ) {
+            $ym = CarbonImmutable::parse((string) $advance->advanced_on, $tz)->format('Y-m');
+            $advancesByYm[$ym] = ($advancesByYm[$ym] ?? 0) + (int) $advance->amount;
         }
 
         $payrollByYm = [];
@@ -1420,6 +1436,7 @@ class AccountingService
             $expensesTotal = (int) ($expensesByYm[$ym] ?? 0);
             $payrollPaid = (int) ($payrollByYm[$ym] ?? 0);
             $ownersPaid = (int) ($ownersByYm[$ym] ?? 0);
+            $salaryAdvances = (int) ($advancesByYm[$ym] ?? 0);
             $paymentsIn = (int) ($paymentsInByYm[$ym] ?? 0);
             $clientPayouts = (int) ($paymentsOutByYm[$ym] ?? 0);
             $completed = (int) ($completedByYm[$ym] ?? 0);
@@ -1431,6 +1448,7 @@ class AccountingService
                 $payrollPaid,
                 $ownersPaid,
                 $clientPayouts,
+                $salaryAdvances,
             );
 
             $isCurrent = $ym === $currentYm;
@@ -1441,6 +1459,7 @@ class AccountingService
                 || $expensesTotal !== 0
                 || $payrollPaid !== 0
                 || $ownersPaid !== 0
+                || $salaryAdvances !== 0
                 || $paymentsIn !== 0
                 || $clientPayouts !== 0
                 || $completed > 0;
@@ -1466,7 +1485,8 @@ class AccountingService
                 'expenses' => $expensesTotal,
                 'payroll_paid' => $payrollPaid,
                 'owners_paid' => $ownersPaid,
-                // صافي نقدي = (محصّل نقداً − مردودات عملاء) − مصروفات − رواتب − صرف ملاك
+                'salary_advances' => $salaryAdvances,
+                // صافي نقدي = (محصّل − مردودات) − مصروفات − رواتب − سلف − صرف ملاك
                 'net_operating' => $cash['net_operating'],
                 'completed_contracts' => $completed,
             ];
@@ -1479,5 +1499,66 @@ class AccountingService
             'payments_in' => (int) Payment::query()->cashMovement()->where('direction', 'in')->sum('amount'),
             'payments_out' => (int) Payment::query()->cashMovement()->where('direction', 'out')->sum('amount'),
         ];
+    }
+
+    /**
+     * مصروف صيانة من أمر شغل/مخزون (قيود بلا صف expenses).
+     *
+     * @return array<string, int>
+     */
+    public function maintenanceSpendOutsideExpensesByYm(string $rangeStart, string $rangeEnd, ?string $tz = null): array
+    {
+        $tz = $tz ?: config('app.timezone', 'Africa/Cairo');
+        $rows = JournalLine::query()
+            ->join('journal_entries', 'journal_entries.id', '=', 'journal_lines.journal_entry_id')
+            ->join('accounts', 'accounts.id', '=', 'journal_lines.account_id')
+            ->whereNull('journal_lines.deleted_at')
+            ->whereNull('journal_entries.deleted_at')
+            ->whereIn('accounts.code', ['5100', '5300'])
+            ->where(function ($q) {
+                $q->where('journal_entries.source', 'like', 'custody_spend:wol:%')
+                    ->orWhere('journal_entries.source', 'like', 'custody_spend:pcm:%')
+                    ->orWhere('journal_entries.source', 'like', 'inventory_usage:%');
+            })
+            ->whereBetween('journal_entries.entry_date', [$rangeStart, $rangeEnd])
+            ->get([
+                'journal_entries.entry_date as entry_date',
+                'journal_lines.debit as debit',
+                'journal_lines.credit as credit',
+            ]);
+
+        $byYm = [];
+        foreach ($rows as $row) {
+            $ym = CarbonImmutable::parse((string) $row->entry_date, $tz)->format('Y-m');
+            $net = (int) $row->debit - (int) $row->credit;
+            if ($net === 0) {
+                continue;
+            }
+            $byYm[$ym] = ($byYm[$ym] ?? 0) + $net;
+        }
+
+        return $byYm;
+    }
+
+    /**
+     * Net debit of legacy owner_accrual journals on 5200 (excluded from operating P&L).
+     */
+    public function ownerAccrualExpenseNet(?string $from = null, ?string $to = null): int
+    {
+        $q = JournalLine::query()
+            ->join('journal_entries', 'journal_entries.id', '=', 'journal_lines.journal_entry_id')
+            ->join('accounts', 'accounts.id', '=', 'journal_lines.account_id')
+            ->whereNull('journal_lines.deleted_at')
+            ->whereNull('journal_entries.deleted_at')
+            ->where('accounts.code', '5200')
+            ->where('journal_entries.source', 'like', 'owner_accrual:%');
+        if ($from) {
+            $q->whereDate('journal_entries.entry_date', '>=', $from);
+        }
+        if ($to) {
+            $q->whereDate('journal_entries.entry_date', '<=', $to);
+        }
+
+        return (int) $q->selectRaw('COALESCE(SUM(journal_lines.debit - journal_lines.credit), 0) as net')->value('net');
     }
 }

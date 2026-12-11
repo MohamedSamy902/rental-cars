@@ -115,7 +115,8 @@ class AccountingDailyCashTest extends TestCase
             $collected
             - (int) $current['expenses']
             - (int) ($current['payroll_paid'] ?? 0)
-            - (int) $current['owners_paid'],
+            - (int) $current['owners_paid']
+            - (int) ($current['salary_advances'] ?? 0),
             (int) $current['net_operating'],
         );
 

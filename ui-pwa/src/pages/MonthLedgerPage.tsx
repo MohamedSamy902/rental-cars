@@ -43,6 +43,7 @@ type Ledger = {
     expenses: number
     payroll_paid: number
     owners_paid?: number
+    salary_advances?: number
     net_operating: number
     payments_in: number
     net_collected?: number
@@ -57,6 +58,7 @@ type Ledger = {
   payments_in: Row[]
   client_payouts: Row[]
   payroll: Row[]
+  salary_advances?: Row[]
   owner_payouts?: Row[]
   violations: Row[]
   audit: { id: number; action: string; at?: string | null; user?: string | null; reason?: string | null }[]
@@ -149,6 +151,7 @@ export function MonthLedgerPage() {
     data.fees.forEach((r) => push(r.kind || 'رسوم', r))
     data.expenses.forEach((r) => push(`مصروف/${r.category || ''}`, r, r.title || ''))
     data.payroll.forEach((r) => push('راتب', r))
+    ;(data.salary_advances || []).forEach((r) => push('سلفة', r, r.employee || ''))
     ;(data.owner_payouts || []).forEach((r) => push('صرف مالك', r, r.customer || ''))
     ;(data.client_payouts || []).forEach((r) => push('رد لعميل', r, r.customer || ''))
     data.violations.forEach((r) => push('مخالفة (متابعة)', r))
@@ -190,6 +193,9 @@ export function MonthLedgerPage() {
           { id: 'exp', label: 'المصروفات', value: s.expenses, format: 'money', tone: 'warning', icon: <IconReceipt size={16} /> },
           { id: 'owners', label: 'صرف ملاك', value: s.owners_paid ?? 0, format: 'money', tone: 'warning', icon: <IconReceipt size={16} /> },
           { id: 'pay', label: 'رواتب مصروفة', value: s.payroll_paid, format: 'money', icon: <IconBriefcase size={16} /> },
+          ...((s.salary_advances ?? 0) > 0
+            ? [{ id: 'adv', label: 'سلف رواتب', value: s.salary_advances ?? 0, format: 'money' as const, tone: 'warning' as const, icon: <IconBriefcase size={16} /> }]
+            : []),
           { id: 'net', label: 'صافي الربح الحقيقي', value: s.net_operating, format: 'money', tone: s.net_operating >= 0 ? 'success' : 'danger', icon: <IconWallet size={16} /> },
           { id: 'viol', label: 'مخالفات متابعة', value: s.violations_tracked ?? 0, format: 'money', tone: 'warning', icon: <IconAlert size={16} /> },
         ]}
@@ -231,6 +237,16 @@ export function MonthLedgerPage() {
           sub: `${r.notes || (r.kind === 'settlement' ? 'تصفية' : when(r.date))} · ${r.method || ''}`,
         })} />
       </section>
+
+      {(data.salary_advances || []).length > 0 ? (
+        <section className="rpm-panel">
+          <div className="rpm-panel__head"><h3>سلف رواتب</h3></div>
+          <MoneyRows rows={data.salary_advances || []} empty="لا سلف" render={(r) => ({
+            title: r.employee || 'موظف',
+            sub: `${when(r.date)} · ${r.method || ''}${r.notes ? ` · ${r.notes}` : ''}`,
+          })} />
+        </section>
+      ) : null}
 
       <section className="rpm-panel">
         <div className="rpm-panel__head"><h3>صرف ملاك العربيات</h3></div>

@@ -36,6 +36,7 @@ type MonthRow = {
   expenses?: number
   payroll_paid?: number
   owners_paid?: number
+  salary_advances?: number
   net_operating?: number
   completed_contracts: number
 }
@@ -257,12 +258,13 @@ export function AccountsPage() {
               const expenses = m.expenses ?? 0
               const payroll = m.payroll_paid ?? 0
               const owners = m.owners_paid ?? 0
+              const advances = m.salary_advances ?? 0
               const clientPayouts = m.client_payouts ?? 0
               const incomeTotal = m.rent_revenue + fees
               const collected = m.payments_in ?? 0
               const netCollected = m.net_collected ?? (collected - clientPayouts)
               const uncollected = m.uncollected ?? Math.max(0, incomeTotal - netCollected)
-              const outflowTotal = expenses + payroll + owners
+              const outflowTotal = expenses + payroll + owners + advances
               const net = m.net_operating ?? (netCollected - outflowTotal)
               return (
               <article key={monthKey(m)} className="ac-month">
@@ -309,6 +311,12 @@ export function AccountsPage() {
                     <dt>رواتب مصروفة</dt>
                     <dd className="tabular-nums">{formatMoney(payroll)}</dd>
                   </div>
+                  {advances > 0 ? (
+                    <div>
+                      <dt>سلف رواتب</dt>
+                      <dd className="tabular-nums">{formatMoney(advances)}</dd>
+                    </div>
+                  ) : null}
                   <div className="ac-month__metric--total">
                     <dt>إجمالي المصروف</dt>
                     <dd className="tabular-nums">{formatMoney(outflowTotal)}</dd>
@@ -325,8 +333,8 @@ export function AccountsPage() {
                   </div>
                 </dl>
                 <p className="ac-month__formula muted">
-                  صافي نقدي = (استلمته فعلاً − مردودات عملاء) − (تشغيل + ملاك + رواتب) · المتأخر = المستحق − صافي التحصيل ·
-                  المتأخر لا يُخصم من الصافي · التأمين خارج المعادلة · صرف الملاك يخفض الصافي مباشرة
+                  صافي نقدي = (استلمته فعلاً − مردودات عملاء) − (تشغيل + ملاك + رواتب + سلف) · المتأخر = المستحق − صافي التحصيل ·
+                  المتأخر لا يُخصم من الصافي · التأمين خارج المعادلة · صرف الملاك والسلف يخفضان الصافي مباشرة
                 </p>
                 <div className="ac-month__actions">
                   <Button size="sm" variant="primary" onClick={() => navigate(`/accounts/months/${monthKey(m)}`)}>

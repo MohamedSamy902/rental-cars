@@ -360,9 +360,7 @@ class VehicleOwnerService
 
         $this->assertMonthOpenForAccrual($yearMonth);
 
-        $this->accounting->ensureChartOfAccounts();
-        $this->ensureOwnerAccounts();
-
+        // النموذج التشغيلي = صرف نقدي على 5200 فقط. لا قيود استحقاق 5200/2100 (تسبب تضاعف قائمة الدخل).
         return DB::transaction(function () use ($owner, $vehicle, $yearMonth, $amount, $userId) {
             $again = OwnerMonthDue::query()
                 ->where('owner_id', $owner->id)
@@ -374,40 +372,12 @@ class VehicleOwnerService
                 return $again;
             }
 
-            $payable = Account::query()->where('code', '2100')->firstOrFail();
-            $expense = Account::query()->where('code', '5200')->firstOrFail();
-            $entryDate = $yearMonth.'-01';
-            $source = "owner_accrual:{$vehicle->id}:{$yearMonth}";
-            $entry = JournalEntry::query()->where('source', $source)->lockForUpdate()->first();
-            if (! $entry) {
-                $entry = JournalEntry::query()->create([
-                    'entry_date' => $entryDate,
-                    'narration' => "استحقاق مالك {$owner->full_name} · {$vehicle->code} · {$yearMonth}",
-                    'source' => $source,
-                    'posted_by' => $userId,
-                ]);
-                JournalLine::query()->create([
-                    'journal_entry_id' => $entry->id,
-                    'account_id' => $expense->id,
-                    'debit' => $amount,
-                    'credit' => 0,
-                    'vehicle_id' => $vehicle->id,
-                ]);
-                JournalLine::query()->create([
-                    'journal_entry_id' => $entry->id,
-                    'account_id' => $payable->id,
-                    'debit' => 0,
-                    'credit' => $amount,
-                    'vehicle_id' => $vehicle->id,
-                ]);
-            }
-
             $due = OwnerMonthDue::query()->create([
                 'owner_id' => $owner->id,
                 'vehicle_id' => $vehicle->id,
                 'year_month' => $yearMonth,
                 'amount' => $amount,
-                'journal_entry_id' => $entry->id,
+                'journal_entry_id' => null,
                 'created_by' => $userId,
             ]);
 
@@ -425,7 +395,8 @@ class VehicleOwnerService
                     'year' => (int) substr($yearMonth, 0, 4),
                     'month' => (int) substr($yearMonth, 5, 2),
                     'amount' => $amount,
-                    'journal_entry_id' => $entry->id,
+                    'journal_entry_id' => null,
+                    'journals' => false,
                 ],
             ]);
 
@@ -543,11 +514,11 @@ class VehicleOwnerService
     }
 
     /**
-     * Open dues per completed civil month (earned − already paid for that for_month), oldest first.
+     * Earned owner dues per completed civil month (schedule shares; current month excluded by schedule).
      *
      * @return array<string, int>
      */
-    public function openDuesByMonth(VehicleOwner $owner): array
+    public function earnedByMonth(VehicleOwner $owner): array
     {
         $tz = config('app.timezone', 'Africa/Cairo');
         $today = now()->timezone($tz)->toDateString();
@@ -573,6 +544,19 @@ class VehicleOwnerService
                 $earned[$ym] = ($earned[$ym] ?? 0) + (int) $amount;
             }
         }
+        ksort($earned);
+
+        return $earned;
+    }
+
+    /**
+     * Open dues per completed civil month (earned − already paid for that for_month), oldest first.
+     *
+     * @return array<string, int>
+     */
+    public function openDuesByMonth(VehicleOwner $owner): array
+    {
+        $earned = $this->earnedByMonth($owner);
 
         $paidByMonth = [];
         foreach (
@@ -866,7 +850,8 @@ class VehicleOwnerService
         }
 
         $paidTotal = (int) OwnerPayout::query()->where('owner_id', $owner->id)->sum('amount');
-        $overdue = max(0, $earnedTotal - $paidTotal);
+        // المتأخر = مجموع الشهور المكتملة المفتوحة فقط (draw على الشهر الحالي لا يخفّض متأخر سابق).
+        $overdue = (int) array_sum($this->openDuesByMonth($owner));
         $monthPaid = (int) OwnerPayout::query()
             ->where('owner_id', $owner->id)
             ->where(function ($q) use ($ym) {

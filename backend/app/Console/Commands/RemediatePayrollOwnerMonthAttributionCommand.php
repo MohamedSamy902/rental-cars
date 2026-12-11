@@ -79,10 +79,9 @@ class RemediatePayrollOwnerMonthAttributionCommand extends Command
                     || ($p->kind !== 'settlement' && $p->kind !== 'draw');
             });
             if (! $needs) {
-                // Rows already look like settlement/draw — only re-run when attribution
-                // leaves an older open month while cash was booked on a newer month.
+                // Rows already look like settlement/draw — re-run when FIFO would differ.
                 $openBefore = $owners->openDuesByMonth($owner);
-                if ($openBefore === [] || ! $this->ownerAttributionIncoherent($payouts, $openBefore)) {
+                if ($openBefore === [] || ! $this->ownerAttributionIncoherent($payouts, $owners->earnedByMonth($owner))) {
                     continue;
                 }
             }
@@ -123,27 +122,46 @@ class RemediatePayrollOwnerMonthAttributionCommand extends Command
     }
 
     /**
-     * True when paid cash was attributed to a newer month while an older month still has open dues.
+     * True when current for_month chunks would differ from FIFO allocate() on earned completed months.
      *
      * @param  \Illuminate\Support\Collection<int, OwnerPayout>  $payouts
-     * @param  array<string, int>  $openBefore
+     * @param  array<string, int>  $earnedByMonth
      */
-    private function ownerAttributionIncoherent($payouts, array $openBefore): bool
+    private function ownerAttributionIncoherent($payouts, array $earnedByMonth): bool
     {
-        $openMonths = array_keys($openBefore);
-        sort($openMonths);
-        $oldestOpen = $openMonths[0] ?? null;
-        if ($oldestOpen === null) {
-            return false;
-        }
-
+        $currentYm = MonthSettlement::currentYearMonth();
+        $paidByMonth = [];
+        $totalPaid = 0;
         foreach ($payouts as $payout) {
             $ym = $payout->for_month
                 ?: ($payout->paid_on ? $payout->paid_on->format('Y-m') : null);
             if ($ym === null) {
                 return true;
             }
-            if ($ym > $oldestOpen) {
+            $amt = (int) $payout->amount;
+            $paidByMonth[$ym] = ($paidByMonth[$ym] ?? 0) + $amt;
+            $totalPaid += $amt;
+        }
+
+        $openIfUnpaid = [];
+        foreach ($earnedByMonth as $ym => $due) {
+            if ($ym >= $currentYm) {
+                continue;
+            }
+            if ((int) $due > 0) {
+                $openIfUnpaid[$ym] = (int) $due;
+            }
+        }
+
+        $expected = MonthSettlement::allocate($totalPaid, $openIfUnpaid, $currentYm);
+        $expectedByMonth = [];
+        foreach ($expected as $chunk) {
+            $expectedByMonth[$chunk['for_month']] = ($expectedByMonth[$chunk['for_month']] ?? 0) + $chunk['amount'];
+        }
+
+        $keys = array_unique(array_merge(array_keys($paidByMonth), array_keys($expectedByMonth)));
+        foreach ($keys as $ym) {
+            if ((int) ($paidByMonth[$ym] ?? 0) !== (int) ($expectedByMonth[$ym] ?? 0)) {
                 return true;
             }
         }

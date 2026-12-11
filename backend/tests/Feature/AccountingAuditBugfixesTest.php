@@ -208,16 +208,140 @@ class AccountingAuditBugfixesTest extends TestCase
         $method = new ReflectionMethod($cmd, 'ownerAttributionIncoherent');
         $method->setAccessible(true);
 
+        Carbon::setTestNow(Carbon::parse('2026-12-05 12:00:00', 'Africa/Cairo'));
+        $earned = ['2026-10' => 10000, '2026-11' => 10000];
+
         $payouts = collect([
-            new OwnerPayout(['for_month' => '2026-12', 'kind' => 'settlement', 'amount' => 5000]),
+            new OwnerPayout(['for_month' => '2026-12', 'kind' => 'draw', 'amount' => 5000]),
         ]);
-        $open = ['2026-10' => 5000];
-        $this->assertTrue($method->invoke($cmd, $payouts, $open));
+        $this->assertTrue($method->invoke($cmd, $payouts, $earned));
+
+        // Over-attributed to older month while newer stays open.
+        $overOld = collect([
+            new OwnerPayout(['for_month' => '2026-10', 'kind' => 'settlement', 'amount' => 20000]),
+        ]);
+        $this->assertTrue($method->invoke($cmd, $overOld, $earned));
 
         $coherent = collect([
             new OwnerPayout(['for_month' => '2026-10', 'kind' => 'settlement', 'amount' => 3000]),
         ]);
-        $this->assertFalse($method->invoke($cmd, $coherent, ['2026-10' => 2000]));
+        $this->assertFalse($method->invoke($cmd, $coherent, ['2026-10' => 10000]));
+        Carbon::setTestNow();
+    }
+
+    public function test_salary_advances_reduce_net_operating_and_appear_in_daily_cash(): void
+    {
+        $employee = \App\Models\Employee::query()->create([
+            'name' => 'موظف سلفة',
+            'base_salary' => 10000,
+            'status' => 'active',
+        ]);
+        \App\Models\SalaryAdvance::query()->create([
+            'employee_id' => $employee->id,
+            'amount' => 2000,
+            'advanced_on' => now()->toDateString(),
+            'method' => 'cash',
+        ]);
+
+        $year = (int) now()->format('Y');
+        $month = (int) now()->format('n');
+        $overview = $this->getJson('/api/accounting/overview')->assertOk()->json('data.months');
+        $current = collect($overview)->first(
+            fn (array $m) => (int) $m['year'] === $year && (int) $m['month'] === $month
+        );
+        $this->assertNotNull($current);
+        $this->assertSame(2000, (int) ($current['salary_advances'] ?? 0));
+        $this->assertSame(
+            (int) ($current['net_collected'] ?? 0)
+            - (int) ($current['expenses'] ?? 0)
+            - (int) ($current['payroll_paid'] ?? 0)
+            - (int) ($current['owners_paid'] ?? 0)
+            - 2000,
+            (int) $current['net_operating'],
+        );
+
+        $daily = app(HomeDailyCashService::class)->forUser($this->admin, now());
+        $this->assertSame(2000, $daily['totals']['out']);
+        $this->assertTrue(collect($daily['entries'])->contains(fn ($e) => ($e['source'] ?? '') === 'salary_advance'));
+    }
+
+    public function test_owner_overdue_follows_open_dues_not_draws(): void
+    {
+        Carbon::setTestNow(Carbon::parse('2026-12-05 12:00:00', 'Africa/Cairo'));
+        $owner = \App\Models\VehicleOwner::query()->create([
+            'full_name' => 'مالك متأخر',
+            'phone' => '01099998888',
+        ]);
+        Vehicle::query()->create([
+            'code' => 'OV-1', 'plate' => 'OV 1', 'brand' => 'كيا', 'model' => 'سيراتو',
+            'year' => 2021, 'category' => 'اقتصادي', 'fuel_type' => 'بنزين',
+            'odometer' => 1000, 'daily_rate' => 700, 'default_deposit' => 1000, 'is_active' => true,
+            'owner_id' => $owner->id, 'owner_monthly_amount' => 10000,
+            'owner_since' => '2026-11-01',
+            'owner_agreement_starts_on' => '2026-11-01',
+            'owner_agreement_ends_on' => '2027-11-01',
+        ]);
+        // Draw only on current month — prior November still fully open.
+        OwnerPayout::query()->create([
+            'owner_id' => $owner->id,
+            'amount' => 5000,
+            'paid_on' => '2026-12-31',
+            'for_month' => '2026-12',
+            'kind' => 'draw',
+            'payment_method' => 'cash',
+        ]);
+        $balance = app(\App\Services\Fleet\VehicleOwnerService::class)->balance($owner);
+        $this->assertSame(10000, (int) $balance['overdue']);
+        Carbon::setTestNow();
+    }
+
+    public function test_income_statement_excludes_legacy_owner_accrual_from_operating_net(): void
+    {
+        $expenseOwner = Account::query()->where('code', '5200')->firstOrFail();
+        $payable = Account::query()->where('code', '2100')->firstOrFail();
+        $cash = Account::query()->where('code', '1000')->firstOrFail();
+        $income = Account::query()->where('code', '4000')->firstOrFail();
+
+        $rent = JournalEntry::query()->create([
+            'entry_date' => now()->toDateString(),
+            'narration' => 'إيجار',
+            'source' => 'test_rent_acc',
+        ]);
+        JournalLine::query()->create([
+            'journal_entry_id' => $rent->id, 'account_id' => $cash->id, 'debit' => 30000, 'credit' => 0,
+        ]);
+        JournalLine::query()->create([
+            'journal_entry_id' => $rent->id, 'account_id' => $income->id, 'debit' => 0, 'credit' => 30000,
+        ]);
+
+        $accrual = JournalEntry::query()->create([
+            'entry_date' => now()->toDateString(),
+            'narration' => 'استحقاق إرث',
+            'source' => 'owner_accrual:99:2026-11',
+        ]);
+        JournalLine::query()->create([
+            'journal_entry_id' => $accrual->id, 'account_id' => $expenseOwner->id, 'debit' => 10000, 'credit' => 0,
+        ]);
+        JournalLine::query()->create([
+            'journal_entry_id' => $accrual->id, 'account_id' => $payable->id, 'debit' => 0, 'credit' => 10000,
+        ]);
+
+        $payout = JournalEntry::query()->create([
+            'entry_date' => now()->toDateString(),
+            'narration' => 'صرف مالك',
+            'source' => 'owner_payout:1',
+        ]);
+        JournalLine::query()->create([
+            'journal_entry_id' => $payout->id, 'account_id' => $expenseOwner->id, 'debit' => 10000, 'credit' => 0,
+        ]);
+        JournalLine::query()->create([
+            'journal_entry_id' => $payout->id, 'account_id' => $cash->id, 'debit' => 0, 'credit' => 10000,
+        ]);
+
+        $res = $this->getJson('/api/reports/income-statement')->assertOk()->json('data');
+        $this->assertSame(10000, (int) $res['expense_total']);
+        $this->assertSame(10000, (int) $res['owner_accrual_total']);
+        $this->assertSame(20000, (int) $res['net']);
     }
 
     public function test_dashboard_revenue_trend_uses_journal_net_income(): void

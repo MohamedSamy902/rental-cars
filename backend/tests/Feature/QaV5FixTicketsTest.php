@@ -87,7 +87,8 @@ class QaV5FixTicketsTest extends TestCase
         $this->assertSame(1600, (int) $byMonth['2026-09']);
         $this->assertSame(3000, (int) $byMonth['2026-10']);
         $this->assertArrayNotHasKey('2026-11', $byMonth->all());
-        $this->assertSame(2, JournalEntry::query()->where('source', 'like', 'owner_accrual:'.$vehicle->id.':%')->count());
+        // الاستحقاق التشغيلي بلا قيود 5200/2100 — الصرف النقدي وحده يمدين 5200.
+        $this->assertSame(0, JournalEntry::query()->where('source', 'like', 'owner_accrual:'.$vehicle->id.':%')->count());
     }
 
     public function test_v5_03_early_handover_still_bills_one_day(): void

@@ -100,26 +100,42 @@ class ReportQueryService
             }
             if ($row['type'] === 'expense') {
                 $amount = (int) $row['debit'] - (int) $row['credit'];
+                // 5200 التشغيلي = صرف نقدي للملاك فقط؛ قيود owner_accrual القديمة تُستبعد من الصافي.
+                if (($row['code'] ?? '') === '5200') {
+                    $accrualNet = $this->accounting->ownerAccrualExpenseNet(
+                        $from?->toDateString(),
+                        $to?->toDateString(),
+                    );
+                    $amount -= $accrualNet;
+                }
                 if ($amount === 0) {
                     continue;
                 }
-                // 5200 = مصروف إيجار ملاك النقدي عند الصرف الشهري (يدخل مصروفات التشغيل).
                 $expenses[] = [...$row, 'amount' => $amount];
                 $expenseTotal += $amount;
             }
         }
+
+        $legacyAccrual = $this->accounting->ownerAccrualExpenseNet(
+            $from?->toDateString(),
+            $to?->toDateString(),
+        );
 
         return [
             'from' => $from?->toDateString(),
             'to' => $to?->toDateString(),
             'income' => $income,
             'expenses' => $expenses,
-            'owner_accruals' => [],
+            'owner_accruals' => $legacyAccrual !== 0 ? [[
+                'code' => '5200',
+                'name' => 'استحقاق ملاك (إرث — خارج الصافي التشغيلي)',
+                'amount' => $legacyAccrual,
+            ]] : [],
             'income_total' => $incomeTotal,
             'expense_total' => $expenseTotal,
-            'owner_accrual_total' => 0,
+            'owner_accrual_total' => $legacyAccrual,
             'net' => $incomeTotal - $expenseTotal,
-            'net_with_owner_accrual' => $incomeTotal - $expenseTotal,
+            'net_with_owner_accrual' => $incomeTotal - $expenseTotal - $legacyAccrual,
         ];
     }
 

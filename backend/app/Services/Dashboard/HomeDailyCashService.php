@@ -6,6 +6,7 @@ use App\Models\Expense;
 use App\Models\OwnerPayout;
 use App\Models\Payment;
 use App\Models\PayrollPayout;
+use App\Models\SalaryAdvance;
 use App\Models\User;
 use App\Services\Accounting\PaymentMethodNormalizer;
 use Carbon\Carbon;
@@ -42,15 +43,16 @@ class HomeDailyCashService
         $canExpenses = $this->can($user, 'expenses.view');
         $canContracts = $this->can($user, 'contracts.view');
         $canPayroll = $this->can($user, 'hr.salaries') || $this->can($user, 'hr.payroll_approve') || $this->can($user, 'accounting.view');
+        $canAdvances = $this->can($user, 'hr.advances') || $canPayroll;
         $canOwners = $this->can($user, 'owners.view') || $this->can($user, 'owners.payout') || $this->can($user, 'accounting.view');
-        if (! $canPayments && ! $canExpenses && ! $canPayroll && ! $canOwners) {
+        if (! $canPayments && ! $canExpenses && ! $canPayroll && ! $canAdvances && ! $canOwners) {
             return null;
         }
 
         $day = ($day ? $day->copy() : now())->timezone(config('app.timezone', 'Africa/Cairo'))->startOfDay();
         $dateKey = $day->toDateString();
 
-        $totals = $this->dayTotals($dateKey, $canPayments, $canExpenses, $canPayroll, $canOwners);
+        $totals = $this->dayTotals($dateKey, $canPayments, $canExpenses, $canPayroll, $canAdvances, $canOwners);
 
         $entries = [];
         // Safety cap for merging sources before display slice (totals already full-day).
@@ -127,6 +129,28 @@ class HomeDailyCashService
             }
         }
 
+        if ($canAdvances) {
+            $advances = SalaryAdvance::query()
+                ->with('employee:id,name')
+                ->whereDate('advanced_on', $dateKey)
+                ->orderByDesc('id')
+                ->limit($fetchCap)
+                ->get();
+            foreach ($advances as $a) {
+                $entries[] = [
+                    'id' => 'salary_advance:'.$a->id,
+                    'source' => 'salary_advance',
+                    'direction' => 'out',
+                    'amount' => (int) $a->amount,
+                    'title' => 'سلفة راتب',
+                    'subtitle' => trim(($a->employee?->name ?: 'موظف').($a->method ? ' · '.$a->method : '')),
+                    'method' => $a->method,
+                    'at' => $a->advanced_on?->startOfDay()->toIso8601String(),
+                    'href' => '/hr',
+                ];
+            }
+        }
+
         if ($canOwners) {
             $ownerPays = OwnerPayout::query()
                 ->with(['owner:id,full_name', 'vehicle:id,plate,brand,model'])
@@ -179,6 +203,7 @@ class HomeDailyCashService
         bool $canPayments,
         bool $canExpenses,
         bool $canPayroll,
+        bool $canAdvances,
         bool $canOwners,
     ): array {
         $in = 0;
@@ -202,6 +227,12 @@ class HomeDailyCashService
             $payBase = PayrollPayout::query()->whereDate('paid_on', $dateKey);
             $out += (int) (clone $payBase)->sum('amount');
             $count += (int) (clone $payBase)->count();
+        }
+
+        if ($canAdvances) {
+            $advBase = SalaryAdvance::query()->whereDate('advanced_on', $dateKey);
+            $out += (int) (clone $advBase)->sum('amount');
+            $count += (int) (clone $advBase)->count();
         }
 
         if ($canOwners) {

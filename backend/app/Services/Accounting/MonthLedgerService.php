@@ -10,6 +10,7 @@ use App\Models\MonthLock;
 use App\Models\OwnerPayout;
 use App\Models\Payment;
 use App\Models\PayrollPayout;
+use App\Models\SalaryAdvance;
 use App\Models\User;
 use App\Models\Violation;
 use Carbon\CarbonImmutable;
@@ -65,6 +66,39 @@ class MonthLedgerService
                 'method' => $e->from_petty_cash ? 'petty_cash' : $e->payment_method,
                 'vehicle' => $e->vehicle ? trim("{$e->vehicle->brand} {$e->vehicle->model} · {$e->vehicle->plate}") : null,
                 'amount' => (int) $e->amount,
+            ]);
+
+        $ym = sprintf('%04d-%02d', $year, $month);
+        $maintExtra = (int) ($this->accounting->maintenanceSpendOutsideExpensesByYm(
+            $dateRange[0],
+            $dateRange[1],
+        )[$ym] ?? 0);
+        if ($maintExtra > 0) {
+            $expenses->push([
+                'id' => null,
+                'date' => $dateRange[1],
+                'title' => 'صيانة/قطع من أوامر شغل ومخزون',
+                'category' => 'صيانة',
+                'method' => 'journal',
+                'vehicle' => null,
+                'amount' => $maintExtra,
+            ]);
+        }
+        $expenses = $expenses->values();
+
+        $salaryAdvances = SalaryAdvance::query()
+            ->with('employee:id,name')
+            ->whereDate('advanced_on', '>=', $dateRange[0])
+            ->whereDate('advanced_on', '<=', $dateRange[1])
+            ->orderBy('advanced_on')
+            ->get()
+            ->map(fn (SalaryAdvance $a) => [
+                'id' => $a->id,
+                'date' => $a->advanced_on?->toDateString(),
+                'employee' => $a->employee?->name,
+                'method' => $a->method,
+                'notes' => $a->notes,
+                'amount' => (int) $a->amount,
             ])->values();
 
         // التأمين النقدي خارج دفتر الحسابات — يُتابع من شاشة العقد فقط.
@@ -87,7 +121,6 @@ class MonthLedgerService
         $paymentsIn = $payments->where('direction', 'in')->map($mapPayment)->values();
         $clientPayouts = $payments->where('direction', 'out')->map($mapPayment)->values();
 
-        $ym = sprintf('%04d-%02d', $year, $month);
         $payroll = PayrollPayout::query()
             ->with('line.employee:id,name')
             ->where(function ($q) use ($ym, $dateRange) {
@@ -156,6 +189,7 @@ class MonthLedgerService
         $expensesTotal = (int) $expenses->sum('amount');
         $payrollTotal = (int) $payroll->sum('amount');
         $ownersTotal = (int) $ownerPayouts->sum('amount');
+        $advancesTotal = (int) $salaryAdvances->sum('amount');
         $paymentsInTotal = (int) $paymentsIn->sum('amount');
         $clientPayoutsTotal = (int) $clientPayouts->sum('amount');
         $cash = $this->accounting->monthCashOperatingNet(
@@ -166,6 +200,7 @@ class MonthLedgerService
             $payrollTotal,
             $ownersTotal,
             $clientPayoutsTotal,
+            $advancesTotal,
         );
 
         $lock = MonthLock::query()->where(compact('year', 'month'))->first();
@@ -190,6 +225,7 @@ class MonthLedgerService
                 'expenses' => $expensesTotal,
                 'payroll_paid' => $payrollTotal,
                 'owners_paid' => $ownersTotal,
+                'salary_advances' => $advancesTotal,
                 'net_operating' => $cash['net_operating'],
                 'violations_tracked' => (int) $violations->sum('amount'),
                 'completed_contracts' => Contract::query()
@@ -203,6 +239,7 @@ class MonthLedgerService
             'payments_in' => $paymentsIn,
             'client_payouts' => $clientPayouts,
             'payroll' => $payroll,
+            'salary_advances' => $salaryAdvances,
             'owner_payouts' => $ownerPayouts,
             'violations' => $violations,
             'audit' => $this->auditTrail($lock),
