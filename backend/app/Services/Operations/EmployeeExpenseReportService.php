@@ -128,6 +128,7 @@ class EmployeeExpenseReportService
                         'records_count' => count($dossier['ledger'] ?? []),
                     ],
                     'records' => $dossier['ledger'] ?? [],
+                    'periods' => $dossier['periods'] ?? [],
                     'direct_expenses' => $directExpenses->map(fn (Expense $e) => [
                         'id' => $e->id,
                         'title' => $e->title,

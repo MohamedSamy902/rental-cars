@@ -33,11 +33,16 @@ type Summary = {
   total_topup: number
   total_spent: number
   total_returned: number
+  lifetime_topup?: number
+  lifetime_spent?: number
+  lifetime_returned?: number
   balance: number
   current_balance?: number
   last_cleared_on?: string | null
   is_active: boolean
   ledger_count: number
+  movements_after_clearance?: number
+  spent_after_clearance?: number
 }
 
 type LedgerRow = {
@@ -115,7 +120,18 @@ export function PettyCashDetailPage() {
   const [saving, setSaving] = useState(false)
   const [move, setMove] = useState({ amount: '', moved_on: todayCivilIso(), notes: '' })
   const [clearanceOpen, setClearanceOpen] = useState(false)
-  const [clearance, setClearance] = useState({ moved_on: todayCivilIso(), notes: '' })
+  const [clearance, setClearance] = useState({ moved_on: todayCivilIso(), notes: '', balance_after: '' })
+  const [clearancePreview, setClearancePreview] = useState<{
+    summary: Summary
+    rows: LedgerRow[]
+    orphanRows: LedgerRow[]
+    total_topup: number
+    total_spent: number
+    total_returned: number
+    opening_balance: number
+    remaining: number
+  } | null>(null)
+  const [clearancePreviewLoading, setClearancePreviewLoading] = useState(false)
   const [expenseOpen, setExpenseOpen] = useState(false)
   const [woOpen, setWoOpen] = useState(false)
 
@@ -307,11 +323,95 @@ export function PettyCashDetailPage() {
     }
   }
 
+  function buildClearancePreview(summaryData: Summary, ledgerRows: LedgerRow[]) {
+    const period: LedgerRow[] = []
+    for (const row of ledgerRows) {
+      if (row.category === 'clearance') break
+      period.push(row)
+    }
+
+    // التصفية على الرصيد الفعلي فقط — حركات العهدة المسجّلة، بلا مصروفات يتيمة ولا رصيد افتتاحي محسوب للتوفيق
+    const rows = period.filter((row) => row.movement_id != null)
+    const orphanRows = period.filter((row) => (
+      row.movement_id == null
+      && row.category !== 'opening'
+      && row.category !== 'clearance'
+    ))
+
+    let totalTopup = 0
+    let totalSpent = 0
+    let totalReturned = 0
+    for (const row of rows) {
+      const amount = Math.abs(Number(row.amount) || 0)
+      if (row.category === 'topup' || row.category === 'reversal') {
+        if (row.category === 'topup') totalTopup += amount
+        else totalSpent = Math.max(0, totalSpent - amount)
+      } else if (row.category === 'settlement') {
+        totalReturned += amount
+      } else {
+        totalSpent += amount
+      }
+    }
+
+    const remaining = Number(summaryData.current_balance ?? summaryData.balance ?? 0)
+    const openingBalance = Math.max(0, remaining - totalTopup + totalSpent + totalReturned)
+
+    return {
+      summary: summaryData,
+      rows,
+      orphanRows,
+      total_topup: totalTopup,
+      total_spent: totalSpent,
+      total_returned: totalReturned,
+      opening_balance: openingBalance,
+      remaining,
+    }
+  }
+
+  async function openClearanceSheet() {
+    if (!id) return
+    setClearance({ moved_on: todayCivilIso(), notes: '', balance_after: '' })
+    setClearanceOpen(true)
+    setClearancePreview(null)
+    setClearancePreviewLoading(true)
+    try {
+      // بلا فلتر تاريخ — معاينة فترة العدّ الحالية كاملة قبل التصفية
+      const res = await api<{
+        data: { summary: Summary; ledger: LedgerRow[] }
+      }>(`/petty-cash/${id}`)
+      const preview = buildClearancePreview(res.data.summary, res.data.ledger || [])
+      setClearancePreview(preview)
+      // افتراضي: إبقاء المتبقي معه بدون خطوة تغذية منفصلة
+      setClearance({
+        moved_on: todayCivilIso(),
+        notes: '',
+        balance_after: String(preview.remaining),
+      })
+    } catch (e) {
+      toast.error((e as ApiError).message)
+    } finally {
+      setClearancePreviewLoading(false)
+    }
+  }
+
   async function saveClearance() {
     if (!account) return
-    const current = Number(summary?.current_balance ?? summary?.balance ?? 0)
+    const current = Number(
+      clearancePreview?.remaining
+        ?? clearancePreview?.summary.current_balance
+        ?? clearancePreview?.summary.balance
+        ?? summary?.current_balance
+        ?? summary?.balance
+        ?? 0,
+    )
     if (current < 0) {
       toast.error('لا يمكن التصفية والرصيد سالب — سدّد العجز أولاً.')
+      return
+    }
+    const balanceAfterRaw = String(clearance.balance_after ?? '').replace(/,/g, '').trim()
+    const balanceAfter = balanceAfterRaw === '' ? current : Math.trunc(Number(balanceAfterRaw))
+    if (!Number.isFinite(balanceAfter) || balanceAfter < 0) {
+      toast.error('أدخل رصيداً بعد التصفية صحيحاً (صفر أو أكثر).')
       return
     }
     setSaving(true)
@@ -321,11 +421,13 @@ export function PettyCashDetailPage() {
         json: {
           moved_on: clearance.moved_on || todayCivilIso(),
           notes: clearance.notes || undefined,
+          balance_after: balanceAfter,
         },
       })
       toast.success(res.message || 'تم تصفية العهدة.')
       setClearanceOpen(false)
-      setClearance({ moved_on: todayCivilIso(), notes: '' })
+      setClearancePreview(null)
+      setClearance({ moved_on: todayCivilIso(), notes: '', balance_after: '' })
       await load()
     } catch (e) {
       toast.error((e as ApiError).message)
@@ -354,15 +456,18 @@ export function PettyCashDetailPage() {
     <div className="rpm-stack pcd">
       <PageHeader
         title={`عهدة · ${employeeName}`}
-        subtitle={`${employeeRole} · سجل كامل لحركات الدخول والخروج`}
+        subtitle={`${employeeRole} · كل الحركات الظاهرة هنا تبع هذا الموظف فقط`}
         action={<BackNavButton to="/petty-cash" label="رجوع للعهدة" />}
       />
 
       <div className="pcd-identity">
         <div className="pcd-identity__main">
           <div>
-            <p className="pcd-identity__role">{employeeRole}</p>
+            <p className="pcd-identity__role">صاحب العهدة · {employeeRole}</p>
             <h2>{employeeName}</h2>
+            <p className="pcd-identity__hint muted">
+              التغذية والمنصرف والرصيد يخصّون {employeeName} وحده — مش مجمّع موظفين.
+            </p>
           </div>
           <StatusPill
             status={account.is_active ? 'active' : 'cancelled'}
@@ -411,10 +516,7 @@ export function PettyCashDetailPage() {
               <Button
                 size="sm"
                 variant="secondary"
-                onClick={() => {
-                  setClearance({ moved_on: todayCivilIso(), notes: '' })
-                  setClearanceOpen(true)
-                }}
+                onClick={() => void openClearanceSheet()}
               >
                 تصفية
               </Button>
@@ -425,11 +527,25 @@ export function PettyCashDetailPage() {
 
       <MetricCardGrid
         label={summary.last_cleared_on
-          ? `ملخص العهدة · من بعد التصفية ${formatDate(summary.last_cleared_on)}`
+          ? `ملخص الفترة الحالية · من بعد التصفية ${formatDate(summary.last_cleared_on)}`
           : 'ملخص العهدة'}
         items={[
-          { id: 'topup', label: 'إجمالي العهدة', value: summary.total_topup, format: 'money', tone: 'success', icon: <IconCash size={16} /> },
-          { id: 'spent', label: 'إجمالي المنصرف', value: summary.total_spent, format: 'money', tone: 'warning', icon: <IconReceipt size={16} /> },
+          {
+            id: 'topup',
+            label: summary.last_cleared_on ? 'عهدة الفترة' : 'إجمالي العهدة',
+            value: summary.total_topup,
+            format: 'money',
+            tone: 'success',
+            icon: <IconCash size={16} />,
+          },
+          {
+            id: 'spent',
+            label: summary.last_cleared_on ? 'منصرف الفترة' : 'إجمالي المنصرف',
+            value: summary.total_spent,
+            format: 'money',
+            tone: 'warning',
+            icon: <IconReceipt size={16} />,
+          },
           { id: 'balance', label: 'الرصيد المتبقي الحالي', value: summary.balance, format: 'money', tone: summary.balance > 0 ? 'success' : 'warning', icon: <IconWallet size={16} /> },
         ]}
       />
@@ -438,6 +554,28 @@ export function PettyCashDetailPage() {
         <div className="rpm-panel__head">
           <h3>سجل حركات العهدة الكامل</h3>
           <span className="muted">{summary.ledger_count} حركة</span>
+        </div>
+        <div className="pcd-sticky-summary" aria-label="ملخص ثابت لسجل العهدة">
+          <div>
+            <span>إجمالي العهدة المستلمة</span>
+            <strong className="pcd-amt--in">{formatMoney(summary.lifetime_topup ?? summary.total_topup)}</strong>
+          </div>
+          <div>
+            <span>إجمالي المصروف</span>
+            <strong className="pcd-amt--out">{formatMoney(summary.lifetime_spent ?? summary.total_spent)}</strong>
+          </div>
+          <div>
+            <span>الرصيد المتبقي</span>
+            <strong>{formatMoney(summary.current_balance ?? summary.balance)}</strong>
+          </div>
+          <div>
+            <span>آخر تصفية</span>
+            <strong>{summary.last_cleared_on ? formatDate(summary.last_cleared_on) : '—'}</strong>
+          </div>
+          <div>
+            <span>حركات بعد آخر تصفية</span>
+            <strong>{summary.movements_after_clearance ?? summary.ledger_count}</strong>
+          </div>
         </div>
         <div className="rpm-form-grid" style={{ marginBlockEnd: '0.75rem' }}>
           <DateField label="من تاريخ" value={dateFrom} onChange={(e) => setDateFrom(e.target.value)} />
@@ -505,29 +643,183 @@ export function PettyCashDetailPage() {
 
       <Sheet
         open={clearanceOpen}
-        title="تصفية العهدة"
-        onClose={() => setClearanceOpen(false)}
+        title={`تصفية عهدة · ${employeeName}`}
+        onClose={() => { setClearanceOpen(false); setClearancePreview(null) }}
         footer={
           <>
-            <Button loading={saving} onClick={() => void saveClearance()}>تأكيد التصفية</Button>
-            <Button variant="secondary" onClick={() => setClearanceOpen(false)}>إلغاء</Button>
+            <Button
+              loading={saving}
+              disabled={clearancePreviewLoading || Number(clearancePreview?.remaining ?? summary.current_balance ?? summary.balance ?? 0) < 0}
+              onClick={() => void saveClearance()}
+            >
+              تأكيد التصفية
+            </Button>
+            <Button variant="secondary" onClick={() => { setClearanceOpen(false); setClearancePreview(null) }}>إلغاء</Button>
           </>
         }
       >
-        <div className="rpm-form-grid">
-          <p className="muted" style={{ gridColumn: '1 / -1', margin: 0 }}>
-            التصفية تصفّر الرصيد الظاهر وتبدأ عدّ «إجمالي العهدة / المنصرف / المتبقي» من تاريخ التصفية.
-            {Number(summary.current_balance ?? summary.balance ?? 0) > 0
-              ? ` المتبقي الحالي ${formatMoney(summary.current_balance ?? summary.balance)} يُستلم للصندوق ويصبح الرصيد صفراً.`
-              : ' الرصيد الحالي صفر — الفترة الجديدة تبدأ فوراً.'}
-            {' '}السجل السابق يبقى ظاهراً للتدقيق بلا حذف.
+        <div className="pcd-clearance">
+          <p className="muted" style={{ margin: 0 }}>
+            التصفية تغلق فترة العدّ لـ{employeeName} وتبدأ فترة جديدة. المتبقي يفضل يبقى معه تلقائياً — مش لازم تصفير ثم تغذية منفصلة.
+            حدّد «الرصيد بعده» بالمتبقي كما هو، أو زوّده لو هتديله فلوس إضافية في نفس الخطوة، أو صغّره/صفّره لو هتستلم جزء أو الكل للصندوق.
+            {' '}السجل السابق يبقى للتدقيق بلا حذف.
           </p>
-          <DateField
-            label="تاريخ التصفية"
-            required
-            value={clearance.moved_on}
-            onChange={(e) => setClearance({ ...clearance, moved_on: e.target.value })}
-          />
+          {Number(clearancePreview?.remaining ?? summary.current_balance ?? summary.balance ?? 0) < 0 ? (
+            <p className="pcd-clearance__plan" role="alert" style={{ color: 'var(--danger-ink, #991b1b)' }}>
+              الرصيد سالب حالياً — سُدِّ العجز (بتغذية أو تعديل) قبل التصفية. زر التأكيد معطّل لهذا السبب.
+            </p>
+          ) : null}
+
+          <div className="pcd-clearance__kpis" aria-label="ملخص الفترة قبل التصفية">
+            <div>
+              <span>رصيد أول الفترة</span>
+              <strong className="tabular-nums">
+                {formatMoney(clearancePreview?.opening_balance ?? 0)}
+              </strong>
+            </div>
+            <div>
+              <span>إضافات الفترة</span>
+              <strong className="tabular-nums">
+                {formatMoney(clearancePreview?.total_topup ?? 0)}
+              </strong>
+            </div>
+            <div>
+              <span>منصرف الفترة</span>
+              <strong className="tabular-nums">
+                {formatMoney(clearancePreview?.total_spent ?? 0)}
+              </strong>
+            </div>
+            <div>
+              <span>المتبقي الحالي</span>
+              <strong className="tabular-nums">
+                {formatMoney(clearancePreview?.remaining ?? summary.current_balance ?? summary.balance)}
+              </strong>
+            </div>
+          </div>
+          <p className="pcd-clearance__eq muted">
+            {formatMoney(clearancePreview?.opening_balance ?? 0)}
+            {' + '}
+            {formatMoney(clearancePreview?.total_topup ?? 0)}
+            {' − '}
+            {formatMoney(clearancePreview?.total_spent ?? 0)}
+            {(clearancePreview?.total_returned ?? 0) > 0 ? ` − ${formatMoney(clearancePreview?.total_returned ?? 0)}` : ''}
+            {' = '}
+            {formatMoney(clearancePreview?.remaining ?? 0)}
+            {(clearancePreview?.summary.last_cleared_on || summary.last_cleared_on)
+              ? ` · من بعد تصفية ${formatDate(clearancePreview?.summary.last_cleared_on || summary.last_cleared_on || '')}`
+              : ' · من أول حركة عهدة حتى اليوم'}
+          </p>
+
+          {(() => {
+            const remainingNow = Number(clearancePreview?.remaining ?? summary.current_balance ?? summary.balance ?? 0)
+            const raw = String(clearance.balance_after ?? '').replace(/,/g, '').trim()
+            const desired = raw === '' ? remainingNow : Math.trunc(Number(raw))
+            const desiredOk = Number.isFinite(desired) && desired >= 0
+            const returned = desiredOk ? Math.max(0, remainingNow - desired) : 0
+            const carried = desiredOk ? Math.min(remainingNow, desired) : 0
+            const extra = desiredOk ? Math.max(0, desired - remainingNow) : 0
+            return (
+              <>
+                <div className="rpm-form-grid">
+                  <MoneyField
+                    label="الرصيد معه بعد التصفية"
+                    required
+                    value={clearance.balance_after}
+                    onChange={(e) => setClearance({ ...clearance, balance_after: e.target.value })}
+                    hint="افتراضي = المتبقي الحالي. زوّده لو هتديله فلوس إضافية، أو اجعله صفراً لاستلام الكل للصندوق."
+                  />
+                  <DateField
+                    label="تاريخ التصفية"
+                    required
+                    value={clearance.moved_on}
+                    onChange={(e) => setClearance({ ...clearance, moved_on: e.target.value })}
+                  />
+                </div>
+                <div className="pcd-clearance__quick" role="group" aria-label="اختصارات الرصيد بعد التصفية">
+                  <Button
+                    type="button"
+                    size="sm"
+                    variant="secondary"
+                    disabled={clearancePreviewLoading}
+                    onClick={() => setClearance({ ...clearance, balance_after: String(remainingNow) })}
+                  >
+                    إبقاء المتبقي ({formatMoney(remainingNow)})
+                  </Button>
+                  <Button
+                    type="button"
+                    size="sm"
+                    variant="secondary"
+                    disabled={clearancePreviewLoading}
+                    onClick={() => setClearance({ ...clearance, balance_after: '0' })}
+                  >
+                    تصفية ورصيده يبقى صفر
+                  </Button>
+                </div>
+                {desiredOk ? (
+                  <p className="pcd-clearance__plan muted">
+                    بعد التأكيد:
+                    {carried > 0 ? ` يبقى معه ${formatMoney(carried)}` : ' لا يبقى معه شيء'}
+                    {extra > 0 ? ` · تغذية إضافية ${formatMoney(extra)}` : ''}
+                    {returned > 0 ? ` · يُستلم للصندوق ${formatMoney(returned)}` : ''}
+                    {` · الرصيد النهائي ${formatMoney(desired)}`}
+                  </p>
+                ) : null}
+              </>
+            )
+          })()}
+
+          <div className="pcd-clearance__list-head">
+            <h4>حركات العهدة في الفترة</h4>
+            <span className="muted">
+              {clearancePreviewLoading
+                ? 'جاري التحميل…'
+                : `${clearancePreview?.rows.length ?? 0} حركة تؤثر على الرصيد`}
+            </span>
+          </div>
+
+          {clearancePreviewLoading ? (
+            <SkeletonBlock rows={4} />
+          ) : (clearancePreview?.rows.length ?? 0) === 0 ? (
+            <p className="muted" style={{ margin: 0 }}>لا حركات عهدة في الفترة الحالية — التصفية ستبدأ عدّاً جديداً من الصفر.</p>
+          ) : (
+            <ul className="pcd-clearance__list" aria-label="ملخص معاملات التصفية">
+              {(clearancePreview?.rows ?? []).map((row) => (
+                <li key={row.id} className="pcd-clearance__row">
+                  <div className="pcd-clearance__row-main">
+                    <span className={`pcd-badge pcd-badge--${row.category}`}>
+                      {categoryLabel[row.category] || row.category}
+                    </span>
+                    <div>
+                      <strong>{row.label}</strong>
+                      <span className="pcd-clearance__row-meta">
+                        {formatDate(row.occurred_on)}
+                        {row.vehicle?.plate || row.vehicle?.label
+                          ? ` · ${row.vehicle.label || row.vehicle.plate}`
+                          : ' · عام'}
+                        {row.performed_by_name ? ` · ${row.performed_by_name}` : ''}
+                      </span>
+                    </div>
+                  </div>
+                  <strong className={`tabular-nums ${row.direction === 'in' ? 'pcd-amt--in' : 'pcd-amt--out'}`}>
+                    {row.direction === 'in' ? '+' : '−'}{formatMoney(row.amount)}
+                  </strong>
+                </li>
+              ))}
+            </ul>
+          )}
+
+          {(clearancePreview?.orphanRows.length ?? 0) > 0 ? (
+            <div className="pcd-clearance__orphans" role="note">
+              <strong>تنبيه محاسبي:</strong>
+              <span>
+                {' '}هناك {clearancePreview?.orphanRows.length} مصروف/بند مربوط بالموظف بدون حركة خصم عهدة —
+                لا يدخل في المتبقي عند التصفية.
+                {' '}
+                {(clearancePreview?.orphanRows ?? []).map((row) => `${row.label} (${formatMoney(row.amount)})`).join(' · ')}
+              </span>
+            </div>
+          ) : null}
+
           <TextAreaField
             label="ملاحظات"
             value={clearance.notes}

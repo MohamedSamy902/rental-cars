@@ -11,6 +11,10 @@ use App\Support\MaintenanceContractLabel;
 
 class PettyCashLedgerService
 {
+    public function __construct(
+        private readonly PettyCashPeriodService $periods,
+    ) {}
+
     /**
      * Full custody dossier: KPIs + chronological ledger with running balance,
      * actor attribution, source tracing, and optional date range filter.
@@ -111,7 +115,12 @@ class PettyCashLedgerService
             if ($type === 'topup') {
                 $direction = 'in';
                 $category = 'topup';
-                $label = $sourceType === 'self_topup' ? 'إضافة عهدة ذاتية' : 'إيداع / تغذية عهدة';
+                $label = match ($sourceType) {
+                    'self_topup' => 'إضافة عهدة ذاتية',
+                    'clearance_carry' => 'متبقي مع الموظف بعد التصفية',
+                    'clearance_topup' => 'تغذية مع التصفية',
+                    default => 'إيداع / تغذية عهدة',
+                };
                 $delta = $amount;
             } elseif ($type === 'reversal') {
                 $direction = 'in';
@@ -208,6 +217,10 @@ class PettyCashLedgerService
                         $label = 'مصروف · '.$expense->title;
                         $vehicle = $expense->vehicle;
                         $sourceLabel = 'مصروف #'.$expense->id.($expense->category ? ' · '.$expense->category : '');
+                    } elseif (trim((string) ($movement->notes ?? '')) !== '') {
+                        // حركات يدوية/بذرة بلا رابط مصروف — البيان من الملاحظات حتى لا تبقى غامضة.
+                        $label = trim((string) $movement->notes);
+                        $sourceLabel = 'صرف عهدة بلا رابط مصروف';
                     }
                 }
             }
@@ -423,6 +436,30 @@ class PettyCashLedgerService
             }
         }
 
+        $lifetimeTopup = 0;
+        $lifetimeSpent = 0;
+        $lifetimeReturned = 0;
+        foreach ($visibleLedger as $row) {
+            $cat = (string) $row['category'];
+            $signed = (int) $row['signed_amount'];
+            $hasMovement = array_key_exists('movement_id', $row) && $row['movement_id'] !== null;
+            if ($cat === 'opening' || $cat === 'clearance') {
+                continue;
+            }
+            if (! $hasMovement) {
+                continue;
+            }
+            if ($cat === 'topup') {
+                $lifetimeTopup += abs($signed);
+            } elseif ($cat === 'reversal') {
+                $lifetimeSpent = max(0, $lifetimeSpent - abs($signed));
+            } elseif ($cat === 'settlement') {
+                $lifetimeReturned += abs($signed);
+            } else {
+                $lifetimeSpent += abs($signed);
+            }
+        }
+
         $totalTopup = 0;
         $totalSpent = 0;
         $totalReturned = 0;
@@ -430,9 +467,24 @@ class PettyCashLedgerService
         foreach ($kpiRows as $row) {
             $cat = (string) $row['category'];
             $signed = (int) $row['signed_amount'];
+            $hasMovement = array_key_exists('movement_id', $row) && $row['movement_id'] !== null;
+
+            // رصيد افتتاحي محسوب للتوفيق مع مصروفات يتيمة = للتدقيق في السجل فقط، لا يدخل كروت الملخص.
             if ($cat === 'opening') {
+                if (! empty($row['is_computed'])) {
+                    continue;
+                }
                 $openingInPeriod += $signed;
-            } elseif ($cat === 'topup') {
+
+                continue;
+            }
+
+            // مصروف/بند بدون حركة عهدة يظهر في السجل للتدقيق ولا يضخّم إجمالي المنصرف الظاهر.
+            if (! $hasMovement && $cat !== 'clearance') {
+                continue;
+            }
+
+            if ($cat === 'topup') {
                 $totalTopup += abs($signed);
             } elseif ($cat === 'reversal') {
                 $totalSpent -= abs($signed);
@@ -453,9 +505,15 @@ class PettyCashLedgerService
                 ? ($opening + $totalTopup - $totalSpent - $totalReturned)
                 : $currentBalance);
 
+        // opening_balance يُظهر فرق التوفيق المحسوب (إن وُجد) للتدقيق دون إعادة كتابة الرصيد (ك٫١ / V4-04).
+        // بعد التصفية: الفترة الجديدة تبدأ من صفر ظاهر.
         $summaryOpening = ($from !== null && $from !== '')
             ? ($openingBeforePeriod + $openingInPeriod)
             : ($lastClearedOn !== null ? 0 : $opening);
+
+        $ledgerNewestFirst = array_reverse($visibleLedger);
+        $periods = $this->periods->buildPeriods($ledgerNewestFirst);
+        $openPeriod = $periods[0] ?? null;
 
         return [
             'account' => $account,
@@ -467,13 +525,19 @@ class PettyCashLedgerService
                 'total_topup' => $totalTopup,
                 'total_spent' => $totalSpent,
                 'total_returned' => $totalReturned,
+                'lifetime_topup' => $lifetimeTopup,
+                'lifetime_spent' => $lifetimeSpent,
+                'lifetime_returned' => $lifetimeReturned,
                 'balance' => ($from !== null || $to !== null) ? $periodRemaining : $currentBalance,
                 'current_balance' => $currentBalance,
                 'last_cleared_on' => $lastClearedOn,
                 'is_active' => (bool) $account->is_active,
                 'ledger_count' => count($visibleLedger),
+                'movements_after_clearance' => (int) ($openPeriod['items_count'] ?? 0),
+                'spent_after_clearance' => (int) ($openPeriod['spend_total'] ?? 0),
             ],
-            'ledger' => array_reverse($visibleLedger), // newest first while preserving exact chronological running balance
+            'ledger' => $ledgerNewestFirst, // newest first while preserving exact chronological running balance
+            'periods' => $periods,
             'movements' => $movements->sortByDesc('id')->values(),
             'linked_expenses' => $expenses->sortByDesc('id')->values(),
             'linked_work_orders' => $workOrderLines->sortByDesc('id')->values(),
@@ -485,6 +549,8 @@ class PettyCashLedgerService
         return match ($sourceType) {
             'self_topup' => 'إضافة عهدة ذاتية',
             'manual_topup' => 'تغذية إدارية',
+            'clearance_carry' => 'متبقي مع الموظف بعد التصفية',
+            'clearance_topup' => 'تغذية مع التصفية',
             'expense' => $movement->expense_id ? 'مصروف #'.$movement->expense_id : 'مصروف من العهدة',
             'expense_reversal' => $movement->expense_id ? 'عكس تعديل مصروف #'.$movement->expense_id : 'عكس مصروف',
             'work_order' => $movement->work_order_id ? 'أمر شغل #'.$movement->work_order_id : 'أمر شغل صيانة',

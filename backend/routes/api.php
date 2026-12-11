@@ -109,6 +109,7 @@ Route::middleware(['auth:sanctum', 'active'])->group(function () {
     Route::middleware('permission:hr.view,hr.salaries,hr.custody,hr.advances,hr.expenses,staff.view')->group(function () {
         Route::get('/employees', [EmployeeController::class, 'index']);
         Route::get('/employees/{employee}', [EmployeeController::class, 'show']);
+        Route::get('/employees/{employee}/custody-review', [EmployeeController::class, 'custodyReview']);
     });
     Route::middleware('permission:hr.salaries|sensitive.view_salaries')->group(function () {
         Route::get('/payroll', [PayrollController::class, 'index']);

@@ -218,7 +218,7 @@ export function PettyCashPage() {
     <div className="rpm-stack">
       <PageHeader
         title="العهدة النقدية"
-        subtitle="الرصيد يُحسب تلقائياً من قاعدة البيانات = السابق + الإضافات − المصروفات"
+        subtitle="كل صف = عهدة موظف واحد · الرصيد من قاعدة البيانات = السابق + الإضافات − المصروفات"
         action={primaryAction}
         mobileFab={canOpenForEmployee || canSelfTopup}
       />

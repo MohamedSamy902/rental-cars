@@ -6,6 +6,7 @@ use App\Http\Controllers\Controller;
 use App\Models\Expense;
 use App\Models\PettyCashAccount;
 use App\Services\Operations\ExpenseService;
+use App\Services\Operations\PettyCashPeriodService;
 use App\Services\Operations\PettyCashService;
 use App\Support\PaginationInput;
 use App\Support\PettyCashSpendGuard;
@@ -19,6 +20,7 @@ class ExpenseController extends Controller
     public function __construct(
         private readonly ExpenseService $service,
         private readonly PettyCashService $pettyCash,
+        private readonly PettyCashPeriodService $periods,
     ) {}
 
     public function index(Request $request): JsonResponse
@@ -71,6 +73,7 @@ class ExpenseController extends Controller
 
         $summaryBase = clone $q;
         $totalCount = (int) (clone $summaryBase)->count();
+        $listSpent = (int) (clone $summaryBase)->sum('amount');
         $custody = $this->custodySummaryForIndex($employeeId);
 
         $perPage = PaginationInput::perPage($request, 50, PaginationInput::MAX_PER_PAGE);
@@ -81,6 +84,7 @@ class ExpenseController extends Controller
             $arr['recorded_by_name'] = $e->recorder?->displayName();
             $arr['employee_name'] = $e->employee?->name;
             $arr['scope'] = $e->vehicle_id ? 'vehicle' : 'general';
+            $arr['period_locked'] = $this->periods->isExpenseInLockedPeriod($e);
 
             return $arr;
         })->values();
@@ -88,11 +92,15 @@ class ExpenseController extends Controller
         return response()->json([
             'data' => $data,
             'summary' => [
-                // نفس كروت صفحة العهدة: إجمالي العهدة · إجمالي المنصرف · الرصيد المتبقي
+                // كروت العهدة (من حسابات DB) منفصلة عن إجمالي قائمة المصروفات المفلترة
                 'total_topup' => $custody['total_topup'],
                 'total_spent' => $custody['total_spent'],
                 'balance' => $custody['balance'],
                 'count' => $totalCount,
+                'list_spent' => $listSpent,
+                'employee_id' => $custody['employee_id'],
+                'employee_name' => $custody['employee_name'],
+                'is_aggregated' => $custody['is_aggregated'],
             ],
             'meta' => [
                 'current_page' => $rows->currentPage(),
@@ -103,11 +111,11 @@ class ExpenseController extends Controller
     }
 
     /**
-     * @return array{total_topup:int,total_spent:int,balance:int}
+     * @return array{total_topup:int,total_spent:int,balance:int,employee_id:?int,employee_name:?string,is_aggregated:bool}
      */
     private function custodySummaryForIndex(?int $employeeId): array
     {
-        $accountsQuery = PettyCashAccount::query()->orderBy('id');
+        $accountsQuery = PettyCashAccount::query()->with('employee')->orderBy('id');
         if ($employeeId) {
             $accountsQuery->where('employee_id', $employeeId);
         }
@@ -117,6 +125,9 @@ class ExpenseController extends Controller
                 'total_topup' => 0,
                 'total_spent' => 0,
                 'balance' => 0,
+                'employee_id' => $employeeId,
+                'employee_name' => null,
+                'is_aggregated' => $employeeId === null || $employeeId <= 0,
             ];
         }
 
@@ -130,19 +141,31 @@ class ExpenseController extends Controller
             $balance += (int) $row['balance'];
         }
 
+        $employeeName = null;
+        if ($employeeId && count($accounts) === 1) {
+            $employeeName = $accounts[0]->employee?->name;
+        }
+
         return [
             'total_topup' => $totalTopup,
             'total_spent' => $totalSpent,
             'balance' => $balance,
+            'employee_id' => $employeeId,
+            'employee_name' => $employeeName,
+            'is_aggregated' => $employeeId === null || $employeeId <= 0,
         ];
     }
 
     public function store(Request $request): JsonResponse
     {
         $data = $this->validated($request);
+        $canOverride = (bool) (
+            $request->user()?->hasPermission('expenses.update_locked_period')
+            || PettyCashSpendGuard::canBrowseEmployeeDirectory($request->user())
+        );
 
         try {
-            $row = $this->service->create($data, $request->user()?->id);
+            $row = $this->service->create($data, $request->user()?->id, $canOverride);
         } catch (DomainException $e) {
             return response()->json(['message' => $e->getMessage()], 422);
         }
@@ -153,9 +176,13 @@ class ExpenseController extends Controller
     public function update(Request $request, Expense $expense): JsonResponse
     {
         $data = $this->validated($request);
+        $canOverride = (bool) (
+            $request->user()?->hasPermission('expenses.update_locked_period')
+            || PettyCashSpendGuard::canBrowseEmployeeDirectory($request->user())
+        );
 
         try {
-            $row = $this->service->update($expense, $data, $request->user()?->id);
+            $row = $this->service->update($expense, $data, $request->user()?->id, $canOverride);
         } catch (DomainException $e) {
             return response()->json(['message' => $e->getMessage()], 422);
         }

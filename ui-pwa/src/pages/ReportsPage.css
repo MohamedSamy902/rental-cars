@@ -428,6 +428,60 @@
   color: var(--success-ink);
 }
 
+.rp-period-block {
+  display: flex;
+  flex-direction: column;
+  gap: 0.75rem;
+  margin-block-start: 0.75rem;
+}
+
+.rp-period-sep {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px 12px;
+  padding-block: 10px;
+  padding-inline: 14px;
+  border-radius: 14px;
+  border: 1px dashed var(--border);
+  background: var(--surface-2);
+}
+
+.rp-period-sep__meta {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  color: var(--text-muted);
+  font-size: 0.85rem;
+}
+
+.rp-period-sep.is-locked {
+  border-style: solid;
+  opacity: 0.95;
+}
+
+.rp-delta {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding-block: 4px;
+  padding-inline: 10px;
+  border-radius: 999px;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+}
+
+.rp-delta--match {
+  background: var(--success-soft);
+  color: var(--success-ink);
+}
+
+.rp-delta--gap {
+  background: var(--danger-soft, #fee2e2);
+  color: var(--danger-ink, #991b1b);
+}
+
 @media (max-width: 720px) {
   .rp-page {
     padding-inline: 0;

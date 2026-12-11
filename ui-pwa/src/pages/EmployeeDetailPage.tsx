@@ -6,7 +6,7 @@ import { formatDate, formatMoney } from '@/shared/lib/format'
 import {
   PageHeader, Button, BackNavButton, Sheet, DetailList, TextField, TextAreaField, MoneyField, SelectField, SwitchField,
   useToast, SkeletonBlock, ErrorState, StatusPill, MetricCardGrid,
-  IconWallet, IconCash, IconTrend,
+  IconWallet, IconCash, IconTrend, IconReceipt,
 } from '@/shared/ui'
 import './pages.css'
 
@@ -60,6 +60,40 @@ type PettyCash = {
   is_active: boolean
 } | null
 
+type CustodyPeriodItem = {
+  id: string
+  occurred_on: string
+  label: string
+  amount: number
+  category?: string
+  direction?: 'in' | 'out'
+}
+
+type CustodyPeriod = {
+  id: string
+  label: string
+  status: string
+  locked: boolean
+  cleared_on?: string | null
+  spend_total: number
+  spend_count: number
+  items_count: number
+  items?: CustodyPeriodItem[]
+}
+
+type CustodyReview = {
+  employee_name?: string | null
+  account_id: number
+  current_balance: number
+  last_cleared_on?: string | null
+  spent_since_last_clearance: number
+  spent_before_last_clearance: number
+  current_period?: CustodyPeriod | null
+  prior_periods?: CustodyPeriod[]
+  claimed_spent?: number | null
+  claimed_delta?: number | null
+  claimed_delta_label?: string | null
+} | null
 
 type PayrollRow = {
   id: number
@@ -78,6 +112,7 @@ type Dossier = {
   advances: Advance[]
   assignments: Assignment[]
   petty_cash: PettyCash
+  custody_review?: CustodyReview
   payroll_history: PayrollRow[]
 }
 
@@ -93,6 +128,10 @@ export function EmployeeDetailPage() {
   const [passwordOpen, setPasswordOpen] = useState(false)
   const [advanceOpen, setAdvanceOpen] = useState(false)
   const [assignOpen, setAssignOpen] = useState(false)
+  const [reviewOpen, setReviewOpen] = useState(false)
+  const [claimedSpent, setClaimedSpent] = useState('')
+  const [reviewLoading, setReviewLoading] = useState(false)
+  const [reviewData, setReviewData] = useState<CustodyReview>(null)
   const [saving, setSaving] = useState(false)
   const [editForm, setEditForm] = useState({ name: '', job_title: '', hired_on: '', base_salary: '', status: 'active' })
   const [accountForm, setAccountForm] = useState({ name: '', phone: '', email: '', role_id: '', is_active: true, can_self_topup: false })
@@ -278,6 +317,46 @@ export function EmployeeDetailPage() {
   }
 
 
+  async function openCustodyReview() {
+    if (!data?.employee) return
+    setReviewOpen(true)
+    setReviewLoading(true)
+    setClaimedSpent('')
+    try {
+      const res = await api<{ data: NonNullable<CustodyReview> }>(
+        `/employees/${data.employee.id}/custody-review`,
+      )
+      setReviewData(res.data)
+    } catch (e) {
+      toast.error((e as ApiError).message)
+      setReviewData(data.custody_review || null)
+    } finally {
+      setReviewLoading(false)
+    }
+  }
+
+  async function applyClaimedSpent() {
+    if (!data?.employee) return
+    const raw = claimedSpent.replace(/,/g, '').trim()
+    const claimed = raw === '' ? null : Math.trunc(Number(raw))
+    if (claimed !== null && (!Number.isFinite(claimed) || claimed < 0)) {
+      toast.error('أدخل مبلغاً صحيحاً للمصروف المُدعى.')
+      return
+    }
+    setReviewLoading(true)
+    try {
+      const qs = claimed !== null ? `?claimed_spent=${claimed}` : ''
+      const res = await api<{ data: NonNullable<CustodyReview> }>(
+        `/employees/${data.employee.id}/custody-review${qs}`,
+      )
+      setReviewData(res.data)
+    } catch (e) {
+      toast.error((e as ApiError).message)
+    } finally {
+      setReviewLoading(false)
+    }
+  }
+
   async function saveAssignment() {
     if (!data) return
     const note = assignForm.notes.trim()
@@ -321,8 +400,10 @@ export function EmployeeDetailPage() {
     )
   }
 
-  const { employee: emp, user, advances, assignments, petty_cash: petty, payroll_history: payroll } = data
+  const { employee: emp, user, advances, assignments, petty_cash: petty, custody_review: custody, payroll_history: payroll } = data
   const openAdvances = advances.reduce((s, a) => s + Number(a.amount || 0), 0)
+  const activeReview = reviewData || custody
+  const currentItems = (activeReview?.current_period?.items || []).filter((r) => r.direction !== 'in')
 
   return (
     <div className="rpm-stack">
@@ -347,6 +428,38 @@ export function EmployeeDetailPage() {
           { id: 'petty', label: 'رصيد العهدة', value: petty?.balance ?? 0, format: 'money', icon: <IconWallet size={16} /> },
         ]}
       />
+
+      {custody ? (
+        <MetricCardGrid
+          label="مراجعة حساب العهدة"
+          mobile="wrap"
+          items={[
+            {
+              id: 'spent-current',
+              label: 'مصروف من آخر تصفية',
+              value: custody.spent_since_last_clearance,
+              format: 'money',
+              tone: 'warning',
+              icon: <IconReceipt size={16} />,
+            },
+            {
+              id: 'spent-prior',
+              label: 'مصروف الفترات السابقة',
+              value: custody.spent_before_last_clearance,
+              format: 'money',
+              icon: <IconCash size={16} />,
+            },
+            {
+              id: 'balance-now',
+              label: 'الرصيد الحالي',
+              value: custody.current_balance,
+              format: 'money',
+              tone: custody.current_balance >= 0 ? 'success' : 'danger',
+              icon: <IconWallet size={16} />,
+            },
+          ]}
+        />
+      ) : null}
 
       <section className="rpm-panel">
         <div className="rpm-panel__head"><h3>البيانات الأساسية</h3></div>
@@ -413,16 +526,33 @@ export function EmployeeDetailPage() {
       <section className="rpm-panel">
         <div className="rpm-panel__head">
           <h3>العهدة النقدية</h3>
-          {petty ? (
-            <Link className="rpm-link-btn" to={`/petty-cash/${petty.id}`}>فتح سجل العهدة</Link>
-          ) : (
-            <Link className="rpm-link-btn" to="/petty-cash">فتح العهدة</Link>
-          )}
+          <div className="rpm-card__actions">
+            {petty ? (
+              <>
+                <Button size="sm" variant="secondary" onClick={() => void openCustodyReview()}>مراجعة الحساب</Button>
+                <Link className="rpm-link-btn" to={`/petty-cash/${petty.id}`}>فتح سجل العهدة</Link>
+              </>
+            ) : (
+              <Link className="rpm-link-btn" to="/petty-cash">فتح العهدة</Link>
+            )}
+          </div>
         </div>
         {petty ? (
           <DetailList
             rows={[
               { label: 'الرصيد الحالي', value: formatMoney(petty.balance) },
+              {
+                label: 'مصروف من آخر تصفية',
+                value: formatMoney(custody?.spent_since_last_clearance ?? 0),
+              },
+              {
+                label: 'مصروف قبل التصفية',
+                value: formatMoney(custody?.spent_before_last_clearance ?? 0),
+              },
+              {
+                label: 'آخر تصفية',
+                value: custody?.last_cleared_on ? formatDate(custody.last_cleared_on) : '—',
+              },
               {
                 label: 'الحالة',
                 value: <StatusPill status={petty.is_active ? 'active' : 'cancelled'} label={petty.is_active ? 'نشطة' : 'موقوفة'} />,
@@ -488,6 +618,103 @@ export function EmployeeDetailPage() {
         )}
       </section>
 
+
+      <Sheet
+        open={reviewOpen}
+        title={`مراجعة حساب · ${emp.name}`}
+        onClose={() => setReviewOpen(false)}
+        footer={<Button variant="secondary" onClick={() => setReviewOpen(false)}>إغلاق</Button>}
+      >
+        {reviewLoading && !activeReview ? <SkeletonBlock rows={5} /> : null}
+        {activeReview ? (
+          <div className="rpm-stack">
+            <DetailList
+              rows={[
+                { label: 'الرصيد الحالي', value: formatMoney(activeReview.current_balance) },
+                { label: 'مصروف الفترة الحالية', value: formatMoney(activeReview.spent_since_last_clearance) },
+                { label: 'مصروف الفترات السابقة', value: formatMoney(activeReview.spent_before_last_clearance) },
+                {
+                  label: 'آخر تصفية',
+                  value: activeReview.last_cleared_on ? formatDate(activeReview.last_cleared_on) : '—',
+                },
+              ]}
+            />
+
+            <div className="rpm-form-grid">
+              <MoneyField
+                label="المبلغ اللي الموظف بيقول إنه صرفه"
+                value={claimedSpent}
+                onChange={(e) => setClaimedSpent(e.target.value)}
+                hint="مثلاً 790 — هنبّين الفرق مع مجموع البنود المسجّلة بعد آخر تصفية"
+              />
+              <div style={{ display: 'flex', alignItems: 'end' }}>
+                <Button loading={reviewLoading} onClick={() => void applyClaimedSpent()}>احسب الفرق</Button>
+              </div>
+            </div>
+
+            {activeReview.claimed_spent != null && activeReview.claimed_delta != null ? (
+              <div
+                className={`rp-delta ${activeReview.claimed_delta === 0 ? 'rp-delta--match' : 'rp-delta--gap'}`}
+                role="status"
+              >
+                مجموع البنود {formatMoney(activeReview.spent_since_last_clearance)}
+                {' · '}
+                المُدعى {formatMoney(activeReview.claimed_spent)}
+                {' · '}
+                {activeReview.claimed_delta_label}
+              </div>
+            ) : null}
+
+            <section className="rpm-panel" style={{ boxShadow: 'none', border: '1px solid var(--border)' }}>
+              <div className="rpm-panel__head">
+                <h3>بنود الفترة الحالية</h3>
+                <span className="muted tabular-nums">
+                  {currentItems.length} بند · مجموع {formatMoney(activeReview.spent_since_last_clearance)}
+                </span>
+              </div>
+              {currentItems.length === 0 ? (
+                <p className="muted">لا بنود صرف بعد آخر تصفية.</p>
+              ) : (
+                <div className="rpm-card-list">
+                  {currentItems.map((item) => (
+                    <article key={item.id} className="rpm-card">
+                      <div className="rpm-card__row">
+                        <strong>{item.label}</strong>
+                        <strong className="tabular-nums">{formatMoney(item.amount)}</strong>
+                      </div>
+                      <p className="muted" style={{ margin: 0 }}>{formatDate(item.occurred_on)}</p>
+                    </article>
+                  ))}
+                </div>
+              )}
+            </section>
+
+            {(activeReview.prior_periods?.length ?? 0) > 0 ? (
+              <section className="rpm-panel" style={{ boxShadow: 'none', border: '1px solid var(--border)' }}>
+                <div className="rpm-panel__head"><h3>فترات قبل التصفية</h3></div>
+                <div className="rpm-card-list">
+                  {activeReview.prior_periods!.map((period) => (
+                    <article key={period.id} className="rpm-card">
+                      <div className="rpm-card__row">
+                        <strong>
+                          {period.cleared_on
+                            ? `قبل تصفية ${formatDate(period.cleared_on)}`
+                            : (period.label || 'قبل التصفية')}
+                        </strong>
+                        <strong className="tabular-nums">{formatMoney(period.spend_total)}</strong>
+                      </div>
+                      <p className="muted" style={{ margin: 0 }}>
+                        {period.spend_count} بند
+                        {period.cleared_on ? ` · أُقفلت في ${formatDate(period.cleared_on)}` : ''}
+                      </p>
+                    </article>
+                  ))}
+                </div>
+              </section>
+            ) : null}
+          </div>
+        ) : null}
+      </Sheet>
 
       <Sheet
         open={editOpen}

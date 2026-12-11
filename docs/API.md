@@ -535,7 +535,8 @@ Query:
 | GET | `/petty-cash/{account}` | ملف عهدة: `account` + `summary` (حد · تغذية · منصرف · مرتجع · رصيد · `last_cleared_on`) + `ledger[]` موحّد زمنياً (تغذية/مصروف/صيانة/تسوية/تصفية) مع عربية وروابط وأرصدة بعد الحركة — الملخص الظاهر بعد آخر تصفية |
 | POST | `/petty-cash` | `{ employee_id, balance?, topup_amount?, moved_on?, notes? }` — لا يوجد حد أقصى (`limit_amount` يقبل للتوافق لكنه بلا أثر) |
 | POST | `/petty-cash/{account}/move` | `{ type: topup\|spend\|adjust\|return, amount, notes? }` |
-| POST | `/petty-cash/{account}/clearance` | `{ moved_on?, notes? }` — تصفية عهدة: تصفير الرصيد الظاهر وبدء عدّ جديد؛ المتبقي الموجب يُستلم للصندوق؛ مرفوض إن كان الرصيد سالباً |
+| CLI | `php artisan petty-cash:repair-expense-links` | `--dry-run` / `--apply` / `--debit-orphans` — توضيح مصروفات يتيمة بلا حركة خصم (ك٫١: إلغاء علم العهدة افتراضياً) |
+| POST | `/petty-cash/{account}/clearance` | `{ moved_on?, notes?, balance_after? }` — تصفية عهدة وبدء عدّ جديد؛ `balance_after` اختياري (افتراضي = المتبقي الحالي فيبقى معه؛ `0` = استلام الكل للصندوق؛ أكبر من المتبقي = إبقاء + تغذية إضافية)؛ مرفوض إن كان الرصيد سالباً |
 
 `spend` و`return` يرفضان إن المبلغ > الرصيد (`422`). `return` = رد/تسوية نقدية تخصم من الرصيد.
 
@@ -871,7 +872,7 @@ password: password
 |--------|------|------------------|
 | PUT | `/settings/operational` | `settings.update` — تشغيل يومي فقط |
 | PUT | `/integrator/tenant` | دور `super_admin` فقط |
-| GET/POST/PUT | `/expenses` · `/expenses/{id}` | `expenses.view` / `create` / `update` — صيانة ↔ `work_order_id` · عهدة `from_petty_cash`+`employee_id` |
+| GET/POST/PUT | `/expenses` · `/expenses/{id}` | `expenses.view` / `create` / `update` — صيانة ↔ `work_order_id` · عهدة `from_petty_cash`+`employee_id` · `GET` يعيد `summary` = كروت العهدة (`total_topup`/`total_spent`/`balance`) + `list_spent`/`count` لمجموع القائمة المفلترة + `employee_name`/`is_aggregated` لتوضيح تبع مين |
 | GET/POST | `/payroll` · `/payroll/draft` · `/payroll/{id}/approve` | `hr.salaries` / `hr.payroll_approve` |
 | GET/POST/DELETE | `/salary-advances` · `/salary-advances/{id}` | `hr.advances` — سلف الشهر تُخصم من المسودة |
 | POST | `/payroll/lines/{id}/payout` | صرف جزئي أو كامل بعد الاعتماد؛ المتبقي يُرحَّل |

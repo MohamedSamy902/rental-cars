@@ -686,9 +686,11 @@ class OperationsController extends Controller
         $data = $request->validate([
             'moved_on' => ['nullable', 'date'],
             'notes' => ['nullable', 'string', 'max:500'],
+            'balance_after' => ['nullable', 'integer', 'min:0'],
         ], [], [
             'moved_on' => 'تاريخ التصفية',
             'notes' => 'ملاحظات',
+            'balance_after' => 'الرصيد بعد التصفية',
         ]);
 
         try {
@@ -697,18 +699,32 @@ class OperationsController extends Controller
                 $request->user()?->id,
                 $data['moved_on'] ?? null,
                 $data['notes'] ?? null,
+                array_key_exists('balance_after', $data) ? (int) $data['balance_after'] : null,
             );
         } catch (DomainException $e) {
             return response()->json(['message' => $e->getMessage()], 422);
         }
 
-        $settled = (int) ($result['settled_amount'] ?? 0);
+        $returned = (int) ($result['settled_amount'] ?? 0);
+        $carried = (int) ($result['carried_amount'] ?? 0);
+        $topup = (int) ($result['topup_amount'] ?? 0);
+        $after = (int) ($result['balance_after'] ?? 0);
+
+        if ($topup > 0) {
+            $message = 'تم تصفية العهدة — الرصيد بعده '.$after.' (متبقي '.$carried.' + تغذية '.$topup.').';
+        } elseif ($returned > 0 && $carried > 0) {
+            $message = 'تم تصفية العهدة — استلام '.$returned.' وإبقاء '.$carried.' معه.';
+        } elseif ($returned > 0) {
+            $message = 'تم تصفية العهدة واستلام '.$returned.' — العدّ يبدأ من الصفر.';
+        } elseif ($carried > 0) {
+            $message = 'تم تصفية العهدة مع إبقاء المتبقي '.$carried.' معه — تبدأ فترة عدّ جديدة.';
+        } else {
+            $message = 'تم تصفية العهدة — العدّ يبدأ من الصفر.';
+        }
 
         return response()->json([
             'data' => $result,
-            'message' => $settled > 0
-                ? 'تم تصفية العهدة واستلام المتبقي '.$settled.' — العدّ يبدأ من الصفر.'
-                : 'تم تصفية العهدة — العدّ يبدأ من الصفر.',
+            'message' => $message,
         ]);
     }
 

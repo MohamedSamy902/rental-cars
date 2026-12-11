@@ -533,7 +533,7 @@ class MegaSeeder extends Seeder
             $pettyEmpId = $fromPetty ? (int) $pettyEmployees[$n % count($pettyEmployees)] : null;
             $amount = 50 + ($n % 20) * 35;
             $day = now()->subDays($n % 45)->toDateString();
-            Expense::query()->create([
+            $expense = Expense::query()->create([
                 'title' => ['غسيل أسطول', 'وقود', 'رسوم بوابة', 'صيانة طارئة', 'مستلزمات مكتب'][$n % 5].' #'.$n,
                 'category' => ['تشغيل', 'وقود', 'طريق', 'صيانة', 'إدارية'][$n % 5],
                 'amount' => $amount,
@@ -545,7 +545,26 @@ class MegaSeeder extends Seeder
                 'recorded_by' => $n % 2 === 0 ? $accountsId : $adminId,
                 'notes' => 'مصروف ميجا',
             ]);
-            // Movement is created in ReconcileSeedFinancialsSeeder so Demo/E2E stay untouched.
+            // مصروف من العهدة لازم يلاقيه حركة خصم مربوطة — بلا يتيم يلغبط الملخصات.
+            if ($fromPetty && $pettyEmpId) {
+                $account = PettyCashAccount::query()->where('employee_id', $pettyEmpId)->first();
+                if ($account && ! PettyCashMovement::query()->where('expense_id', $expense->id)->exists()) {
+                    $before = (int) $account->balance;
+                    PettyCashMovement::query()->create([
+                        'petty_cash_account_id' => $account->id,
+                        'type' => 'spend',
+                        'source_type' => 'expense',
+                        'expense_id' => $expense->id,
+                        'amount' => $amount,
+                        'balance_before' => $before,
+                        'balance_after' => $before - $amount,
+                        'moved_on' => $day,
+                        'performed_by' => $n % 2 === 0 ? $accountsId : $adminId,
+                        'notes' => 'خصم مصروف ميجا #'.$expense->id,
+                    ]);
+                    $account->update(['balance' => $before - $amount]);
+                }
+            }
         }
     }
 

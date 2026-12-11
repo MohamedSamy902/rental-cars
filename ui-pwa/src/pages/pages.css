@@ -703,3 +703,24 @@
 .rpm-link:hover {
   text-decoration: underline;
 }
+
+.rp-delta {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding-block: 4px;
+  padding-inline: 10px;
+  border-radius: 999px;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+}
+
+.rp-delta--match {
+  background: var(--success-soft);
+  color: var(--success-ink);
+}
+
+.rp-delta--gap {
+  background: var(--danger-soft, #fee2e2);
+  color: var(--danger-ink, #991b1b);
+}
