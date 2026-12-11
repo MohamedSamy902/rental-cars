@@ -244,7 +244,7 @@ return new class extends Migration
             $table->id();
             $table->foreignId('employee_id')->constrained()->cascadeOnDelete();
             $table->unsignedInteger('limit_amount');
-            $table->unsignedInteger('balance')->default(0);
+            $table->integer('balance')->default(0); // يسمح بالسالب بعد تصفية صفر ثم صرف (انظر هجرة 2026_12_11_220000)
             $table->boolean('is_active')->default(true);
             $table->timestamps();
         });
