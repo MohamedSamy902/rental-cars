@@ -25,6 +25,54 @@ class ExpenseService
         private readonly PettyCashPeriodService $periods,
     ) {}
 
+    /**
+     * صف مصروف مرآة لصرف عهدة موجود مسبقاً (صيانة/مخزون/حركة قديمة)
+     * بلا خصم عهدة وبلا قيد يومية جديد — الخصم والترحيل حصلا بالفعل.
+     *
+     * @param  array{
+     *   title: string,
+     *   amount: int,
+     *   spent_on: string,
+     *   employee_id: int,
+     *   category?: string,
+     *   vehicle_id?: int|null,
+     *   work_order_id?: int|null,
+     *   notes?: string|null,
+     *   recorded_by?: int|null
+     * }  $data
+     */
+    public function mirrorPettySpend(array $data, ?int $userId = null): Expense
+    {
+        $amount = (int) ($data['amount'] ?? 0);
+        if ($amount < 1) {
+            throw new DomainException('مبلغ المصروف يجب أن يكون أكبر من صفر.');
+        }
+        $employeeId = (int) ($data['employee_id'] ?? 0);
+        if ($employeeId < 1) {
+            throw new DomainException('موظف العهدة مطلوب لمرآة المصروف.');
+        }
+        $spentOn = CivilDate::toDateString($data['spent_on'] ?? null);
+        $recorderId = $data['recorded_by'] ?? $userId;
+        if (! $recorderId) {
+            $actor = $this->pettyCash->assertKnownActor($userId);
+            $recorderId = $actor->id;
+        }
+
+        return Expense::query()->create([
+            'title' => (string) ($data['title'] ?? 'صرف من العهدة'),
+            'category' => (string) ($data['category'] ?? 'تشغيل'),
+            'amount' => $amount,
+            'spent_on' => $spentOn,
+            'payment_method' => 'petty_cash',
+            'vehicle_id' => isset($data['vehicle_id']) && $data['vehicle_id'] ? (int) $data['vehicle_id'] : null,
+            'work_order_id' => isset($data['work_order_id']) && $data['work_order_id'] ? (int) $data['work_order_id'] : null,
+            'employee_id' => $employeeId,
+            'from_petty_cash' => true,
+            'recorded_by' => (int) $recorderId,
+            'notes' => $data['notes'] ?? null,
+        ]);
+    }
+
     public function create(array $data, ?int $userId = null, bool $canOverrideLockedPeriod = false): Expense
     {
         $actor = $this->pettyCash->assertKnownActor($userId);

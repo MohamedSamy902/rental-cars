@@ -6,6 +6,7 @@ use App\Models\InventoryBatch;
 use App\Models\InventoryItem;
 use App\Models\User;
 use App\Services\Accounting\AccountingService;
+use App\Services\Operations\ExpenseService;
 use App\Services\Operations\PettyCashService;
 use App\Support\PettyCashSpendGuard;
 use App\Support\SmartSearch;
@@ -18,6 +19,7 @@ class InventoryService
     public function __construct(
         private readonly AccountingService $accounting,
         private readonly PettyCashService $pettyCash,
+        private readonly ExpenseService $expenses,
     ) {}
 
     /**
@@ -167,6 +169,15 @@ class InventoryService
             if ($total > 0) {
                 $day = $batch->received_on?->toDateString() ?? now()->toDateString();
                 if ($fromPetty) {
+                    $expense = $this->expenses->mirrorPettySpend([
+                        'title' => 'شراء مخزون دفعة #'.$batch->id,
+                        'amount' => $total,
+                        'spent_on' => $day,
+                        'employee_id' => $employeeId,
+                        'category' => 'مخزون',
+                        'notes' => $batch->supplier ? ('مورد: '.$batch->supplier) : null,
+                        'recorded_by' => $userId,
+                    ], $userId);
                     $this->pettyCash->debit(
                         $employeeId,
                         $total,
@@ -174,7 +185,7 @@ class InventoryService
                         'شراء مخزون دفعة #'.$batch->id,
                         $userId,
                         'inventory_batch',
-                        null,
+                        $expense->id,
                         null,
                         'رصيد العهدة غير كافٍ لشراء المخزون.',
                     );

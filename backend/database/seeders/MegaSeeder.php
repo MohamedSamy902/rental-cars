@@ -248,9 +248,22 @@ class MegaSeeder extends Seeder
                     ]);
                     $spend = min(800, $limit);
                     if ($spend > 0) {
+                        $seedExpense = \App\Models\Expense::query()->create([
+                            'title' => 'صرف تشغيلي — ميجا',
+                            'category' => 'تشغيل',
+                            'amount' => $spend,
+                            'spent_on' => now()->subDays(4)->toDateString(),
+                            'payment_method' => 'petty_cash',
+                            'employee_id' => $emp->id,
+                            'from_petty_cash' => true,
+                            'recorded_by' => $adminId,
+                            'notes' => 'بذرة ميجا',
+                        ]);
                         PettyCashMovement::query()->create([
                             'petty_cash_account_id' => $petty->id,
                             'type' => 'spend',
+                            'source_type' => 'expense',
+                            'expense_id' => $seedExpense->id,
                             'amount' => $spend,
                             'moved_on' => now()->subDays(4)->toDateString(),
                             'performed_by' => $adminId,

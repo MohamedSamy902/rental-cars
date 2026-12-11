@@ -536,6 +536,7 @@ Query:
 | POST | `/petty-cash` | `{ employee_id, balance?, topup_amount?, moved_on?, notes? }` — لا يوجد حد أقصى (`limit_amount` يقبل للتوافق لكنه بلا أثر) |
 | POST | `/petty-cash/{account}/move` | `{ type: topup\|spend\|adjust\|return, amount, notes? }` |
 | CLI | `php artisan petty-cash:repair-expense-links` | `--dry-run` / `--apply` / `--debit-orphans` — توضيح مصروفات يتيمة بلا حركة خصم (ك٫١: إلغاء علم العهدة افتراضياً) |
+| CLI | `php artisan expenses:backfill-from-petty-spends` | `--dry-run` / `--apply` — مرآة صرف العهدة بلا `expense_id` كصفوف في `/expenses` (بلا خصم إضافي؛ يُشغَّل من post-deploy) |
 | POST | `/petty-cash/{account}/clearance` | `{ moved_on?, notes?, balance_after? }` — تصفية عهدة وبدء عدّ جديد؛ `balance_after` اختياري (افتراضي = المتبقي الحالي فيبقى معه؛ `0` = استلام الكل للصندوق؛ أكبر من المتبقي = إبقاء + تغذية إضافية)؛ مرفوض إن كان الرصيد سالباً |
 
 `spend` و`return` يرفضان إن المبلغ > الرصيد (`422`). `return` = رد/تسوية نقدية تخصم من الرصيد.
