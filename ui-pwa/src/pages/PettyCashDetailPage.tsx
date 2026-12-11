@@ -33,6 +33,9 @@ type Summary = {
   total_topup: number
   total_spent: number
   total_returned: number
+  lifetime_topup?: number
+  lifetime_spent?: number
+  lifetime_returned?: number
   balance: number
   current_balance?: number
   last_cleared_on?: string | null
@@ -541,11 +544,11 @@ export function PettyCashDetailPage() {
         <div className="pcd-sticky-summary" aria-label="ملخص ثابت لسجل العهدة">
           <div>
             <span>إجمالي العهدة المستلمة</span>
-            <strong className="pcd-amt--in">{formatMoney(summary.total_topup)}</strong>
+            <strong className="pcd-amt--in">{formatMoney(summary.lifetime_topup ?? summary.total_topup)}</strong>
           </div>
           <div>
             <span>إجمالي المصروف</span>
-            <strong className="pcd-amt--out">{formatMoney(summary.total_spent)}</strong>
+            <strong className="pcd-amt--out">{formatMoney(summary.lifetime_spent ?? summary.total_spent)}</strong>
           </div>
           <div>
             <span>الرصيد المتبقي</span>
@@ -647,6 +650,11 @@ export function PettyCashDetailPage() {
             حدّد «الرصيد بعده» بالمتبقي كما هو، أو زوّده لو هتديله فلوس إضافية في نفس الخطوة، أو صغّره/صفّره لو هتستلم جزء أو الكل للصندوق.
             {' '}السجل السابق يبقى للتدقيق بلا حذف.
           </p>
+          {Number(clearancePreview?.remaining ?? summary.current_balance ?? summary.balance ?? 0) < 0 ? (
+            <p className="pcd-clearance__plan" role="alert" style={{ color: 'var(--danger-ink, #991b1b)' }}>
+              الرصيد سالب حالياً — سُدِّ العجز (بتغذية أو تعديل) قبل التصفية. زر التأكيد معطّل لهذا السبب.
+            </p>
+          ) : null}
 
           <div className="pcd-clearance__kpis" aria-label="ملخص الفترة قبل التصفية">
             <div>

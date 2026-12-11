@@ -620,9 +620,13 @@ export function EmployeeExpensesReportPanel() {
                     <details key={period.id} className="rp-period-block" open={priorPeriods.length === 1}>
                       <summary className="rp-period-sep is-locked">
                         <div>
-                          <strong>{period.label}</strong>
-                          {period.cleared_on ? (
-                            <p className="muted" style={{ margin: 0 }}>تصفية {formatDate(period.cleared_on)}</p>
+                          <strong>
+                            {period.cleared_on
+                              ? `قبل تصفية ${formatDate(period.cleared_on)}`
+                              : (period.label || 'قبل التصفية')}
+                          </strong>
+                          {period.started_on ? (
+                            <p className="muted" style={{ margin: 0 }}>من {formatDate(period.started_on)}</p>
                           ) : null}
                         </div>
                         <div className="rp-period-sep__meta tabular-nums">

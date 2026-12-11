@@ -436,6 +436,30 @@ class PettyCashLedgerService
             }
         }
 
+        $lifetimeTopup = 0;
+        $lifetimeSpent = 0;
+        $lifetimeReturned = 0;
+        foreach ($visibleLedger as $row) {
+            $cat = (string) $row['category'];
+            $signed = (int) $row['signed_amount'];
+            $hasMovement = array_key_exists('movement_id', $row) && $row['movement_id'] !== null;
+            if ($cat === 'opening' || $cat === 'clearance') {
+                continue;
+            }
+            if (! $hasMovement) {
+                continue;
+            }
+            if ($cat === 'topup') {
+                $lifetimeTopup += abs($signed);
+            } elseif ($cat === 'reversal') {
+                $lifetimeSpent = max(0, $lifetimeSpent - abs($signed));
+            } elseif ($cat === 'settlement') {
+                $lifetimeReturned += abs($signed);
+            } else {
+                $lifetimeSpent += abs($signed);
+            }
+        }
+
         $totalTopup = 0;
         $totalSpent = 0;
         $totalReturned = 0;
@@ -501,6 +525,9 @@ class PettyCashLedgerService
                 'total_topup' => $totalTopup,
                 'total_spent' => $totalSpent,
                 'total_returned' => $totalReturned,
+                'lifetime_topup' => $lifetimeTopup,
+                'lifetime_spent' => $lifetimeSpent,
+                'lifetime_returned' => $lifetimeReturned,
                 'balance' => ($from !== null || $to !== null) ? $periodRemaining : $currentBalance,
                 'current_balance' => $currentBalance,
                 'last_cleared_on' => $lastClearedOn,

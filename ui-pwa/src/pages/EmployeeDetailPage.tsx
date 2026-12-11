@@ -696,12 +696,16 @@ export function EmployeeDetailPage() {
                   {activeReview.prior_periods!.map((period) => (
                     <article key={period.id} className="rpm-card">
                       <div className="rpm-card__row">
-                        <strong>{period.label}</strong>
+                        <strong>
+                          {period.cleared_on
+                            ? `قبل تصفية ${formatDate(period.cleared_on)}`
+                            : (period.label || 'قبل التصفية')}
+                        </strong>
                         <strong className="tabular-nums">{formatMoney(period.spend_total)}</strong>
                       </div>
                       <p className="muted" style={{ margin: 0 }}>
                         {period.spend_count} بند
-                        {period.cleared_on ? ` · تصفية ${formatDate(period.cleared_on)}` : ''}
+                        {period.cleared_on ? ` · أُقفلت في ${formatDate(period.cleared_on)}` : ''}
                       </p>
                     </article>
                   ))}
