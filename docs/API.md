@@ -300,7 +300,7 @@ Query شائع: `?per_page=50&page=1&search=...`
 
 أصل الرابط = `PUBLIC_APP_URL`، أو `APP_URL` إن لم يكن `localhost` / `127.0.0.1`. لا يُؤخذ من ترويسة الطلب. `type=customer` يبقى خلف `customers.view`.
 
-عند إنشاء عقد: **`payment_amount` مطلوب ≥ ١** ولا يتجاوز إجمالي الإيجار التقديري (أيام × السعر اليومي). لا تأجير بلا دفع. إن بقي رصيد تُرسل الواجهة `balance_due_on` (تاريخ تحصيل الباقي) إلزامياً. الـ API يقبل `balance_due_on` اختيارياً للتوافق. عند السداد الكامل يُمسح الحقل تلقائياً ويتوقف تنبيه الاستحقاق.
+عند إنشاء عقد: **`payment_amount` مطلوب ≥ ٠** (صفر مسموح — المتبقي كله على العميل) ولا يتجاوز إجمالي الإيجار التقديري. عند **صفر مدفوع** فـ`balance_due_on` إلزامي في الـAPI؛ عند دفعة جزئية (>0) الواجهة تلزم التاريخ والـAPI يقبله اختيارياً للتوافق. عند السداد الكامل يُمسح الحقل تلقائياً. التسليم والإقفال مسموحان والمتبقي لسه على العميل.
 
 ### `GET /public/vehicles/{id}/qr-card` (عام — بلا توكن)
 بطاقة الزائر بعد مسح QR: شركة (`name` · `tagline` · `phone` · `address` · لوجو عام إن وُجد · سوشيال) + `current_renter` (اسم/هاتف) عند عقد `active` فقط، وإلا `is_rented: false` بلا رسالة «غير مؤجرة». إن نقص الهاتف/العنوان في الإعدادات تُستخدم قيم `config/rpm.php` الاحتياطية. يتضمن `credit` (اسم المطوّر + واتساب). بلا أرقام قومية ولا مبالغ.
@@ -394,7 +394,7 @@ Query شائع: `?per_page=50&page=1&search=...`
   "notes": null
 }
 ```
-`payment_amount` مطلوب (≥ ١) ولا يتجاوز إجمالي العقد التقديري (`أيام × daily_rate + رسوم التسليم + رسوم أخرى − خصم`). صفر أو سالب أو أكبر من الإجمالي = 422.  
+`payment_amount` مطلوب (≥ ٠) ولا يتجاوز إجمالي العقد التقديري (`أيام × daily_rate + رسوم التسليم + رسوم أخرى − خصم`). سالب أو أكبر من الإجمالي = 422. **صفر** بدون `balance_due_on` = 422.  
 `include_vehicle_value_obligation` اختياري (افتراضي false). عند `true` يجب `vehicle_value_text` نص حر غير فارغ (≤ ٥٠٠) يُجمَّد على العقد ويظهر في العقد/الإقرار؛ عند `false` يختفي بند الثمن بالكامل من الطباعة.
 
 ### POST /contracts/{id}/vehicle-value
@@ -543,6 +543,7 @@ Query:
 | POST | `/petty-cash` | `{ employee_id, balance?, topup_amount?, moved_on?, notes? }` — لا يوجد حد أقصى (`limit_amount` يقبل للتوافق لكنه بلا أثر) |
 | POST | `/petty-cash/{account}/move` | `{ type: topup\|spend\|adjust\|return, amount, notes? }` |
 | CLI | `php artisan petty-cash:repair-expense-links` | `--dry-run` / `--apply` / `--debit-orphans` — توضيح مصروفات يتيمة بلا حركة خصم (ك٫١: إلغاء علم العهدة افتراضياً) |
+| CLI | `php artisan expenses:backfill-from-petty-spends` | `--dry-run` / `--apply` — مرآة صرف العهدة بلا `expense_id` كصفوف في `/expenses` (بلا خصم إضافي؛ يُشغَّل من post-deploy) |
 | POST | `/petty-cash/{account}/clearance` | `{ moved_on?, notes?, balance_after? }` — تصفية عهدة وبدء عدّ جديد؛ `balance_after` اختياري (افتراضي = المتبقي الحالي فيبقى معه؛ `0` = استلام الكل للصندوق؛ أكبر من المتبقي = إبقاء + تغذية إضافية)؛ مرفوض إن كان الرصيد سالباً |
 
 `spend` و`return` يرفضان إن المبلغ > الرصيد (`422`). `return` = رد/تسوية نقدية تخصم من الرصيد.

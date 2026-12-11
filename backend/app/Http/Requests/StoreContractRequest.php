@@ -110,7 +110,7 @@ class StoreContractRequest extends FormRequest
             'odometer' => ['nullable', 'integer', 'min:0'],
             'accessory_ids' => ['nullable', 'array'],
             'accessory_ids.*' => ['integer', 'exists:vehicle_accessories,id'],
-            'payment_amount' => ['required', 'integer', 'min:1'],
+            'payment_amount' => ['required', 'integer', 'min:0'],
             'payment_method' => ['nullable', 'string', 'in:cash,card,transfer'],
             'payment_reference' => ['nullable', 'string', 'max:100'],
             'payment_notes' => ['nullable', 'string', 'max:500'],
@@ -134,8 +134,8 @@ class StoreContractRequest extends FormRequest
                 return;
             }
             $paid = (int) $this->input('payment_amount', 0);
-            if ($paid < 1) {
-                $v->errors()->add('payment_amount', 'دفعة عند الإنشاء مطلوبة ولا يجوز أن تكون صفراً أو سالبة.');
+            if ($paid < 0) {
+                $v->errors()->add('payment_amount', 'دفعة عند الإنشاء لا يجوز أن تكون سالبة.');
 
                 return;
             }
@@ -220,6 +220,14 @@ class StoreContractRequest extends FormRequest
                     sprintf('مبلغ الدفعة لا يجوز أن يتجاوز إجمالي العقد التقديري (%d ج.م).', $total)
                 );
             }
+            // إنشاء بلا أي دفعة: المتبقي كله على العميل — تاريخ التحصيل مطلوب.
+            // الدفعة الجزئية (>0) تبقى متوافقة مع الاختبارات/الـAPI القديم؛ الواجهة تلزم التاريخ.
+            if ($total > 0 && $paid === 0 && ! $this->filled('balance_due_on')) {
+                $v->errors()->add(
+                    'balance_due_on',
+                    'حدد تاريخ تحصيل المتبقي على العميل (حتى لو لم يُدفع شيء عند الإنشاء).'
+                );
+            }
         });
     }
 
@@ -292,8 +300,8 @@ class StoreContractRequest extends FormRequest
             'delivery_service_fee.integer' => 'يجب أن يكون مبلغ خدمة التسليم والاستلام عدداً صحيحاً.',
             'delivery_service_fee.min' => 'لا يجوز أن يكون مبلغ خدمة التسليم والاستلام سالباً.',
             'delivery_service_notes.max' => 'ملاحظات التسليم لا تتجاوز 255 حرفاً.',
-            'payment_amount.required' => 'دفعة عند الإنشاء مطلوبة — لا تأجير بلا دفع.',
-            'payment_amount.min' => 'دفعة عند الإنشاء يجب أن تكون أكبر من صفر.',
+            'payment_amount.required' => 'أدخل مبلغ الدفعة عند الإنشاء (صفر مسموح والمتبقي على العميل).',
+            'payment_amount.min' => 'دفعة عند الإنشاء لا يجوز أن تكون سالبة.',
             'extended_from_contract_id.exists' => 'عقد التمديد السابق غير صالح.',
             'swapped_from_contract_id.exists' => 'عقد التبديل السابق غير صالح.',
         ];

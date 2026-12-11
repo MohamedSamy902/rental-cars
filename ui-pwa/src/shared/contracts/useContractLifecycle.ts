@@ -12,7 +12,8 @@ const emptyForm = {
   notes: '', damage_position: '', damage_description: '',
   damage_photo_path: '', deduct_amount: '', deduct_reason: '',
   payment_amount: '', payment_method: 'cash', balance_due_on: '',
-  remaining_collected: '1', remaining_payment_method: 'cash',
+  // افتراضي: المتبقي لسه على العميل — مش «استلمته» عشان ما يتسجّلش تحصيل بالغلط
+  remaining_collected: '0', remaining_payment_method: 'cash',
   surplus_action: 'refund', surplus_payment_method: 'cash',
 }
 
@@ -32,6 +33,9 @@ export function useContractLifecycle(onMutated?: () => void) {
       odometer_out: String(contract.vehicle?.odometer ?? contract.odometer_out ?? ''),
       odometer_in: String(contract.odometer_out ?? contract.vehicle?.odometer ?? ''),
       receipt_number: `R-${contract.number}`,
+      balance_due_on: contract.balance_due_on
+        ? String(contract.balance_due_on).slice(0, 10)
+        : '',
     })
     if (kind === 'swap' || kind === 'extend') {
       const v = await api<{ data: VehicleOption[] }>('/vehicles?per_page=100')
@@ -46,7 +50,7 @@ export function useContractLifecycle(onMutated?: () => void) {
     ) {
       try {
         const dossier = await api<{ data: Contract }>(`/contracts/${contract.id}`)
-        setSelected({
+        const merged = {
           ...contract,
           ...dossier.data,
           open_violations: dossier.data.open_violations ?? contract.open_violations ?? [],
@@ -57,7 +61,14 @@ export function useContractLifecycle(onMutated?: () => void) {
           open_violations_count: dossier.data.open_violations?.length
             ?? contract.open_violations_count
             ?? 0,
-        })
+        }
+        setSelected(merged)
+        if (merged.balance_due_on) {
+          setActionForm((prev) => ({
+            ...prev,
+            balance_due_on: prev.balance_due_on || String(merged.balance_due_on).slice(0, 10),
+          }))
+        }
       } catch {
         /* الشيت يعمل ببيانات القائمة إن وُجدت */
       }
@@ -164,8 +175,9 @@ export function useContractLifecycle(onMutated?: () => void) {
         hasManualExcessTotal: form.excess_km_amount !== '',
       })
       const owed = Math.max(0, expected - paid)
-      if (owed > 0 && form.remaining_collected !== '1' && !form.balance_due_on) {
-        toast.error('حدّد تاريخ تحصيل المتبقي إن لم تستلمه')
+      const dueOn = form.balance_due_on || selected.balance_due_on || ''
+      if (owed > 0 && form.remaining_collected !== '1' && !dueOn) {
+        toast.error('حدّد تاريخ تحصيل المتبقي — تقدر تستلم العربية والمتبقي يفضل على العميل')
         return
       }
     }
@@ -237,7 +249,7 @@ export function useContractLifecycle(onMutated?: () => void) {
               : undefined,
             balance_due_on: form.remaining_collected === '1'
               ? undefined
-              : (form.balance_due_on || undefined),
+              : (form.balance_due_on || selected?.balance_due_on || undefined),
             surplus_action: form.surplus_action === 'credit' ? 'credit' : 'refund',
             surplus_payment_method: form.surplus_action === 'credit'
               ? undefined

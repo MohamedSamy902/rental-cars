@@ -12,6 +12,7 @@ use App\Models\WorkOrderLine;
 use App\Services\Accounting\AccountingService;
 use App\Services\Fleet\VehicleAvailabilityService;
 use App\Services\Inventory\FifoConsumptionService;
+use App\Services\Operations\ExpenseService;
 use App\Services\Operations\PettyCashService;
 use App\Support\PettyCashSpendGuard;
 use Carbon\Carbon;
@@ -25,6 +26,7 @@ class WorkOrderService
         private readonly VehicleAvailabilityService $availability,
         private readonly AccountingService $accounting,
         private readonly PettyCashService $pettyCash,
+        private readonly ExpenseService $expenses,
     ) {}
 
     /**
@@ -257,6 +259,18 @@ class WorkOrderService
             throw new DomainException('مبلغ العهدة غير صالح.');
         }
 
+        $expense = $this->expenses->mirrorPettySpend([
+            'title' => $notes,
+            'amount' => $amount,
+            'spent_on' => $date,
+            'employee_id' => (int) $employeeId,
+            'category' => 'صيانة',
+            'vehicle_id' => $vehicleId,
+            'work_order_id' => $workOrderId,
+            'notes' => $workOrderLineId ? ('بند أمر شغل #'.$workOrderLineId) : null,
+            'recorded_by' => $userId,
+        ], $userId);
+
         $movement = $this->pettyCash->debit(
             (int) $employeeId,
             $amount,
@@ -264,7 +278,7 @@ class WorkOrderService
             $notes,
             $userId,
             'work_order',
-            null,
+            $expense->id,
             $workOrderId,
             null,
             true,
