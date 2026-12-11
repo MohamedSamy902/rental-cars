@@ -180,14 +180,14 @@ class WorkOrderController extends Controller
     }
 
     /**
-     * Work orders must fund from stock or petty cash with a non-zero amount.
+     * بنود الصيانة: مخزون، أو شراء من العهدة، أو بلا تكلفة (مبلغ صفر / فاضي).
      *
      * @param  list<array<string, mixed>>  $lines
      */
     private function assertFundedLines(array $lines): ?string
     {
         if ($lines === []) {
-            return 'أمر الصيانة يتطلب بند تمويل من المخزون أو العهدة.';
+            return 'أمر الصيانة يتطلب بنداً واحداً على الأقل (حتى لو بلا تكلفة).';
         }
 
         foreach ($lines as $line) {
@@ -206,17 +206,18 @@ class WorkOrderController extends Controller
                 $unit = (int) ($line['unit_price'] ?? 0);
                 $pettyAmount = (int) ($line['petty_cash_amount'] ?? 0);
                 $total = $pettyAmount > 0 ? $pettyAmount : ($unit * $qty);
-                if (! $fromPetty) {
-                    return 'أمر الصيانة يتطلب مصدر فلوس: مخزون أو عهدة.';
-                }
+                // بلا تكلفة: مسموح بدون عهدة وبدون رقم
                 if ($total < 1) {
-                    return 'مبلغ الصيانة من العهدة لازم يكون أكبر من صفر.';
+                    continue;
+                }
+                if (! $fromPetty) {
+                    return 'عند وجود مبلغ: مصدر الفلوس لازم يكون مخزون أو عهدة.';
                 }
 
                 continue;
             }
 
-            return 'أمر الصيانة يتطلب مصدر فلوس: مخزون أو عهدة.';
+            return 'مصدر البند غير صالح — مخزون أو شراء (عهدة/بلا تكلفة).';
         }
 
         return null;

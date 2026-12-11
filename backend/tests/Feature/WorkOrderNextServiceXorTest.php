@@ -110,7 +110,7 @@ class WorkOrderNextServiceXorTest extends TestCase
         ])->assertCreated();
     }
 
-    public function test_rejects_baseline_style_zero_purchase_without_funding(): void
+    public function test_allows_zero_cost_purchase_without_funding(): void
     {
         $this->postJson('/api/work-orders', [
             'vehicle_id' => $this->vehicle->id,
@@ -128,12 +128,16 @@ class WorkOrderNextServiceXorTest extends TestCase
                     'from_petty_cash' => false,
                 ],
             ],
-        ])->assertStatus(422);
+        ])->assertCreated();
 
         $this->assertSame(50, (int) InventoryItem::query()->findOrFail($this->stockItemId)->remainingQuantity());
+        $this->assertSame(
+            0,
+            (int) \App\Models\PettyCashMovement::query()->where('type', 'spend')->count()
+        );
     }
 
-    public function test_rejects_regular_work_order_without_funding_source_or_zero_amount(): void
+    public function test_allows_zero_cost_even_when_petty_flag_set(): void
     {
         $this->postJson('/api/work-orders', [
             'vehicle_id' => $this->vehicle->id,
@@ -147,7 +151,7 @@ class WorkOrderNextServiceXorTest extends TestCase
                 'unit_price' => 0,
                 'from_petty_cash' => false,
             ]],
-        ])->assertStatus(422);
+        ])->assertCreated();
 
         $this->postJson('/api/work-orders', [
             'vehicle_id' => $this->vehicle->id,
@@ -155,7 +159,7 @@ class WorkOrderNextServiceXorTest extends TestCase
             'puts_in_maintenance' => true,
             'next_service_on' => now()->addMonths(1)->toDateString(),
             'lines' => [[
-                'description' => 'زيت موتور',
+                'description' => 'فحص مجاني',
                 'part_source' => 'purchase',
                 'quantity' => 1,
                 'unit_price' => 0,
@@ -163,6 +167,11 @@ class WorkOrderNextServiceXorTest extends TestCase
                 'petty_cash_employee_id' => 1,
                 'petty_cash_amount' => 0,
             ]],
-        ])->assertStatus(422);
+        ])->assertCreated();
+
+        $this->assertSame(
+            0,
+            (int) \App\Models\PettyCashMovement::query()->where('type', 'spend')->count()
+        );
     }
 }

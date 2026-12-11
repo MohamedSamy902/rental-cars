@@ -54,7 +54,7 @@ const emptyForm = {
   quantity: '1',
   unit_price: '',
   opened_at: nowLocalDateTimeValue(),
-  funding: 'stock' as 'stock' | 'custody',
+  funding: 'stock' as 'stock' | 'custody' | 'none',
   employee_id: '',
   next_service_on: '',
   next_service_odometer: '',
@@ -200,17 +200,21 @@ export function WorkOrderSheet({ open, onClose, onSaved, vehicle, custodyEmploye
     if (!form.odometer) next.odometer = 'أدخل قراءة العداد.'
     if (!form.opened_at) next.opened_at = 'أدخل تاريخ ووقت الصيانة.'
     if (chosenLabels.length < 1) next.items = 'اختر بند صيانة واحداً على الأقل، أو أضف بنداً.'
-    if (!form.funding) next.funding = 'حدّد مصدر الفلوس: مخزون أو عهدة.'
+    if (!form.funding) next.funding = 'حدّد مصدر القطع: مخزون أو عهدة أو بلا تكلفة.'
     if (form.funding === 'stock') {
       if (!form.inventory_item_id) next.inventory_item_id = 'اختر صنف المخزون.'
       else if (!selectedItem) next.inventory_item_id = 'الصنف غير متاح أو نفد رصيده.'
     } else if (form.funding === 'custody') {
-      if (!canPickCustodyEmployee && !ownEmployeeId) {
-        next.employee_id = 'حسابك غير مرتبط بموظف — الصرف من العهدة يتم على عهدتك فقط.'
-      } else if (canPickCustodyEmployee && !form.employee_id) {
-        next.employee_id = 'اختر موظف العهدة.'
+      const amount = Number(form.unit_price || 0)
+      if (!Number.isFinite(amount) || amount < 0) {
+        next.unit_price = 'لا يجوز مبلغ سالب.'
+      } else if (amount > 0) {
+        if (!canPickCustodyEmployee && !ownEmployeeId) {
+          next.employee_id = 'حسابك غير مرتبط بموظف — الصرف من العهدة يتم على عهدتك فقط.'
+        } else if (canPickCustodyEmployee && !form.employee_id) {
+          next.employee_id = 'اختر موظف العهدة.'
+        }
       }
-      if (!form.unit_price || Number(form.unit_price) < 1) next.unit_price = 'المبلغ لازم يكون أكبر من صفر.'
     }
     if (!form.quantity || Number(form.quantity) < 1) next.quantity = 'الكمية يجب أن تكون ١ فأكثر.'
 
@@ -229,23 +233,26 @@ export function WorkOrderSheet({ open, onClose, onSaved, vehicle, custodyEmploye
 
   function buildLines(): LinePayload[] {
     const fromStock = form.funding === 'stock'
+    const free = form.funding === 'none'
     const inventoryItemId = Number(form.inventory_item_id)
     const joined = chosenLabels.join(' · ')
+    const unitPrice = fromStock ? undefined : Number(form.unit_price || 0)
+    const qty = Number(form.quantity || 1)
+    const pettyTotal = !fromStock && !free ? Math.max(0, Number(unitPrice || 0) * qty) : 0
+    const fromPetty = !fromStock && !free && pettyTotal > 0
     return [{
       description: joined,
       part_source: fromStock ? 'stock' : 'purchase',
       ...(fromStock && Number.isFinite(inventoryItemId) && inventoryItemId > 0
         ? { inventory_item_id: inventoryItemId }
         : {}),
-      quantity: Number(form.quantity || 1),
-      unit_price: fromStock ? undefined : Number(form.unit_price || 0),
-      from_petty_cash: !fromStock,
-      petty_cash_employee_id: !fromStock
+      quantity: qty,
+      unit_price: fromStock ? undefined : Number(unitPrice || 0),
+      from_petty_cash: fromPetty,
+      petty_cash_employee_id: fromPetty
         ? Number(canPickCustodyEmployee ? form.employee_id : ownEmployeeId)
         : undefined,
-      petty_cash_amount: !fromStock
-        ? Number(form.unit_price || 0) * Number(form.quantity || 1)
-        : undefined,
+      petty_cash_amount: fromPetty ? pettyTotal : undefined,
     }]
   }
 
@@ -396,10 +403,10 @@ export function WorkOrderSheet({ open, onClose, onSaved, vehicle, custodyEmploye
           label="مصدر التمويل / القطع"
           required
           error={fieldErrors.funding}
-          hint="إلزامي — مخزون أو عهدة (مش بدون فلوس)"
+          hint="مخزون · عهدة · أو بلا تكلفة (من غير رقم)"
           value={form.funding}
           onChange={(e) => {
-            const funding = e.target.value as 'stock' | 'custody'
+            const funding = e.target.value as 'stock' | 'custody' | 'none'
             if (funding === 'custody' && !canPickCustodyEmployee && !ownEmployeeId) {
               toast.error('حسابك غير مرتبط بموظف — الصرف من العهدة يتم على عهدتك فقط.')
               return
@@ -420,6 +427,7 @@ export function WorkOrderSheet({ open, onClose, onSaved, vehicle, custodyEmploye
           options={[
             { value: 'stock', label: 'من المخزون (سعر مسجّل تلقائياً)' },
             { value: 'custody', label: canPickCustodyEmployee ? 'شراء من عهدة موظف' : 'شراء من عهدتي' },
+            { value: 'none', label: 'بلا تكلفة (صفر / من غير رقم)' },
           ]}
         />
 
@@ -448,14 +456,13 @@ export function WorkOrderSheet({ open, onClose, onSaved, vehicle, custodyEmploye
               setFieldErrors((prev) => ({ ...prev, inventory_item_id: '' }))
             }}
           />
-        ) : (
+        ) : form.funding === 'custody' ? (
           <>
             {canPickCustodyEmployee ? (
               <SelectField
                 label="موظف العهدة"
-                required
                 error={fieldErrors.employee_id}
-                hint="للسوبر أدمن فقط — يُخصم من عهدة الموظف المختار."
+                hint="مطلوب فقط لو فيه مبلغ أكبر من صفر."
                 options={[
                   { value: '', label: 'اختر…' },
                   ...employees.map((e) => ({ value: String(e.id), label: e.name })),
@@ -471,15 +478,17 @@ export function WorkOrderSheet({ open, onClose, onSaved, vehicle, custodyEmploye
             ) : null}
             <MoneyField
               label="سعر شراء الوحدة"
-              required
               error={fieldErrors.unit_price}
               value={form.unit_price}
               onChange={(e) => {
                 setForm({ ...form, unit_price: e.target.value })
                 setFieldErrors((prev) => ({ ...prev, unit_price: '' }))
               }}
+              hint="اختياري — فاضي أو صفر = صيانة بلا تكلفة"
             />
           </>
+        ) : (
+          <p className="muted" style={{ margin: 0 }}>صيانة بلا خصم عهدة وبلا سحب من المخزون.</p>
         )}
 
         <NumberField
