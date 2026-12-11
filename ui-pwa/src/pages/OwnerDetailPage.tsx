@@ -44,6 +44,8 @@ type Payout = {
   id: number
   amount: number
   paid_on: string
+  for_month?: string | null
+  kind?: string | null
   payment_method: string
   notes?: string | null
   vehicle?: { id: number; code: string; plate: string } | null
@@ -166,17 +168,17 @@ export function OwnerDetailPage() {
     if (!owner) return
     setSaving(true)
     try {
-      await api(`/owners/${owner.id}/payouts`, {
+      const res = await api<{ message?: string; payouts?: Payout[] }>(`/owners/${owner.id}/payouts`, {
         method: 'POST',
         json: {
           amount: Number(payoutForm.amount),
-          paid_on: payoutForm.paid_on,
           payment_method: payoutForm.payment_method,
           vehicle_id: payoutForm.vehicle_id ? Number(payoutForm.vehicle_id) : null,
           notes: payoutForm.notes || null,
         },
       })
-      toast.success('تم تسجيل الصرف.')
+      const parts = (res.payouts || []).map((p) => `${formatMoney(p.amount)} → ${p.for_month || p.paid_on}`).join(' · ')
+      toast.success(parts ? `${res.message || 'تم تسجيل الصرف'} (${parts})` : (res.message || 'تم تسجيل الصرف.'))
       setPayoutOpen(false)
       await load()
     } catch (e) {
@@ -355,7 +357,9 @@ export function OwnerDetailPage() {
               <article key={p.id} className="rpm-card">
                 <div className="rpm-card__row" style={{ alignItems: 'center', gap: '0.5rem', flexWrap: 'wrap' }}>
                   <strong>{formatMoney(p.amount)}</strong>
-                  <span>{formatDate(p.paid_on)}</span>
+                  <span>{p.for_month ? `شهر ${p.for_month}` : formatDate(p.paid_on)}</span>
+                  {p.kind === 'settlement' ? <StatusPill status="ok" label="تصفية" /> : null}
+                  {p.kind === 'draw' ? <StatusPill status="warn" label="صرف الشهر" /> : null}
                   {canPayout ? (
                     <Button
                       size="sm"
@@ -394,9 +398,12 @@ export function OwnerDetailPage() {
       </Sheet>
 
       <Sheet open={payoutOpen} title="تسجيل صرف للمالك" onClose={() => setPayoutOpen(false)} footer={<><Button loading={saving} onClick={() => void onPayout()}>تأكيد الصرف</Button><Button variant="secondary" onClick={() => setPayoutOpen(false)}>إلغاء</Button></>}>
+        <p className="muted">
+          المتأخر الحالي {formatMoney(overdue)}. المبلغ يصفّي الشهور المكتملة الأقدم أولاً ويُسجَّل داخل شهر التصفية،
+          وأي زيادة تُحمَّل على الشهر الحالي. الدفع الجزئي يترك الشهر مفتوحاً بالمتبقي.
+        </p>
         <div className="rpm-form-grid">
           <MoneyField label="المبلغ" required value={payoutForm.amount} onChange={(e) => setPayoutForm({ ...payoutForm, amount: e.target.value })} />
-          <TextField label="تاريخ الصرف" type="date" required value={payoutForm.paid_on} onChange={(e) => setPayoutForm({ ...payoutForm, paid_on: e.target.value })} />
           <SelectField
             label="طريقة الدفع"
             value={payoutForm.payment_method}

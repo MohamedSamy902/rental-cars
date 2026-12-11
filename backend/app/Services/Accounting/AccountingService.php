@@ -3,7 +3,6 @@
 namespace App\Services\Accounting;
 
 use App\Models\Account;
-use App\Models\AuditLog;
 use App\Models\Contract;
 use App\Models\Customer;
 use App\Models\Deposit;
@@ -18,6 +17,7 @@ use App\Models\SalaryAdvance;
 use App\Models\Vehicle;
 use App\Services\Contracts\ContractLedgerMath;
 use App\Services\Contracts\ContractPricingService;
+use App\Support\DepositCurrency;
 use Carbon\Carbon;
 use Carbon\CarbonImmutable;
 use Carbon\CarbonInterface;
@@ -121,40 +121,18 @@ class AccountingService
         }
     }
 
+    /**
+     * إقفال الشهر المحاسبي ملغى — التصفية (رواتب/ملاك) تحتاج الكتابة على الشهر السابق.
+     * تبقى الدالة للتوافق مع المسارات القديمة ولا ترفض.
+     */
     public function assertMonthOpen(int $year, int $month): void
     {
-        $lock = MonthLock::query()->where(compact('year', 'month'))->first();
-        if ($lock && $lock->isLocked()) {
-            throw new DomainException(sprintf('الشهر %04d-%02d مقفل ولا يمكن تعديله.', $year, $month));
-        }
+        // no-op: month lock feature retired
     }
 
     public function lockMonth(int $year, int $month, ?int $userId = null): MonthLock
     {
-        $lock = MonthLock::query()->firstOrNew(compact('year', 'month'));
-        if ($lock->isLocked()) {
-            throw new DomainException('الشهر مقفل مسبقاً.');
-        }
-
-        return DB::transaction(function () use ($lock, $year, $month, $userId) {
-            $this->recognizeRentForMonth($year, $month, $userId);
-
-            $lock->fill([
-                'locked_by' => $userId,
-                'locked_at' => now(),
-                'reopen_reason' => null,
-            ])->save();
-
-            AuditLog::query()->create([
-                'user_id' => $userId,
-                'action' => 'month_locked',
-                'record_type' => MonthLock::class,
-                'record_id' => $lock->id,
-                'after' => compact('year', 'month'),
-            ]);
-
-            return $lock;
-        });
+        throw new DomainException('إقفال الشهر المحاسبي ملغى — تصفية الرواتب وملاك العربيات تتم على الشهر السابق من الشهر التالي.');
     }
 
     /**
@@ -251,7 +229,7 @@ class AccountingService
 
         return $this->pricing->periodRent(
             $days,
-            (string) ($contract->rent_basis ?? \App\Services\Contracts\ContractPricingService::BASIS_DAILY),
+            (string) ($contract->rent_basis ?? ContractPricingService::BASIS_DAILY),
             $dailyRate,
             $contract->frozen_half_monthly_rate !== null ? (int) $contract->frozen_half_monthly_rate : null,
             $contract->frozen_monthly_rate !== null ? (int) $contract->frozen_monthly_rate : null,
@@ -515,29 +493,7 @@ class AccountingService
 
     public function reopenMonth(int $year, int $month, string $reason, ?int $userId = null): MonthLock
     {
-        $lock = MonthLock::query()->where(compact('year', 'month'))->first();
-        if (! $lock || ! $lock->isLocked()) {
-            throw new DomainException('الشهر غير مقفل.');
-        }
-        if (trim($reason) === '') {
-            throw new DomainException('سبب إعادة الفتح إلزامي.');
-        }
-
-        $lock->fill([
-            'locked_at' => null,
-            'locked_by' => null,
-            'reopen_reason' => $reason,
-        ])->save();
-
-        AuditLog::query()->create([
-            'user_id' => $userId,
-            'action' => 'month_reopened',
-            'record_type' => MonthLock::class,
-            'record_id' => $lock->id,
-            'after' => ['year' => $year, 'month' => $month, 'reason' => $reason],
-        ]);
-
-        return $lock;
+        throw new DomainException('إقفال الشهر المحاسبي ملغى — لا حاجة لإعادة الفتح.');
     }
 
     /**
@@ -962,7 +918,7 @@ class AccountingService
     public function postDepositHold(Deposit $deposit, Contract $contract, ?int $userId = null, ?string $method = null): JournalEntry
     {
         $cash = $this->methods->cashAccountCode($method ?? (string) ($deposit->collection_method ?? 'cash'));
-        $currency = \App\Support\DepositCurrency::normalize($contract->frozen_deposit_currency ?? null);
+        $currency = DepositCurrency::normalize($contract->frozen_deposit_currency ?? null);
 
         return $this->postTransfer(
             'deposit_hold:'.$deposit->id,
@@ -1360,20 +1316,42 @@ class AccountingService
         $payrollByYm = [];
         foreach (
             PayrollPayout::query()
-                ->whereBetween('paid_on', [$rangeStart, $rangeEnd])
-                ->get(['paid_on', 'amount']) as $payout
+                ->where(function ($q) use ($rangeStart, $rangeEnd) {
+                    $q->whereBetween('for_month', [
+                        substr($rangeStart, 0, 7),
+                        substr($rangeEnd, 0, 7),
+                    ])->orWhere(function ($qq) use ($rangeStart, $rangeEnd) {
+                        $qq->whereNull('for_month')->whereBetween('paid_on', [$rangeStart, $rangeEnd]);
+                    });
+                })
+                ->get(['paid_on', 'for_month', 'amount']) as $payout
         ) {
-            $ym = CarbonImmutable::parse((string) $payout->paid_on, $tz)->format('Y-m');
+            $ym = $payout->for_month
+                ?: CarbonImmutable::parse((string) $payout->paid_on, $tz)->format('Y-m');
+            if ($ym < substr($rangeStart, 0, 7) || $ym > substr($rangeEnd, 0, 7)) {
+                continue;
+            }
             $payrollByYm[$ym] = ($payrollByYm[$ym] ?? 0) + (int) $payout->amount;
         }
 
         $ownersByYm = [];
         foreach (
             OwnerPayout::query()
-                ->whereBetween('paid_on', [$rangeStart, $rangeEnd])
-                ->get(['paid_on', 'amount']) as $ownerPay
+                ->where(function ($q) use ($rangeStart, $rangeEnd) {
+                    $q->whereBetween('for_month', [
+                        substr($rangeStart, 0, 7),
+                        substr($rangeEnd, 0, 7),
+                    ])->orWhere(function ($qq) use ($rangeStart, $rangeEnd) {
+                        $qq->whereNull('for_month')->whereBetween('paid_on', [$rangeStart, $rangeEnd]);
+                    });
+                })
+                ->get(['paid_on', 'for_month', 'amount']) as $ownerPay
         ) {
-            $ym = CarbonImmutable::parse((string) $ownerPay->paid_on, $tz)->format('Y-m');
+            $ym = $ownerPay->for_month
+                ?: CarbonImmutable::parse((string) $ownerPay->paid_on, $tz)->format('Y-m');
+            if ($ym < substr($rangeStart, 0, 7) || $ym > substr($rangeEnd, 0, 7)) {
+                continue;
+            }
             $ownersByYm[$ym] = ($ownersByYm[$ym] ?? 0) + (int) $ownerPay->amount;
         }
 

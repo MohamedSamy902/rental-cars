@@ -9,6 +9,7 @@ use App\Models\PayrollPayout;
 use App\Models\PayrollRun;
 use App\Models\SalaryAdvance;
 use App\Services\Accounting\AccountingService;
+use App\Services\Accounting\MonthSettlement;
 use Carbon\CarbonImmutable;
 use DomainException;
 use Illuminate\Database\Eloquent\Builder;
@@ -175,8 +176,9 @@ class PayrollService
     }
 
     /**
-     * Pay all or part of an approved line; the unpaid remainder becomes `carried_over`
-     * and is added to the employee's next payroll draft as `carried_in`.
+     * Pay an approved line. Amount up to the line remaining settles the run month
+     * (booked on that month's last civil day). Any excess becomes a salary advance
+     * on the current civil month. Partial settlement leaves the line open (carried_over).
      *
      * @param  array{amount: int, paid_on?: string|null, method?: string|null, notes?: string|null}  $data
      */
@@ -188,39 +190,79 @@ class PayrollService
         }
 
         $amount = (int) $data['amount'];
-        if ($amount <= 0 || $amount > $line->remaining()) {
-            throw new DomainException('المبلغ يتجاوز المتبقي المستحق لهذا الموظف.');
+        if ($amount <= 0) {
+            throw new DomainException('مبلغ الصرف غير صالح.');
         }
 
         if ($this->laterRuns($run)->where('status', 'approved')->exists()) {
             throw new DomainException('تم ترحيل المتبقي إلى كشف رواتب لاحق معتمد — اصرفه من هناك.');
         }
 
-        $paidOn = CarbonImmutable::parse($data['paid_on'] ?? now()->toDateString());
-        $this->accounting->assertMonthOpen((int) $paidOn->format('Y'), (int) $paidOn->format('n'));
+        $tz = config('app.timezone', 'Africa/Cairo');
+        $runYm = sprintf('%04d-%02d', (int) $run->year, (int) $run->month);
+        $currentYm = MonthSettlement::currentYearMonth($tz);
+        $remaining = $line->remaining();
+        $settle = min($amount, $remaining);
+        $excess = $amount - $settle;
+        $method = $data['method'] ?? 'cash';
+        $extraNotes = trim((string) ($data['notes'] ?? ''));
 
-        return DB::transaction(function () use ($line, $run, $amount, $paidOn, $data, $userId) {
-            $payout = PayrollPayout::query()->create([
-                'payroll_line_id' => $line->id,
-                'amount' => $amount,
-                'paid_on' => $paidOn->toDateString(),
-                'method' => $data['method'] ?? 'cash',
-                'paid_by' => $userId,
-                'notes' => $data['notes'] ?? null,
-            ]);
-            $this->accounting->postPayrollPayout($payout, $userId);
-            if ((int) $line->advances > 0) {
-                $this->accounting->postPayrollAdvanceApply(
-                    (int) $line->id,
-                    (int) $line->advances,
-                    $paidOn->toDateString(),
-                    $userId,
-                );
+        return DB::transaction(function () use (
+            $line, $run, $settle, $excess, $runYm, $currentYm, $tz, $method, $extraNotes, $userId, $amount
+        ) {
+            if ($settle > 0) {
+                $paidOn = MonthSettlement::monthEndDate($runYm, $tz);
+                $label = MonthSettlement::settlementLabel($runYm);
+                $notes = $extraNotes !== '' ? $label.' · '.$extraNotes : $label;
+
+                $payout = PayrollPayout::query()->create([
+                    'payroll_line_id' => $line->id,
+                    'amount' => $settle,
+                    'paid_on' => $paidOn,
+                    'for_month' => $runYm,
+                    'kind' => 'settlement',
+                    'method' => $method,
+                    'paid_by' => $userId,
+                    'notes' => $notes,
+                ]);
+                $this->accounting->postPayrollPayout($payout, $userId);
+                if ((int) $line->advances > 0) {
+                    $this->accounting->postPayrollAdvanceApply(
+                        (int) $line->id,
+                        (int) $line->advances,
+                        $paidOn,
+                        $userId,
+                    );
+                }
+
+                $line->paid_amount += $settle;
+                $line->carried_over = $line->remaining();
+                $line->save();
             }
 
-            $line->paid_amount += $amount;
-            $line->carried_over = $line->remaining();
-            $line->save();
+            if ($excess > 0) {
+                // الزيادة على الشهر الحالي = سلفة تُخصم من كشف الراتب (تبع الراتب).
+                $advanceOn = MonthSettlement::monthEndDate($currentYm, $tz);
+                $curRun = PayrollRun::query()
+                    ->where('year', (int) substr($currentYm, 0, 4))
+                    ->where('month', (int) substr($currentYm, 5, 2))
+                    ->first();
+                if ($curRun?->status === 'approved') {
+                    $advanceOn = CarbonImmutable::parse($currentYm.'-01', $tz)
+                        ->addMonth()
+                        ->startOfMonth()
+                        ->toDateString();
+                }
+                $this->recordAdvance([
+                    'employee_id' => (int) $line->employee_id,
+                    'amount' => $excess,
+                    'advanced_on' => $advanceOn,
+                    'method' => $method,
+                    'notes' => MonthSettlement::drawLabel(substr($advanceOn, 0, 7))
+                        .($extraNotes !== '' ? ' · '.$extraNotes : '')
+                        .' · زيادة عن تصفية '.$runYm,
+                ], $userId);
+            }
 
             $nextDraft = $this->laterRuns($run)->where('status', 'draft')->get();
             foreach ($nextDraft as $draft) {
@@ -238,6 +280,9 @@ class PayrollService
                 'record_id' => $line->id,
                 'after' => [
                     'amount' => $amount,
+                    'settled' => $settle,
+                    'excess_advance' => $excess,
+                    'for_month' => $runYm,
                     'paid_amount' => $line->paid_amount,
                     'carried_over' => $line->carried_over,
                 ],

@@ -11,6 +11,7 @@ use App\Models\Vehicle;
 use App\Models\VehicleOwner;
 use App\Services\Fleet\VehicleOwnerService;
 use App\Support\PaginationInput;
+use App\Support\SmartSearch;
 use DomainException;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
@@ -24,7 +25,7 @@ class VehicleOwnerController extends Controller
         $q = VehicleOwner::query()->withCount('vehicles')->latest('id');
         $canViewNid = (bool) $request->user()?->hasPermission('sensitive.view_national_id');
         if ($search = $request->string('search')->toString()) {
-            \App\Support\SmartSearch::constrain($q, ['full_name', 'phone', 'national_id'], $search);
+            SmartSearch::constrain($q, ['full_name', 'phone', 'national_id'], $search);
         }
         if ($request->boolean('active_only', false)) {
             $q->where('is_active', true);
@@ -161,17 +162,21 @@ class VehicleOwnerController extends Controller
         ]);
 
         try {
-            $row = $this->owners->payout($owner, $data, $request->user()?->id);
+            $rows = $this->owners->payout($owner, $data, $request->user()?->id);
         } catch (DomainException $e) {
             return response()->json(['message' => $e->getMessage()], 422);
         }
 
         $balance = $this->owners->balance($owner);
+        $message = count($rows) > 1
+            ? 'تم تسجيل الصرف وتوزيعه على الشهور (تصفية السابق ثم الزيادة على الحالي).'
+            : 'تم تسجيل صرف للمالك.';
 
         return response()->json([
-            'data' => $row,
+            'data' => $rows[0] ?? null,
+            'payouts' => $rows,
             'balance' => $balance,
-            'message' => 'تم تسجيل صرف للمالك.',
+            'message' => $message,
         ], 201);
     }
 

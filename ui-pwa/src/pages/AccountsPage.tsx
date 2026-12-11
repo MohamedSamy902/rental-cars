@@ -1,12 +1,11 @@
 import { useEffect, useMemo, useState } from 'react'
 import { Link, useNavigate } from 'react-router-dom'
 import { api, type ApiError } from '@/shared/api/client'
-import { useAuth } from '@/shared/auth/AuthContext'
 import { todayCivilIso } from '@/shared/lib/dates'
 import { formatMoney, formatDate, formatDateTime } from '@/shared/lib/format'
 import {
-  PageHeader, MetricCardGrid, Button, StatusPill, useToast,
-  SkeletonBlock, ErrorState, TextField, Sheet, DateField,
+  PageHeader, MetricCardGrid, Button, StatusPill,
+  SkeletonBlock, ErrorState, DateField,
   IconCash, IconLandmark, IconWallet,
 } from '@/shared/ui'
 import './pages.css'
@@ -67,22 +66,13 @@ function monthKey(m: MonthRow) {
 }
 
 export function AccountsPage() {
-  const toast = useToast()
   const navigate = useNavigate()
-  const { can } = useAuth()
-  /** موقّت: أعد تفعيل أزرار إقفال الشهر بضبط VITE_MONTH_LOCK_UI=1 */
-  const monthLockUi = import.meta.env.VITE_MONTH_LOCK_UI === '1'
-  const canLock = can('accounting.lock_month')
-  const canReopen = can('accounting.reopen_month')
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState('')
   const [months, setMonths] = useState<MonthRow[]>([])
   const [accounts, setAccounts] = useState<Account[]>([])
   const [payments, setPayments] = useState<Payment[]>([])
   const [totals, setTotals] = useState({ payments_in: 0, payments_out: 0 })
-  const [reopen, setReopen] = useState<MonthRow | null>(null)
-  const [reason, setReason] = useState('')
-  const [saving, setSaving] = useState(false)
   const [cashDate, setCashDate] = useState(todayCivilIso())
   const [daily, setDaily] = useState<DailyCash | null>(null)
   const [dailyLoading, setDailyLoading] = useState(true)
@@ -149,35 +139,6 @@ export function AccountsPage() {
 
   useEffect(() => { void load() }, [])
   useEffect(() => { void loadDaily(cashDate) }, [cashDate])
-
-  async function lockMonth(m: MonthRow) {
-    try {
-      await api('/accounting/lock-month', { method: 'POST', json: { year: m.year, month: m.month } })
-      toast.success(`أُقفل ${m.label}`)
-      await load()
-    } catch (e) {
-      toast.error((e as ApiError).message)
-    }
-  }
-
-  async function reopenMonth() {
-    if (!reopen) return
-    setSaving(true)
-    try {
-      await api('/accounting/reopen-month', {
-        method: 'POST',
-        json: { year: reopen.year, month: reopen.month, reason },
-      })
-      toast.success(`أُعيد فتح ${reopen.label}`)
-      setReopen(null)
-      setReason('')
-      await load()
-    } catch (e) {
-      toast.error((e as ApiError).message)
-    } finally {
-      setSaving(false)
-    }
-  }
 
   if (loading) return <SkeletonBlock rows={8} />
   if (error) return <ErrorState title="تعذّر تحميل الحسابات" description={error} />
@@ -371,12 +332,6 @@ export function AccountsPage() {
                   <Button size="sm" variant="primary" onClick={() => navigate(`/accounts/months/${monthKey(m)}`)}>
                     دفتر الشهر
                   </Button>
-                  {monthLockUi && !m.locked && canLock ? (
-                    <Button size="sm" variant="danger" onClick={() => void lockMonth(m)}>إقفال</Button>
-                  ) : null}
-                  {monthLockUi && m.locked && canReopen ? (
-                    <Button size="sm" variant="secondary" onClick={() => setReopen(m)}>إعادة فتح</Button>
-                  ) : null}
                 </div>
               </article>
               )
@@ -463,25 +418,6 @@ export function AccountsPage() {
         ) : null}
       </section>
 
-      <Sheet
-        open={!!reopen}
-        title={reopen ? `إعادة فتح ${reopen.label}` : ''}
-        onClose={() => setReopen(null)}
-        footer={
-          <>
-            <Button loading={saving} onClick={() => void reopenMonth()}>تأكيد</Button>
-            <Button variant="secondary" onClick={() => setReopen(null)}>إلغاء</Button>
-          </>
-        }
-      >
-        <TextField
-          label="سبب إعادة الفتح"
-          required
-          value={reason}
-          onChange={(e) => setReason(e.target.value)}
-          hint="إلزامي ويُسجَّل في سجل التعديلات"
-        />
-      </Sheet>
     </div>
   )
 }

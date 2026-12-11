@@ -11,8 +11,8 @@ class OwnerPayout extends Model
     use SoftDeletes;
 
     protected $fillable = [
-        'owner_id', 'vehicle_id', 'amount', 'paid_on', 'payment_method', 'notes',
-        'journal_entry_id', 'recorded_by',
+        'owner_id', 'vehicle_id', 'amount', 'paid_on', 'for_month', 'kind',
+        'payment_method', 'notes', 'journal_entry_id', 'recorded_by',
     ];
 
     protected function casts(): array

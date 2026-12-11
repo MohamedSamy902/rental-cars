@@ -54,13 +54,18 @@ class PayrollAdvancePayoutTest extends TestCase
 
         $this->postJson("/api/payroll/{$run['id']}/approve")->assertOk();
 
-        $this->postJson("/api/payroll/lines/{$lineId}/payout", ['amount' => 9000, 'paid_on' => '2026-08-30'])
-            ->assertStatus(422);
-
-        $this->postJson("/api/payroll/lines/{$lineId}/payout", ['amount' => 6000, 'paid_on' => '2026-08-30'])
+        $this->postJson("/api/payroll/lines/{$lineId}/payout", ['amount' => 6000])
             ->assertOk()
             ->assertJsonPath('data.paid_amount', 6000)
             ->assertJsonPath('data.carried_over', 2500);
+
+        $this->assertDatabaseHas('payroll_payouts', [
+            'payroll_line_id' => $lineId,
+            'amount' => 6000,
+            'for_month' => '2026-08',
+            'paid_on' => '2026-08-31',
+            'kind' => 'settlement',
+        ]);
 
         $this->postJson('/api/payroll/draft', ['year' => 2026, 'month' => 9])
             ->assertCreated()
@@ -69,8 +74,32 @@ class PayrollAdvancePayoutTest extends TestCase
             ->assertJsonPath('data.lines.0.net_amount', 12500)
             ->assertJsonPath('data.total_amount', 12500);
 
-        $this->assertDatabaseHas('payroll_payouts', ['payroll_line_id' => $lineId, 'amount' => 6000]);
         $this->assertDatabaseHas('audit_logs', ['action' => 'payroll_payout', 'record_id' => $lineId]);
+    }
+
+    public function test_payroll_excess_becomes_current_month_advance(): void
+    {
+        $run = $this->postJson('/api/payroll/draft', ['year' => 2026, 'month' => 8])
+            ->assertCreated()
+            ->json('data');
+        $lineId = $run['lines'][0]['id'];
+        $this->postJson("/api/payroll/{$run['id']}/approve")->assertOk();
+
+        $this->postJson("/api/payroll/lines/{$lineId}/payout", ['amount' => 12000])
+            ->assertOk()
+            ->assertJsonPath('data.paid_amount', 10000)
+            ->assertJsonPath('data.carried_over', 0);
+
+        $this->assertDatabaseHas('payroll_payouts', [
+            'payroll_line_id' => $lineId,
+            'amount' => 10000,
+            'for_month' => '2026-08',
+            'kind' => 'settlement',
+        ]);
+        $this->assertDatabaseHas('salary_advances', [
+            'employee_id' => $this->employee->id,
+            'amount' => 2000,
+        ]);
     }
 
     public function test_advance_on_draft_month_recalculates_line_and_guards_limits(): void

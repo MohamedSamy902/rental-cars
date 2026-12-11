@@ -96,17 +96,8 @@ class AccountingMonthLedgerTest extends TestCase
         $this->assertSame('أضرار', $ledger['fees'][0]['kind']);
         $this->assertSame([], $ledger['audit']);
 
-        $this->postJson('/api/accounting/lock-month', compact('year', 'month'))->assertOk();
-        $this->postJson('/api/accounting/reopen-month', ['year' => $year, 'month' => $month, 'reason' => 'تصحيح قيد'])->assertOk();
-
-        $this->getJson("/api/accounting/months/{$year}/{$month}")
-            ->assertOk()
-            ->assertJsonPath('data.lock.locked', false)
-            ->assertJsonPath('data.lock.reopen_reason', 'تصحيح قيد')
-            ->assertJsonCount(2, 'data.audit')
-            ->assertJsonPath('data.audit.0.action', 'month_reopened')
-            ->assertJsonPath('data.audit.0.reason', 'تصحيح قيد')
-            ->assertJsonPath('data.audit.1.user', 'مدير الحسابات');
+        $this->postJson('/api/accounting/lock-month', compact('year', 'month'))->assertStatus(422);
+        $this->postJson('/api/accounting/reopen-month', ['year' => $year, 'month' => $month, 'reason' => 'تصحيح قيد'])->assertStatus(422);
 
         $this->getJson("/api/contracts/{$id}")
             ->assertOk()

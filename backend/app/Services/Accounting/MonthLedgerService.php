@@ -87,15 +87,25 @@ class MonthLedgerService
         $paymentsIn = $payments->where('direction', 'in')->map($mapPayment)->values();
         $clientPayouts = $payments->where('direction', 'out')->map($mapPayment)->values();
 
+        $ym = sprintf('%04d-%02d', $year, $month);
         $payroll = PayrollPayout::query()
             ->with('line.employee:id,name')
-            ->whereDate('paid_on', '>=', $dateRange[0])
-            ->whereDate('paid_on', '<=', $dateRange[1])
+            ->where(function ($q) use ($ym, $dateRange) {
+                $q->where('for_month', $ym)
+                    ->orWhere(function ($qq) use ($dateRange) {
+                        $qq->whereNull('for_month')
+                            ->whereDate('paid_on', '>=', $dateRange[0])
+                            ->whereDate('paid_on', '<=', $dateRange[1]);
+                    });
+            })
             ->orderBy('paid_on')
             ->get()
             ->map(fn (PayrollPayout $p) => [
                 'id' => $p->id,
                 'date' => $p->paid_on?->toDateString(),
+                'for_month' => $p->for_month ?: $ym,
+                'kind' => $p->kind,
+                'notes' => $p->notes,
                 'employee' => $p->line?->employee?->name,
                 'method' => $p->method,
                 'amount' => (int) $p->amount,
@@ -103,13 +113,21 @@ class MonthLedgerService
 
         $ownerPayouts = OwnerPayout::query()
             ->with(['owner:id,full_name', 'vehicle:id,brand,model,plate'])
-            ->whereDate('paid_on', '>=', $dateRange[0])
-            ->whereDate('paid_on', '<=', $dateRange[1])
+            ->where(function ($q) use ($ym, $dateRange) {
+                $q->where('for_month', $ym)
+                    ->orWhere(function ($qq) use ($dateRange) {
+                        $qq->whereNull('for_month')
+                            ->whereDate('paid_on', '>=', $dateRange[0])
+                            ->whereDate('paid_on', '<=', $dateRange[1]);
+                    });
+            })
             ->orderBy('paid_on')
             ->get()
             ->map(fn (OwnerPayout $p) => [
                 'id' => $p->id,
                 'date' => $p->paid_on?->toDateString(),
+                'for_month' => $p->for_month ?: $ym,
+                'kind' => $p->kind,
                 'customer' => $p->owner?->full_name,
                 'vehicle' => $p->vehicle
                     ? trim("{$p->vehicle->brand} {$p->vehicle->model} · {$p->vehicle->plate}")

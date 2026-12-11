@@ -115,10 +115,8 @@ class AccountingIntegrityGuardTest extends TestCase
             'discount' => 0,
         ]);
 
-        $this->accounting->lockMonth(2026, 5);
-
         $this->expectException(\DomainException::class);
-        $this->accounting->recognizeRentForMonth(2026, 5);
+        $this->accounting->lockMonth(2026, 5);
     }
 
     public function test_petty_cash_store_posts_custody_journal(): void
