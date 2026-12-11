@@ -6,6 +6,7 @@ use App\Http\Controllers\Controller;
 use App\Models\Expense;
 use App\Models\PettyCashAccount;
 use App\Services\Operations\ExpenseService;
+use App\Services\Operations\PettyCashPeriodService;
 use App\Services\Operations\PettyCashService;
 use App\Support\PaginationInput;
 use App\Support\PettyCashSpendGuard;
@@ -19,6 +20,7 @@ class ExpenseController extends Controller
     public function __construct(
         private readonly ExpenseService $service,
         private readonly PettyCashService $pettyCash,
+        private readonly PettyCashPeriodService $periods,
     ) {}
 
     public function index(Request $request): JsonResponse
@@ -82,6 +84,7 @@ class ExpenseController extends Controller
             $arr['recorded_by_name'] = $e->recorder?->displayName();
             $arr['employee_name'] = $e->employee?->name;
             $arr['scope'] = $e->vehicle_id ? 'vehicle' : 'general';
+            $arr['period_locked'] = $this->periods->isExpenseInLockedPeriod($e);
 
             return $arr;
         })->values();
@@ -156,9 +159,13 @@ class ExpenseController extends Controller
     public function store(Request $request): JsonResponse
     {
         $data = $this->validated($request);
+        $canOverride = (bool) (
+            $request->user()?->hasPermission('expenses.update_locked_period')
+            || PettyCashSpendGuard::canBrowseEmployeeDirectory($request->user())
+        );
 
         try {
-            $row = $this->service->create($data, $request->user()?->id);
+            $row = $this->service->create($data, $request->user()?->id, $canOverride);
         } catch (DomainException $e) {
             return response()->json(['message' => $e->getMessage()], 422);
         }
@@ -169,9 +176,13 @@ class ExpenseController extends Controller
     public function update(Request $request, Expense $expense): JsonResponse
     {
         $data = $this->validated($request);
+        $canOverride = (bool) (
+            $request->user()?->hasPermission('expenses.update_locked_period')
+            || PettyCashSpendGuard::canBrowseEmployeeDirectory($request->user())
+        );
 
         try {
-            $row = $this->service->update($expense, $data, $request->user()?->id);
+            $row = $this->service->update($expense, $data, $request->user()?->id, $canOverride);
         } catch (DomainException $e) {
             return response()->json(['message' => $e->getMessage()], 422);
         }

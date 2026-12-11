@@ -38,6 +38,8 @@ type Summary = {
   last_cleared_on?: string | null
   is_active: boolean
   ledger_count: number
+  movements_after_clearance?: number
+  spent_after_clearance?: number
 }
 
 type LedgerRow = {
@@ -536,6 +538,28 @@ export function PettyCashDetailPage() {
           <h3>سجل حركات العهدة الكامل</h3>
           <span className="muted">{summary.ledger_count} حركة</span>
         </div>
+        <div className="pcd-sticky-summary" aria-label="ملخص ثابت لسجل العهدة">
+          <div>
+            <span>إجمالي العهدة المستلمة</span>
+            <strong className="pcd-amt--in">{formatMoney(summary.total_topup)}</strong>
+          </div>
+          <div>
+            <span>إجمالي المصروف</span>
+            <strong className="pcd-amt--out">{formatMoney(summary.total_spent)}</strong>
+          </div>
+          <div>
+            <span>الرصيد المتبقي</span>
+            <strong>{formatMoney(summary.current_balance ?? summary.balance)}</strong>
+          </div>
+          <div>
+            <span>آخر تصفية</span>
+            <strong>{summary.last_cleared_on ? formatDate(summary.last_cleared_on) : '—'}</strong>
+          </div>
+          <div>
+            <span>حركات بعد آخر تصفية</span>
+            <strong>{summary.movements_after_clearance ?? summary.ledger_count}</strong>
+          </div>
+        </div>
         <div className="rpm-form-grid" style={{ marginBlockEnd: '0.75rem' }}>
           <DateField label="من تاريخ" value={dateFrom} onChange={(e) => setDateFrom(e.target.value)} />
           <DateField label="إلى تاريخ" value={dateTo} onChange={(e) => setDateTo(e.target.value)} />
@@ -706,7 +730,7 @@ export function PettyCashDetailPage() {
                     disabled={clearancePreviewLoading}
                     onClick={() => setClearance({ ...clearance, balance_after: '0' })}
                   >
-                    استلام الكل للصندوق
+                    تصفية ورصيده يبقى صفر
                   </Button>
                 </div>
                 {desiredOk ? (

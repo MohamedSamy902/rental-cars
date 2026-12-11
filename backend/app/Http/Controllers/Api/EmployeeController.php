@@ -10,6 +10,8 @@ use App\Models\PettyCashAccount;
 use App\Models\SalaryAdvance;
 use App\Models\User;
 use App\Services\Hr\EmployeeMergeService;
+use App\Services\Operations\PettyCashLedgerService;
+use App\Services\Operations\PettyCashPeriodService;
 use App\Support\EmployeeName;
 use App\Support\PaginationInput;
 use App\Support\PettyCashSpendGuard;
@@ -22,6 +24,8 @@ class EmployeeController extends Controller
 {
     public function __construct(
         private readonly EmployeeMergeService $mergeService,
+        private readonly PettyCashLedgerService $ledger,
+        private readonly PettyCashPeriodService $periods,
     ) {}
 
     public function index(Request $request): JsonResponse
@@ -118,7 +122,18 @@ class EmployeeController extends Controller
         if (! $this->canSeeSalary($request)) {
             $employee->makeHidden(['base_salary']);
             $advances = [];
+        }
+        if (! $this->canSeeCustody($request)) {
             $petty = null;
+        }
+
+        $custodyReview = null;
+        if ($petty) {
+            $dossier = $this->ledger->dossier(
+                $petty,
+                (bool) $request->user()?->hasPermission('contracts.view'),
+            );
+            $custodyReview = $this->periods->employeeCustodyReview($petty, $dossier);
         }
 
         return response()->json([
@@ -144,8 +159,31 @@ class EmployeeController extends Controller
                 'advances' => $advances,
                 'assignments' => $assignments,
                 'petty_cash' => $petty,
+                'custody_review' => $custodyReview,
                 'payroll_history' => $payrollHistory,
             ],
+        ]);
+    }
+
+    public function custodyReview(Request $request, Employee $employee): JsonResponse
+    {
+        if (! $this->canSeeCustody($request)) {
+            return response()->json(['message' => 'ليس لديك صلاحية مراجعة العهدة.'], 403);
+        }
+
+        $petty = PettyCashAccount::query()->where('employee_id', $employee->id)->first();
+        if (! $petty) {
+            return response()->json(['message' => 'لا توجد عهدة نقدية لهذا الموظف.'], 404);
+        }
+
+        $claimed = $request->filled('claimed_spent') ? $request->integer('claimed_spent') : null;
+        $dossier = $this->ledger->dossier(
+            $petty,
+            (bool) $request->user()?->hasPermission('contracts.view'),
+        );
+
+        return response()->json([
+            'data' => $this->periods->employeeCustodyReview($petty, $dossier, $claimed),
         ]);
     }
 
@@ -254,5 +292,20 @@ class EmployeeController extends Controller
         $user = $request->user();
 
         return (bool) ($user?->hasPermission('sensitive.view_salaries') || $user?->hasPermission('hr.salaries'));
+    }
+
+    private function canSeeCustody(Request $request): bool
+    {
+        $user = $request->user();
+
+        return (bool) (
+            $user?->hasPermission('petty_cash.view')
+            || $user?->hasPermission('petty_cash.manage')
+            || $user?->hasPermission('hr.custody')
+            || $user?->hasPermission('expenses.view')
+            || $user?->hasPermission('reports.view')
+            || PettyCashSpendGuard::canBrowseEmployeeDirectory($user)
+            || $this->canSeeSalary($request)
+        );
     }
 }

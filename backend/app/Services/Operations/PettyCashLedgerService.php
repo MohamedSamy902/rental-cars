@@ -11,6 +11,10 @@ use App\Support\MaintenanceContractLabel;
 
 class PettyCashLedgerService
 {
+    public function __construct(
+        private readonly PettyCashPeriodService $periods,
+    ) {}
+
     /**
      * Full custody dossier: KPIs + chronological ledger with running balance,
      * actor attribution, source tracing, and optional date range filter.
@@ -483,6 +487,10 @@ class PettyCashLedgerService
             ? ($openingBeforePeriod + $openingInPeriod)
             : ($lastClearedOn !== null ? 0 : $opening);
 
+        $ledgerNewestFirst = array_reverse($visibleLedger);
+        $periods = $this->periods->buildPeriods($ledgerNewestFirst);
+        $openPeriod = $periods[0] ?? null;
+
         return [
             'account' => $account,
             'summary' => [
@@ -498,8 +506,11 @@ class PettyCashLedgerService
                 'last_cleared_on' => $lastClearedOn,
                 'is_active' => (bool) $account->is_active,
                 'ledger_count' => count($visibleLedger),
+                'movements_after_clearance' => (int) ($openPeriod['items_count'] ?? 0),
+                'spent_after_clearance' => (int) ($openPeriod['spend_total'] ?? 0),
             ],
-            'ledger' => array_reverse($visibleLedger), // newest first while preserving exact chronological running balance
+            'ledger' => $ledgerNewestFirst, // newest first while preserving exact chronological running balance
+            'periods' => $periods,
             'movements' => $movements->sortByDesc('id')->values(),
             'linked_expenses' => $expenses->sortByDesc('id')->values(),
             'linked_work_orders' => $workOrderLines->sortByDesc('id')->values(),

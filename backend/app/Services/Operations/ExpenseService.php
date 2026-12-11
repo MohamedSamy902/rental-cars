@@ -22,9 +22,10 @@ class ExpenseService
         private readonly AccountingService $accounting,
         private readonly PaymentMethodNormalizer $methods,
         private readonly PettyCashService $pettyCash,
+        private readonly PettyCashPeriodService $periods,
     ) {}
 
-    public function create(array $data, ?int $userId = null): Expense
+    public function create(array $data, ?int $userId = null, bool $canOverrideLockedPeriod = false): Expense
     {
         $actor = $this->pettyCash->assertKnownActor($userId);
         $spentOn = CivilDate::toDateString($data['spent_on'] ?? null);
@@ -37,6 +38,9 @@ class ExpenseService
         $this->assertCategoryLinks($normalized);
 
         [$fromPetty, $employeeId] = $this->resolvePettyCashPolicy($normalized, $actor);
+        if ($fromPetty && $employeeId) {
+            $this->assertNewExpenseNotInLockedPeriod((int) $employeeId, $spentOn, $canOverrideLockedPeriod);
+        }
 
         return DB::transaction(function () use ($normalized, $actor, $spentOn, $fromPetty, $employeeId) {
             $amount = (int) $normalized['amount'];
@@ -108,7 +112,7 @@ class ExpenseService
     /**
      * @param  array<string, mixed>  $data
      */
-    public function update(Expense $expense, array $data, ?int $userId = null): Expense
+    public function update(Expense $expense, array $data, ?int $userId = null, bool $canOverrideLockedPeriod = false): Expense
     {
         $actor = $this->pettyCash->assertKnownActor($userId);
         $spentOn = CivilDate::toDateString($data['spent_on'] ?? $expense->spent_on?->toDateString());
@@ -124,8 +128,13 @@ class ExpenseService
         $this->assertCategoryLinks($normalized);
 
         [$fromPetty, $employeeId] = $this->resolvePettyCashPolicy($normalized, $actor);
+        $wasLocked = $this->periods->isExpenseInLockedPeriod($expense);
+        $this->periods->assertExpenseEditable($expense, $actor, $canOverrideLockedPeriod);
+        if ($fromPetty && $employeeId) {
+            $this->assertNewExpenseNotInLockedPeriod((int) $employeeId, $spentOn, $canOverrideLockedPeriod);
+        }
 
-        return DB::transaction(function () use ($expense, $normalized, $actor, $spentOn, $fromPetty, $employeeId) {
+        return DB::transaction(function () use ($expense, $normalized, $actor, $spentOn, $fromPetty, $employeeId, $wasLocked, $canOverrideLockedPeriod) {
             $locked = Expense::query()->whereKey($expense->id)->lockForUpdate()->firstOrFail();
 
             $before = [
@@ -179,7 +188,7 @@ class ExpenseService
 
             AuditLog::query()->create([
                 'user_id' => $actor->id,
-                'action' => 'expense_updated',
+                'action' => $wasLocked && $canOverrideLockedPeriod ? 'expense_updated_locked_period' : 'expense_updated',
                 'record_type' => Expense::class,
                 'record_id' => $fresh->id,
                 'before' => $before,
@@ -195,6 +204,7 @@ class ExpenseService
                     'employee_id' => $fresh->employee_id,
                     'payment_method' => $fresh->payment_method,
                     'notes' => $fresh->notes,
+                    'locked_period_override' => $wasLocked && $canOverrideLockedPeriod,
                 ],
             ]);
 
@@ -207,6 +217,24 @@ class ExpenseService
                 'recorder.employee:id,name',
             ]);
         });
+    }
+
+    private function assertNewExpenseNotInLockedPeriod(int $employeeId, string $spentOn, bool $canOverride): void
+    {
+        $account = \App\Models\PettyCashAccount::query()->where('employee_id', $employeeId)->first();
+        if (! $account) {
+            return;
+        }
+        $last = $this->periods->lastClearance($account);
+        if (! $last) {
+            return;
+        }
+        $clearedOn = $last->moved_on?->toDateString();
+        if ($clearedOn && $spentOn <= $clearedOn && ! $canOverride) {
+            throw new DomainException(
+                'لا يمكن تسجيل/تعديل مصروف بتاريخ في فترة تصفية مقفولة (آخر تصفية '.$clearedOn.'). استخدم تاريخاً بعد التصفية أو صلاحية تعديل الفترة المقفولة.'
+            );
+        }
     }
 
     /**

@@ -60,6 +60,22 @@ type AuditRow = {
   created_at?: string | null
 }
 
+type LedgerPeriod = {
+  id: string
+  status: 'open' | 'locked' | string
+  locked: boolean
+  cleared_on?: string | null
+  started_on?: string | null
+  label: string
+  total_topup: number
+  total_spent: number
+  total_returned: number
+  items_count: number
+  spend_count: number
+  spend_total: number
+  items: DetailRecord[]
+}
+
 type SelectedEmployeeReport = {
   employee: {
     id: number
@@ -81,6 +97,7 @@ type SelectedEmployeeReport = {
     records_count: number
   }
   records: DetailRecord[]
+  periods?: LedgerPeriod[]
   audit_logs: AuditRow[]
 }
 
@@ -197,6 +214,7 @@ export function EmployeeExpensesReportPanel() {
   const [dateTo, setDateTo] = useState('')
   const [dateChip, setDateChip] = useState('all')
   const [search, setSearch] = useState('')
+  const [periodTab, setPeriodTab] = useState<'current' | 'prior'>('current')
 
   useEffect(() => {
     if (canBrowseEmployees) return
@@ -204,6 +222,10 @@ export function EmployeeExpensesReportPanel() {
     const own = user?.employee_id ? String(user.employee_id) : ''
     setEmployeeId(own)
   }, [canBrowseEmployees, user?.employee_id])
+
+  useEffect(() => {
+    setPeriodTab('current')
+  }, [employeeId])
 
   const load = useCallback(async () => {
     setLoading(true)
@@ -236,6 +258,10 @@ export function EmployeeExpensesReportPanel() {
     [data?.employees],
   )
 
+  const periods = data?.selected?.periods || []
+  const currentPeriod = periods.find((p) => p.status === 'open') || periods[0] || null
+  const priorPeriods = periods.filter((p) => p.status === 'locked')
+
   const filteredRecords = useMemo(() => {
     const records = data?.selected?.records || []
     const q = search.trim().toLowerCase()
@@ -253,6 +279,23 @@ export function EmployeeExpensesReportPanel() {
       return hay.includes(q)
     })
   }, [data?.selected?.records, search])
+
+  function filterPeriodItems(items: DetailRecord[]) {
+    const q = search.trim().toLowerCase()
+    if (!q) return items
+    return items.filter((r) => {
+      const hay = [
+        r.label,
+        r.source_label,
+        r.performed_by_name,
+        r.notes,
+        r.vehicle?.plate,
+        r.vehicle?.label,
+        String(r.amount),
+      ].filter(Boolean).join(' ').toLowerCase()
+      return hay.includes(q)
+    })
+  }
 
   const recordColumns: DataColumn<DetailRecord>[] = useMemo(() => [
     {
@@ -528,7 +571,7 @@ export function EmployeeExpensesReportPanel() {
 
           <section className="rpm-panel">
             <div className="rpm-panel__head">
-              <h3>تفصيل كل العمليات (يشمل العمليات الصغيرة ومصدرها ومن سجّلها)</h3>
+              <h3>مراجعة المصاريف حسب فترات التصفية</h3>
               <span className="rp-chip tabular-nums">{formatNumber(filteredRecords.length)} سجل</span>
             </div>
             <div className="rp-section__body" style={{ marginBlockStart: '0.75rem' }}>
@@ -536,19 +579,71 @@ export function EmployeeExpensesReportPanel() {
                 search={search}
                 onSearchChange={setSearch}
                 placeholder="ابحث بالمبلغ (مثلاً 10) أو البيان أو المصدر أو من سجّل…"
-                chips={[]}
-                activeChip=""
-                onChipChange={() => undefined}
+                chips={[
+                  { id: 'current', label: `بعد آخر تصفية${currentPeriod ? ` (${formatNumber(currentPeriod.items_count)})` : ''}` },
+                  { id: 'prior', label: `قبل التصفية${priorPeriods.length ? ` (${formatNumber(priorPeriods.length)})` : ''}` },
+                ]}
+                activeChip={periodTab}
+                onChipChange={(id) => setPeriodTab(id === 'prior' ? 'prior' : 'current')}
               />
-              <DataTable
-                label={`عمليات ${selected.employee.name}`}
-                rows={filteredRecords}
-                columns={recordColumns}
-                rowKey={(r) => r.id}
-                rowLabel={(r) => r.label}
-                emptyTitle="لا عمليات في الفترة المحددة"
-                emptyDescription="جرّب توسيع نطاق التاريخ لعرض كل حركات العهدة والمصروفات."
-              />
+
+              {periodTab === 'current' ? (
+                <div className="rp-period-block">
+                  <div className="rp-period-sep" role="separator">
+                    <div>
+                      <strong>{currentPeriod?.label || 'بعد آخر تصفية'}</strong>
+                      {currentPeriod?.started_on ? (
+                        <p className="muted" style={{ margin: 0 }}>من {formatDate(currentPeriod.started_on)}</p>
+                      ) : null}
+                    </div>
+                    <div className="rp-period-sep__meta tabular-nums">
+                      <span>{formatNumber(currentPeriod?.spend_count ?? 0)} بند</span>
+                      <span>مجموع البنود {formatMoney(currentPeriod?.spend_total ?? 0)}</span>
+                      <span>حركات {formatNumber(currentPeriod?.items_count ?? 0)}</span>
+                    </div>
+                  </div>
+                  <DataTable
+                    label={`مصاريف بعد آخر تصفية · ${selected.employee.name}`}
+                    rows={filterPeriodItems(currentPeriod?.items || [])}
+                    columns={recordColumns}
+                    rowKey={(r) => r.id}
+                    rowLabel={(r) => r.label}
+                    emptyTitle="لا مصاريف بعد آخر تصفية"
+                    emptyDescription="أي مصروف جديد يظهر هنا في الفترة المفتوحة."
+                  />
+                </div>
+              ) : priorPeriods.length === 0 ? (
+                <EmptyState title="لا توجد فترات قبل التصفية" description="أول تصفية ستقفل الفترة الحالية وتظهر هنا." />
+              ) : (
+                <div className="rp-period-block">
+                  {priorPeriods.map((period) => (
+                    <details key={period.id} className="rp-period-block" open={priorPeriods.length === 1}>
+                      <summary className="rp-period-sep is-locked">
+                        <div>
+                          <strong>{period.label}</strong>
+                          {period.cleared_on ? (
+                            <p className="muted" style={{ margin: 0 }}>تصفية {formatDate(period.cleared_on)}</p>
+                          ) : null}
+                        </div>
+                        <div className="rp-period-sep__meta tabular-nums">
+                          <span>{formatNumber(period.spend_count)} بند</span>
+                          <span>مجموع {formatMoney(period.spend_total)}</span>
+                          <span>حركات {formatNumber(period.items_count)}</span>
+                        </div>
+                      </summary>
+                      <DataTable
+                        label={period.label}
+                        rows={filterPeriodItems(period.items || [])}
+                        columns={recordColumns}
+                        rowKey={(r) => r.id}
+                        rowLabel={(r) => r.label}
+                        emptyTitle="لا بنود في هذه الفترة"
+                        emptyDescription=""
+                      />
+                    </details>
+                  ))}
+                </div>
+              )}
             </div>
           </section>
 
