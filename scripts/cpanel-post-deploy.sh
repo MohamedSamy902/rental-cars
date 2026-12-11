@@ -99,6 +99,11 @@ echo "==> تسوية نسب شهور الملاك والرواتب"
 "$PHP_BIN" artisan accounting:remediate-month-settlement --payroll --apply --force \
   2>/dev/null || echo "تنبيه: accounting:remediate-month-settlement تُخطّي أو غير متاح بعد"
 
+# إثبات إيجار للشهور المفتوحة — idempotent (ك٫١ · لا يُستدعى من مسارات القراءة).
+echo "==> مزامنة إثبات الإيجار rent_recog"
+"$PHP_BIN" artisan accounting:sync-rent-recognition \
+  2>/dev/null || echo "تنبيه: accounting:sync-rent-recognition تُخطّي أو غير متاح بعد"
+
 "$PHP_BIN" artisan config:cache
 "$PHP_BIN" artisan route:cache
 "$PHP_BIN" artisan view:cache 2>/dev/null || true
