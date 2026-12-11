@@ -51,6 +51,7 @@
 .exp-clearance-pill--open {
   background: color-mix(in srgb, var(--success-soft, #dcfce7) 80%, transparent);
   color: var(--success-ink, #166534);
+  border: 1px solid color-mix(in srgb, var(--success-ink, #166534) 25%, transparent);
 }
 
 .exp-clearance-pill--settled {

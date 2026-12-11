@@ -76,13 +76,14 @@
   flex-direction: column;
   align-items: flex-start;
   gap: 2px;
-  max-width: 100%;
+  max-width: 12.5rem;
   padding-block: 4px;
   padding-inline: 10px;
   border-radius: 999px;
-  font-size: 0.78rem;
+  font-size: 0.75rem;
   font-weight: 700;
   line-height: 1.25;
+  white-space: normal;
 }
 
 .pcd-clearance-pill__date {
