@@ -297,6 +297,99 @@
   font-variant-numeric: tabular-nums;
 }
 
+/* Monthly summary cards */
+.vd-month-summaries {
+  display: grid;
+  gap: 0.75rem;
+}
+
+.vd-month-card {
+  display: grid;
+  gap: 0.75rem;
+  width: 100%;
+  text-align: start;
+  padding: 1rem 1.05rem;
+  border-radius: 18px;
+  border: 1px solid var(--border);
+  background: var(--surface);
+  box-shadow: var(--shadow-sm);
+  cursor: pointer;
+  transition: border-color var(--motion) var(--ease), transform var(--motion) var(--ease), box-shadow var(--motion) var(--ease);
+}
+
+.vd-month-card:hover,
+.vd-month-card:focus-visible {
+  border-color: color-mix(in srgb, var(--brand) 45%, var(--border));
+  box-shadow: var(--shadow-md);
+  outline: none;
+}
+
+.vd-month-card.is-current {
+  border-color: color-mix(in srgb, var(--brand) 55%, var(--border));
+  background: color-mix(in srgb, var(--brand) 6%, var(--surface));
+}
+
+.vd-month-card__head {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 0.75rem;
+}
+
+.vd-month-card__head strong {
+  font-size: 1.05rem;
+  font-weight: 800;
+}
+
+.vd-month-card__grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 0.65rem 0.85rem;
+}
+
+.vd-month-card__grid > div {
+  display: grid;
+  gap: 0.15rem;
+  min-width: 0;
+}
+
+.vd-month-card__grid span {
+  font-size: 0.75rem;
+  color: var(--text-muted);
+  font-weight: 600;
+}
+
+.vd-month-card__grid b {
+  font-family: var(--font-display);
+  font-size: 1.05rem;
+  font-weight: 800;
+}
+
+.vd-month-card__grid b.is-pos { color: var(--success, #0f766e); }
+.vd-month-card__grid b.is-neg { color: var(--danger, #b91c1c); }
+
+.vd-month-detail {
+  display: grid;
+  gap: 1.15rem;
+}
+
+.vd-month-detail__section {
+  display: grid;
+  gap: 0.55rem;
+}
+
+.vd-month-detail__section h3 {
+  margin: 0;
+  font-size: 0.95rem;
+  font-weight: 800;
+}
+
+@media (min-width: 720px) {
+  .vd-month-summaries {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+
 /* KPI strip */
 .vd-kpis {
   display: grid;

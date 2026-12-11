@@ -11,7 +11,7 @@ import { formatDate, formatMoney, formatNumber } from '@/shared/lib/format'
 import { shareVehicleWhatsApp, shareVehicleWhatsAppError } from '@/shared/lib/shareVehicleWhatsApp'
 import { useQueryTab } from '@/shared/lib/useQueryTab'
 import {
-  Button, BackNavButton, StatusPill, Sheet, AttentionDot,
+  Button, BackNavButton, StatusPill, Sheet, AttentionDot, MetricCardGrid,
   TextField, NumberField, SelectField, TextAreaField, SwitchField, MediaUpload, MultiImageUpload, AuthMediaImage,
   DateField, MediaLightbox, useMediaLightbox,
   useToast, SkeletonBlock, ErrorState, QrCode, PhoneActions,
@@ -98,6 +98,57 @@ type Vehicle = {
 
 type ChartPoint = { month: string; amount: number; count?: number }
 type StatusSlice = { status: string; label: string; count: number }
+
+type MonthSummaryDetail = {
+  contracts: Array<{
+    id: number
+    number: string
+    status: string
+    customer?: string | null
+    days_in_month: number
+    rent_share: number
+    starts_at?: string | null
+    ends_at?: string | null
+  }>
+  work_orders: Array<{
+    id: number
+    status: string
+    opened_on?: string | null
+    closed_on?: string | null
+    parts_cost: number
+    labor_cost: number
+    amount: number
+    workshop?: string | null
+  }>
+  expenses: Array<{
+    id: number
+    title: string
+    category?: string | null
+    amount: number
+    spent_on?: string | null
+    payment_method?: string | null
+  }>
+}
+
+type MonthSummary = {
+  year: number
+  month: number
+  year_month: string
+  label: string
+  is_current?: boolean
+  rented_days: number
+  rent_revenue: number
+  fees_revenue: number
+  revenue: number
+  maintenance: number
+  expenses: number
+  profit: number | null
+  money_hidden?: boolean
+  contracts_count: number
+  work_orders_count: number
+  expenses_count: number
+  details?: MonthSummaryDetail
+}
 
 type CustodyAgreement = {
   id: number
@@ -350,6 +401,8 @@ export function VehicleDetailPage() {
   const canUpdateVehicle = can('vehicles.update')
 
   const [dossier, setDossier] = useState<Dossier | null>(null)
+  const [monthSummaries, setMonthSummaries] = useState<MonthSummary[]>([])
+  const [openMonth, setOpenMonth] = useState<MonthSummary | null>(null)
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState('')
   const [tab, setTab] = useQueryTab<TabId>({ allowed: VEHICLE_DETAIL_TABS, defaultValue: 'overview' })
@@ -535,8 +588,12 @@ export function VehicleDetailPage() {
     setLoading(true)
     setError('')
     try {
-      const res = await api<{ data: Dossier }>(`/vehicles/${vehicleId}/dossier`)
+      const [res, monthly] = await Promise.all([
+        api<{ data: Dossier }>(`/vehicles/${vehicleId}/dossier`),
+        api<{ data: { months: MonthSummary[] } }>(`/vehicles/${vehicleId}/monthly-summary`).catch(() => null),
+      ])
       setDossier(res.data)
+      setMonthSummaries(monthly?.data?.months || [])
       void loadCustodyAgreements(vehicleId)
     } catch (e) {
       setError((e as ApiError).message)
@@ -876,6 +933,51 @@ export function VehicleDetailPage() {
       {estimatedKm != null ? (
         <p className="vd-note">العداد التقديري أثناء التأجير: {formatNumber(estimatedKm)} كم</p>
       ) : null}
+    </section>
+  )
+
+  const monthlySummaryPanel = (
+    <section className="vd-panel" key="monthly-summary">
+      <div className="vd-panel__head">
+        <h2>الملخص الشهري</h2>
+        <p>أيام الإيجار · الإيجار · الصيانة · الربح — اضغط الشهر للتفاصيل</p>
+      </div>
+      {monthSummaries.length === 0 ? (
+        <Empty>لا ملخص شهري بعد</Empty>
+      ) : (
+        <div className="vd-month-summaries">
+          {monthSummaries.map((m) => {
+            const profit = m.profit
+            const profitTone = m.money_hidden || profit == null
+              ? undefined
+              : profit >= 0 ? 'success' as const : 'danger' as const
+            return (
+              <button
+                key={m.year_month}
+                type="button"
+                className={`vd-month-card${m.is_current ? ' is-current' : ''}`}
+                onClick={() => setOpenMonth(m)}
+              >
+                <header className="vd-month-card__head">
+                  <strong>{m.label}</strong>
+                  <span className="muted">{m.is_current ? 'الشهر الحالي' : 'تفاصيل'}</span>
+                </header>
+                <div className="vd-month-card__grid">
+                  <div><span>أيام الإيجار</span><b className="tabular-nums">{formatNumber(m.rented_days)}</b></div>
+                  <div><span>فلوس الإيجار</span><b className="tabular-nums">{m.money_hidden ? '—' : formatMoney(m.revenue)}</b></div>
+                  <div><span>الصيانات</span><b className="tabular-nums">{formatMoney(m.maintenance)}</b></div>
+                  <div>
+                    <span>الربح</span>
+                    <b className={`tabular-nums${profitTone === 'danger' ? ' is-neg' : profitTone === 'success' ? ' is-pos' : ''}`}>
+                      {m.money_hidden || profit == null ? '—' : formatMoney(profit)}
+                    </b>
+                  </div>
+                </div>
+              </button>
+            )
+          })}
+        </div>
+      )}
     </section>
   )
 
@@ -1718,6 +1820,7 @@ export function VehicleDetailPage() {
 
   const overviewCombined = (
     <>
+      {monthlySummaryPanel}
       {chartsPanel}
       {overviewPanel}
     </>
@@ -1876,6 +1979,99 @@ export function VehicleDetailPage() {
       <div className="vd-print-all">
         {chartsPanel}{overviewPanel}{accessoriesPanel}{assetsPanel}{bookingsPanel}{maintenancePanel}{expensesPanel}{docsPanel}{ownerPanel}
       </div>
+
+      <Sheet
+        open={!!openMonth}
+        title={openMonth ? `ملخص ${openMonth.label}` : 'ملخص الشهر'}
+        onClose={() => setOpenMonth(null)}
+        footer={<Button variant="secondary" onClick={() => setOpenMonth(null)}>إغلاق</Button>}
+      >
+        {openMonth ? (
+          <div className="vd-month-detail">
+            <MetricCardGrid
+              label={`مؤشرات ${openMonth.label}`}
+              mobile="wrap"
+              items={[
+                { id: 'days', label: 'أيام الإيجار', value: openMonth.rented_days, format: 'number' },
+                { id: 'rent', label: 'فلوس الإيجار', value: openMonth.money_hidden ? '—' : openMonth.revenue, format: openMonth.money_hidden ? undefined : 'money' },
+                { id: 'maint', label: 'الصيانات', value: openMonth.maintenance, format: 'money', tone: 'warning' },
+                {
+                  id: 'profit',
+                  label: 'الربح',
+                  value: openMonth.money_hidden || openMonth.profit == null ? '—' : openMonth.profit,
+                  format: openMonth.money_hidden || openMonth.profit == null ? undefined : 'money',
+                  tone: openMonth.profit == null || openMonth.money_hidden
+                    ? 'default'
+                    : openMonth.profit >= 0 ? 'success' : 'danger',
+                },
+                { id: 'exp', label: 'مصروفات أخرى', value: openMonth.expenses, format: 'money' },
+                { id: 'fees', label: 'رسوم', value: openMonth.money_hidden ? '—' : openMonth.fees_revenue, format: openMonth.money_hidden ? undefined : 'money' },
+              ]}
+            />
+
+            <div className="vd-month-detail__section">
+              <h3>العقود في الشهر ({openMonth.contracts_count})</h3>
+              {(openMonth.details?.contracts || []).length === 0 ? <Empty>لا عقود</Empty> : (
+                <div className="rpm-card-list">
+                  {openMonth.details!.contracts.map((c) => (
+                    <article key={c.id} className="rpm-card">
+                      <div className="rpm-card__row">
+                        <strong>{c.number}</strong>
+                        <span className="tabular-nums">{formatNumber(c.days_in_month)} يوم</span>
+                      </div>
+                      <p className="muted">
+                        {c.customer || 'عميل'} · {shortDate(c.starts_at)} → {shortDate(c.ends_at)}
+                        {!openMonth.money_hidden ? ` · حصة إيجار ${formatMoney(c.rent_share)}` : ''}
+                      </p>
+                      <div className="rpm-card__actions">
+                        <Button size="sm" variant="secondary" onClick={() => navigate(`/contracts/${c.id}`)}>فتح العقد</Button>
+                      </div>
+                    </article>
+                  ))}
+                </div>
+              )}
+            </div>
+
+            <div className="vd-month-detail__section">
+              <h3>الصيانات ({openMonth.work_orders_count})</h3>
+              {(openMonth.details?.work_orders || []).length === 0 ? <Empty>لا أوامر شغل</Empty> : (
+                <div className="rpm-card-list">
+                  {openMonth.details!.work_orders.map((w) => (
+                    <article key={w.id} className="rpm-card">
+                      <div className="rpm-card__row">
+                        <strong>أمر #{w.id}</strong>
+                        <span className="tabular-nums">{formatMoney(w.amount)}</span>
+                      </div>
+                      <p className="muted">
+                        {w.status} · {shortDate(w.closed_on || w.opened_on)}
+                        {w.workshop ? ` · ${w.workshop}` : ''}
+                        {` · قطع ${formatMoney(w.parts_cost)} · عمالة ${formatMoney(w.labor_cost)}`}
+                      </p>
+                    </article>
+                  ))}
+                </div>
+              )}
+            </div>
+
+            <div className="vd-month-detail__section">
+              <h3>مصروفات أخرى ({openMonth.expenses_count})</h3>
+              {(openMonth.details?.expenses || []).length === 0 ? <Empty>لا مصروفات</Empty> : (
+                <div className="rpm-card-list">
+                  {openMonth.details!.expenses.map((e) => (
+                    <article key={e.id} className="rpm-card">
+                      <div className="rpm-card__row">
+                        <strong>{e.title}</strong>
+                        <span className="tabular-nums">{formatMoney(e.amount)}</span>
+                      </div>
+                      <p className="muted">{e.category || 'مصروف'} · {shortDate(e.spent_on)}{e.payment_method ? ` · ${e.payment_method}` : ''}</p>
+                    </article>
+                  ))}
+                </div>
+              )}
+            </div>
+          </div>
+        ) : null}
+      </Sheet>
 
       <Sheet
         open={!!assetSheet}
