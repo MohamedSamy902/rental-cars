@@ -94,6 +94,11 @@ echo "==> مرآة صرف العهدة بلا مصروف → /expenses"
 "$PHP_BIN" artisan expenses:backfill-from-petty-spends --apply --force \
   2>/dev/null || echo "تنبيه: expenses:backfill-from-petty-spends تُخطّي أو غير متاح بعد"
 
+# نسبة صرف ملاك/رواتب لشهور التصفية (FIFO · تزايدي · ك٫١).
+echo "==> تسوية نسب شهور الملاك والرواتب"
+"$PHP_BIN" artisan accounting:remediate-month-settlement --payroll --apply --force \
+  2>/dev/null || echo "تنبيه: accounting:remediate-month-settlement تُخطّي أو غير متاح بعد"
+
 "$PHP_BIN" artisan config:cache
 "$PHP_BIN" artisan route:cache
 "$PHP_BIN" artisan view:cache 2>/dev/null || true
