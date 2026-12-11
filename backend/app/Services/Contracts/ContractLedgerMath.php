@@ -65,8 +65,11 @@ class ContractLedgerMath
 
         $rent = $this->livePeriodRent($contract);
 
+        // Keep open collectible aligned with finalTotal / completed chargeTotal
+        // (operating insurance is frozen at booking and due before close).
         return $rent
             + $prepaid
+            + (int) ($contract->frozen_operating_insurance_fee ?? 0)
             + (int) $contract->other_fees
             + (int) ($contract->delivery_service_fee ?? 0)
             - (int) $contract->discount;

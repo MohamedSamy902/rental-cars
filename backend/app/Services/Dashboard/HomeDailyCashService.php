@@ -14,6 +14,8 @@ use Carbon\Carbon;
  * سجل حركة الفلوس ليوم واحد — مقبوضات/مدفوعات + مصروفات (+ رواتب/ملاك عند الصلاحية).
  * مفلتر بصلاحيات المستخدم (payments/accounting · expenses · hr · owners).
  * التأمين النقدي خارج الحركة (قبض/رد/تسوية method=deposit).
+ *
+ * الإجماليات (دخل/خرج/صافي/عدد) = كل حركات اليوم؛ القائمة محدودة للعرض فقط.
  */
 class HomeDailyCashService
 {
@@ -47,23 +49,21 @@ class HomeDailyCashService
 
         $day = ($day ? $day->copy() : now())->timezone(config('app.timezone', 'Africa/Cairo'))->startOfDay();
         $dateKey = $day->toDateString();
+
+        $totals = $this->dayTotals($dateKey, $canPayments, $canExpenses, $canPayroll, $canOwners);
+
         $entries = [];
-        $fetchLimit = max($limit, self::LIMIT);
+        // Safety cap for merging sources before display slice (totals already full-day).
+        $fetchCap = max($limit * 5, 500);
 
         if ($canPayments) {
             $payments = Payment::query()
+                ->cashMovement()
                 ->whereDate('paid_at', $dateKey)
-                ->where('link_type', '!=', 'deposit')
                 ->orderByDesc('paid_at')
                 ->orderByDesc('id')
-                ->limit($fetchLimit)
-                ->get()
-                // تأمين/رصيد دائن = مذكرة تسوية بلا نقد حقيقي — لا يدخل حركة الفلوس.
-                ->reject(fn (Payment $p) => in_array(
-                    $this->methods->canonical((string) $p->method),
-                    ['deposit', 'credit'],
-                    true
-                ));
+                ->limit($fetchCap)
+                ->get();
 
             foreach ($payments as $p) {
                 $direction = $p->direction === 'in' ? 'in' : 'out';
@@ -87,7 +87,7 @@ class HomeDailyCashService
                 ->with(['vehicle:id,brand,model,plate'])
                 ->whereDate('spent_on', $dateKey)
                 ->orderByDesc('id')
-                ->limit($fetchLimit)
+                ->limit($fetchCap)
                 ->get();
 
             foreach ($expenses as $e) {
@@ -110,7 +110,7 @@ class HomeDailyCashService
                 ->with('line.employee:id,name')
                 ->whereDate('paid_on', $dateKey)
                 ->orderByDesc('id')
-                ->limit($fetchLimit)
+                ->limit($fetchCap)
                 ->get();
             foreach ($payouts as $p) {
                 $entries[] = [
@@ -132,7 +132,7 @@ class HomeDailyCashService
                 ->with(['owner:id,full_name', 'vehicle:id,plate,brand,model'])
                 ->whereDate('paid_on', $dateKey)
                 ->orderByDesc('id')
-                ->limit($fetchLimit)
+                ->limit($fetchCap)
                 ->get();
             foreach ($ownerPays as $p) {
                 $plate = $p->vehicle?->plate ?: trim(($p->vehicle?->brand ?? '').' '.($p->vehicle?->model ?? ''));
@@ -162,25 +162,59 @@ class HomeDailyCashService
 
         $entries = array_slice($entries, 0, $limit);
 
+        return [
+            'date' => $dateKey,
+            'totals' => $totals,
+            'entries' => array_values($entries),
+        ];
+    }
+
+    /**
+     * Full-day aggregates — independent of the display entry limit.
+     *
+     * @return array{in:int,out:int,net:int,count:int}
+     */
+    private function dayTotals(
+        string $dateKey,
+        bool $canPayments,
+        bool $canExpenses,
+        bool $canPayroll,
+        bool $canOwners,
+    ): array {
         $in = 0;
         $out = 0;
-        foreach ($entries as $row) {
-            if (($row['direction'] ?? '') === 'in') {
-                $in += (int) $row['amount'];
-            } else {
-                $out += (int) $row['amount'];
-            }
+        $count = 0;
+
+        if ($canPayments) {
+            $payBase = Payment::query()->cashMovement()->whereDate('paid_at', $dateKey);
+            $in += (int) (clone $payBase)->where('direction', 'in')->sum('amount');
+            $out += (int) (clone $payBase)->where('direction', 'out')->sum('amount');
+            $count += (int) (clone $payBase)->count();
+        }
+
+        if ($canExpenses) {
+            $expBase = Expense::query()->whereDate('spent_on', $dateKey);
+            $out += (int) (clone $expBase)->sum('amount');
+            $count += (int) (clone $expBase)->count();
+        }
+
+        if ($canPayroll) {
+            $payBase = PayrollPayout::query()->whereDate('paid_on', $dateKey);
+            $out += (int) (clone $payBase)->sum('amount');
+            $count += (int) (clone $payBase)->count();
+        }
+
+        if ($canOwners) {
+            $ownBase = OwnerPayout::query()->whereDate('paid_on', $dateKey);
+            $out += (int) (clone $ownBase)->sum('amount');
+            $count += (int) (clone $ownBase)->count();
         }
 
         return [
-            'date' => $dateKey,
-            'totals' => [
-                'in' => $in,
-                'out' => $out,
-                'net' => $in - $out,
-                'count' => count($entries),
-            ],
-            'entries' => array_values($entries),
+            'in' => $in,
+            'out' => $out,
+            'net' => $in - $out,
+            'count' => $count,
         ];
     }
 

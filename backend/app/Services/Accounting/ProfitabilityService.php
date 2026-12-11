@@ -107,7 +107,8 @@ class ProfitabilityService
         $from = $monthStart->copy()->startOfMonth();
         $to = $monthStart->copy()->endOfMonth();
 
-        $journalCredits = JournalLine::query()
+        // Net recognized income (credit − debit) — same basis as accounts overview rent/fees.
+        $journalIncome = JournalLine::query()
             ->join('accounts', 'accounts.id', '=', 'journal_lines.account_id')
             ->join('journal_entries', 'journal_entries.id', '=', 'journal_lines.journal_entry_id')
             ->whereIn('accounts.code', ['4000', '4100', '4200', '4300', '4400'])
@@ -115,23 +116,32 @@ class ProfitabilityService
             ->whereMonth('journal_entries.entry_date', $month)
             ->whereNull('journal_lines.deleted_at')
             ->whereNull('journal_entries.deleted_at')
-            ->get(['journal_lines.vehicle_id', 'journal_lines.credit']);
+            ->get(['journal_lines.vehicle_id', 'journal_lines.credit', 'journal_lines.debit']);
 
-        $useJournals = $journalCredits->isNotEmpty();
+        $useJournals = $journalIncome->isNotEmpty();
         $revenueByVehicle = [];
         $revenue = 0;
         if ($useJournals) {
-            foreach ($journalCredits as $line) {
+            foreach ($journalIncome as $line) {
                 $vid = (int) ($line->vehicle_id ?? 0);
-                $revenueByVehicle[$vid] = ($revenueByVehicle[$vid] ?? 0) + (int) $line->credit;
+                $net = (int) $line->credit - (int) $line->debit;
+                $revenueByVehicle[$vid] = ($revenueByVehicle[$vid] ?? 0) + $net;
             }
             $revenue = (int) array_sum($revenueByVehicle);
         }
 
+        // Attribute each work order once: closed_on month if closed, else opened_on month.
         $workOrders = WorkOrder::query()
             ->where(function ($q) use ($from, $to) {
-                $q->whereBetween('opened_on', [$from->toDateString(), $to->toDateString()])
-                    ->orWhereBetween('closed_on', [$from->toDateString(), $to->toDateString()]);
+                $fromDate = $from->toDateString();
+                $toDate = $to->toDateString();
+                $q->where(function ($closed) use ($fromDate, $toDate) {
+                    $closed->whereNotNull('closed_on')
+                        ->whereBetween('closed_on', [$fromDate, $toDate]);
+                })->orWhere(function ($open) use ($fromDate, $toDate) {
+                    $open->whereNull('closed_on')
+                        ->whereBetween('opened_on', [$fromDate, $toDate]);
+                });
             })
             ->get(['vehicle_id', 'parts_cost', 'labor_cost']);
 
@@ -197,13 +207,10 @@ class ProfitabilityService
             ];
         }
 
-        // Fleet revenue must equal the sum of included vehicle rows (same recognition basis).
+        // Fleet revenue = net journal income; orphan (no vehicle_id) kept in a synthetic bucket.
         if ($useJournals) {
-            $allocated = (int) collect($vehicles)->sum('revenue');
-            $journalTotal = (int) $journalCredits->sum('credit');
-            // Rare orphan lines without vehicle_id: keep them in fleet only via a synthetic bucket.
-            if ($journalTotal > $allocated) {
-                $orphan = $journalTotal - $allocated;
+            if (array_key_exists(0, $revenueByVehicle) && ! isset($vehicles[0])) {
+                $orphan = (int) $revenueByVehicle[0];
                 $vehicles[0] = [
                     'vehicle_id' => 0,
                     'label' => 'إيراد غير موزع على عربية',
@@ -212,9 +219,8 @@ class ProfitabilityService
                     'expenses' => 0,
                     'operating_profit' => $orphan,
                 ];
-                $allocated = $journalTotal;
             }
-            $revenue = $allocated;
+            $revenue = (int) array_sum($revenueByVehicle);
         }
 
         return [

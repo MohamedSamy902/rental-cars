@@ -133,9 +133,16 @@ Query شائع: `?per_page=50&page=1&search=...`
       }
     ]
   },
+  "revenue_trend": {
+    "week": [{ "label": "جمعة", "value": 1500 }],
+    "month": [{ "label": "أسبوع 1", "value": 4000 }],
+    "year": [{ "label": "نوفمبر", "value": 12000 }]
+  },
   "unread_notifications": 1
 }
 ```
+
+`revenue_trend` = صافي قيود الدخل المعترف بها (`4000` + `4100–4400`) لآخر ٧ أيام / ٤ أسابيع / ١٢ شهراً — أو `null` بلا صلاحية مالية. `daily_cash.totals` يغطي **كل** حركات اليوم؛ `entries` محدودة للعرض.
 
 `fleet_prep.groups.maintenance` ليوم «اليوم» = كل أوامر الشغل المفتوحة/`in_progress`؛ للأيام التالية = المجدولة بـ `next_service_on`.
 

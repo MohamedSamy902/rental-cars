@@ -79,10 +79,10 @@ class RemediatePayrollOwnerMonthAttributionCommand extends Command
                     || ($p->kind !== 'settlement' && $p->kind !== 'draw');
             });
             if (! $needs) {
-                // Still re-check FIFO: if a single cash-month row should have split, kind may already be settlement wrongly.
+                // Rows already look like settlement/draw — only re-run when attribution
+                // leaves an older open month while cash was booked on a newer month.
                 $openBefore = $owners->openDuesByMonth($owner);
-                // If paid_total covers overdue and all for_months look coherent, skip.
-                if ($openBefore === [] || $payouts->every(fn (OwnerPayout $p) => in_array($p->kind, ['settlement', 'draw'], true))) {
+                if ($openBefore === [] || ! $this->ownerAttributionIncoherent($payouts, $openBefore)) {
                     continue;
                 }
             }
@@ -120,6 +120,35 @@ class RemediatePayrollOwnerMonthAttributionCommand extends Command
         }
 
         return ['touched' => $touched, 'journals' => $journals];
+    }
+
+    /**
+     * True when paid cash was attributed to a newer month while an older month still has open dues.
+     *
+     * @param  \Illuminate\Support\Collection<int, OwnerPayout>  $payouts
+     * @param  array<string, int>  $openBefore
+     */
+    private function ownerAttributionIncoherent($payouts, array $openBefore): bool
+    {
+        $openMonths = array_keys($openBefore);
+        sort($openMonths);
+        $oldestOpen = $openMonths[0] ?? null;
+        if ($oldestOpen === null) {
+            return false;
+        }
+
+        foreach ($payouts as $payout) {
+            $ym = $payout->for_month
+                ?: ($payout->paid_on ? $payout->paid_on->format('Y-m') : null);
+            if ($ym === null) {
+                return true;
+            }
+            if ($ym > $oldestOpen) {
+                return true;
+            }
+        }
+
+        return false;
     }
 
     /**

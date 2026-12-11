@@ -1,0 +1,254 @@
+<?php
+
+namespace Tests\Feature;
+
+use App\Console\Commands\RemediatePayrollOwnerMonthAttributionCommand;
+use App\Models\Account;
+use App\Models\JournalEntry;
+use App\Models\JournalLine;
+use App\Models\OwnerPayout;
+use App\Models\Payment;
+use App\Models\Role;
+use App\Models\TenantSetting;
+use App\Models\User;
+use App\Models\Vehicle;
+use App\Models\WorkOrder;
+use App\Services\Accounting\AccountingService;
+use App\Services\Accounting\ProfitabilityService;
+use App\Services\Accounting\ReportQueryService;
+use App\Services\Contracts\ContractLedgerMath;
+use App\Services\Dashboard\DashboardRevenueTrendService;
+use App\Services\Dashboard\HomeDailyCashService;
+use App\Support\PermissionCatalog;
+use Carbon\Carbon;
+use Illuminate\Foundation\Testing\RefreshDatabase;
+use Laravel\Sanctum\Sanctum;
+use ReflectionMethod;
+use Tests\TestCase;
+
+class AccountingAuditBugfixesTest extends TestCase
+{
+    use RefreshDatabase;
+
+    private User $admin;
+
+    protected function setUp(): void
+    {
+        parent::setUp();
+        PermissionCatalog::ensureSeeded();
+        app(AccountingService::class)->ensureChartOfAccounts();
+        TenantSetting::query()->create([
+            'center_name' => 'اختبار إصلاحات',
+            'feature_flags' => [],
+            'operational' => [],
+        ]);
+        $adminRole = Role::query()->where('name', 'super_admin')->firstOrFail();
+        $this->admin = User::factory()->create([
+            'role_id' => $adminRole->id,
+            'is_active' => true,
+        ]);
+        Sanctum::actingAs($this->admin);
+    }
+
+    public function test_open_charge_total_includes_operating_insurance(): void
+    {
+        $contract = new \App\Models\Contract([
+            'status' => 'active',
+            'final_total' => null,
+            'period_rent' => null,
+            'approved_days' => 10,
+            'rent_basis' => 'daily',
+            'frozen_daily_rate' => 500,
+            'frozen_operating_insurance_fee' => 2000,
+            'other_fees' => 100,
+            'delivery_service_fee' => 50,
+            'discount' => 0,
+            'prepaid_excess_km_amount' => 0,
+            'excess_km_amount' => 0,
+            'damage_fee' => 0,
+        ]);
+
+        $total = app(ContractLedgerMath::class)->chargeTotal($contract);
+        $this->assertSame(5000 + 2000 + 100 + 50, $total);
+    }
+
+    public function test_daily_cash_totals_ignore_display_limit(): void
+    {
+        $day = now()->toDateString();
+        for ($i = 0; $i < 45; $i++) {
+            Payment::query()->create([
+                'amount' => 100,
+                'paid_at' => $day.' 12:00:00',
+                'method' => 'cash',
+                'direction' => 'in',
+                'reference' => 'LIM-'.$i,
+                'link_type' => 'contract',
+                'link_id' => 1,
+            ]);
+        }
+
+        $payload = app(HomeDailyCashService::class)->forUser($this->admin, now(), HomeDailyCashService::LIMIT);
+        $this->assertSame(4500, $payload['totals']['in']);
+        $this->assertSame(45, $payload['totals']['count']);
+        $this->assertCount(HomeDailyCashService::LIMIT, $payload['entries']);
+    }
+
+    public function test_payment_method_balances_exclude_deposit_and_credit_memos(): void
+    {
+        Payment::query()->create([
+            'amount' => 800,
+            'paid_at' => now(),
+            'method' => 'cash',
+            'direction' => 'in',
+            'reference' => 'CASH-1',
+            'link_type' => 'contract',
+            'link_id' => 1,
+        ]);
+        Payment::query()->create([
+            'amount' => 500,
+            'paid_at' => now(),
+            'method' => 'deposit',
+            'direction' => 'in',
+            'reference' => 'DEP-1',
+            'link_type' => 'contract',
+            'link_id' => 1,
+        ]);
+        Payment::query()->create([
+            'amount' => 300,
+            'paid_at' => now(),
+            'method' => 'credit',
+            'direction' => 'in',
+            'reference' => 'CR-1',
+            'link_type' => 'contract',
+            'link_id' => 1,
+        ]);
+
+        $rows = app(ReportQueryService::class)->paymentMethodBalances();
+        $cash = collect($rows)->firstWhere('method', 'cash');
+        $deposit = collect($rows)->firstWhere('method', 'deposit');
+        $credit = collect($rows)->firstWhere('method', 'credit');
+
+        $this->assertSame(800, (int) ($cash['in'] ?? 0));
+        $this->assertTrue($deposit === null || (int) $deposit['in'] === 0);
+        $this->assertTrue($credit === null || (int) $credit['in'] === 0);
+    }
+
+    public function test_profitability_nets_journal_reversals_and_attributes_wo_once(): void
+    {
+        $vehicle = Vehicle::query()->create([
+            'code' => 'AUD-1', 'plate' => 'AUD 1', 'brand' => 'هيونداي', 'model' => 'إلينترا',
+            'year' => 2022, 'category' => 'اقتصادي', 'fuel_type' => 'بنزين',
+            'odometer' => 1000, 'daily_rate' => 500, 'default_deposit' => 1000, 'is_active' => true,
+        ]);
+        $income = Account::query()->where('code', '4000')->firstOrFail();
+        $ar = Account::query()->where('code', '1200')->firstOrFail();
+
+        $nov = Carbon::parse('2026-11-15');
+        $entry = JournalEntry::query()->create([
+            'entry_date' => '2026-11-30',
+            'narration' => 'إيجار',
+            'source' => 'test_rent_nov',
+        ]);
+        JournalLine::query()->create([
+            'journal_entry_id' => $entry->id,
+            'account_id' => $ar->id,
+            'debit' => 10000,
+            'credit' => 0,
+            'vehicle_id' => $vehicle->id,
+        ]);
+        JournalLine::query()->create([
+            'journal_entry_id' => $entry->id,
+            'account_id' => $income->id,
+            'debit' => 0,
+            'credit' => 10000,
+            'vehicle_id' => $vehicle->id,
+        ]);
+        $adj = JournalEntry::query()->create([
+            'entry_date' => '2026-11-30',
+            'narration' => 'عكس',
+            'source' => 'test_rent_adj_nov',
+        ]);
+        JournalLine::query()->create([
+            'journal_entry_id' => $adj->id,
+            'account_id' => $income->id,
+            'debit' => 3000,
+            'credit' => 0,
+            'vehicle_id' => $vehicle->id,
+        ]);
+        JournalLine::query()->create([
+            'journal_entry_id' => $adj->id,
+            'account_id' => $ar->id,
+            'debit' => 0,
+            'credit' => 3000,
+            'vehicle_id' => $vehicle->id,
+        ]);
+
+        WorkOrder::query()->create([
+            'vehicle_id' => $vehicle->id,
+            'status' => 'closed',
+            'opened_on' => '2026-10-20',
+            'closed_on' => '2026-11-05',
+            'odometer' => 12000,
+            'puts_in_maintenance' => false,
+            'parts_cost' => 400,
+            'labor_cost' => 100,
+        ]);
+
+        $novSnap = app(ProfitabilityService::class)->computeMonthSnapshotLive(Carbon::parse('2026-11-01'));
+        $octSnap = app(ProfitabilityService::class)->computeMonthSnapshotLive(Carbon::parse('2026-10-01'));
+
+        $this->assertSame(7000, $novSnap['revenue']);
+        $this->assertSame(500, $novSnap['maintenance']);
+        $this->assertSame(0, $octSnap['maintenance']);
+    }
+
+    public function test_remediate_detects_incoherent_owner_attribution(): void
+    {
+        $cmd = app(RemediatePayrollOwnerMonthAttributionCommand::class);
+        $method = new ReflectionMethod($cmd, 'ownerAttributionIncoherent');
+        $method->setAccessible(true);
+
+        $payouts = collect([
+            new OwnerPayout(['for_month' => '2026-12', 'kind' => 'settlement', 'amount' => 5000]),
+        ]);
+        $open = ['2026-10' => 5000];
+        $this->assertTrue($method->invoke($cmd, $payouts, $open));
+
+        $coherent = collect([
+            new OwnerPayout(['for_month' => '2026-10', 'kind' => 'settlement', 'amount' => 3000]),
+        ]);
+        $this->assertFalse($method->invoke($cmd, $coherent, ['2026-10' => 2000]));
+    }
+
+    public function test_dashboard_revenue_trend_uses_journal_net_income(): void
+    {
+        $income = Account::query()->where('code', '4000')->firstOrFail();
+        $ar = Account::query()->where('code', '1200')->firstOrFail();
+        $today = now()->toDateString();
+        $entry = JournalEntry::query()->create([
+            'entry_date' => $today,
+            'narration' => 'إيراد اليوم',
+            'source' => 'trend-test-'.uniqid(),
+        ]);
+        JournalLine::query()->create([
+            'journal_entry_id' => $entry->id,
+            'account_id' => $ar->id,
+            'debit' => 1500,
+            'credit' => 0,
+        ]);
+        JournalLine::query()->create([
+            'journal_entry_id' => $entry->id,
+            'account_id' => $income->id,
+            'debit' => 0,
+            'credit' => 1500,
+        ]);
+
+        $series = app(DashboardRevenueTrendService::class)->series(now());
+        $this->assertCount(7, $series['week']);
+        $this->assertSame(1500, (int) collect($series['week'])->sum('value'));
+
+        $dash = $this->getJson('/api/dashboard')->assertOk()->json();
+        $this->assertArrayHasKey('revenue_trend', $dash);
+        $this->assertSame(1500, (int) collect($dash['revenue_trend']['week'])->sum('value'));
+    }
+}

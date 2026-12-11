@@ -128,7 +128,8 @@ class ReportQueryService
      */
     public function paymentMethodBalances(?Carbon $from = null, ?Carbon $to = null): array
     {
-        $q = Payment::query();
+        // Same cash scope as accounts overview / daily cash (no deposit or credit memos).
+        $q = Payment::query()->cashMovement();
         if ($from) {
             $q->whereDate('paid_at', '>=', $from);
         }
@@ -141,6 +142,9 @@ class ReportQueryService
         }
         foreach ($q->get() as $payment) {
             $canonical = $this->methods->canonical((string) $payment->method);
+            if (in_array($canonical, ['deposit', 'credit'], true)) {
+                continue;
+            }
             if (! isset($buckets[$canonical])) {
                 $buckets[$canonical] = ['in' => 0, 'out' => 0];
             }
