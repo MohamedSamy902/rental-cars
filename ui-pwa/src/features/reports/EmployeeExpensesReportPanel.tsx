@@ -47,6 +47,10 @@ type DetailRecord = {
   performed_by_id?: number | null
   performed_by_name?: string | null
   notes?: string | null
+  clearance_status?: string | null
+  clearance_no?: number | null
+  clearance_on?: string | null
+  clearance_label?: string | null
   vehicle?: { id: number; plate?: string; label?: string } | null
 }
 
@@ -322,6 +326,21 @@ export function EmployeeExpensesReportPanel() {
         <span className="rp-chip">{categoryLabel[r.category] || r.category}</span>
       ),
       sortValue: (r) => r.category,
+    },
+    {
+      id: 'clearance',
+      header: 'التصفية',
+      cell: (r) => (
+        <span className={`rp-chip ${r.clearance_status === 'open' ? 'rp-chip--ok' : ''}`}>
+          {r.clearance_label
+            || (r.clearance_status === 'settled' && r.clearance_no
+              ? `مُصفَّاة · تصفية #${r.clearance_no}`
+              : r.clearance_status === 'clearance' && r.clearance_no
+                ? `تصفية #${r.clearance_no}`
+                : 'مفتوحة · لم تُصفَّ')}
+        </span>
+      ),
+      sortValue: (r) => r.clearance_no || 0,
       mobile: 'badge',
     },
     {

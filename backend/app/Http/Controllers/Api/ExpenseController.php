@@ -84,7 +84,12 @@ class ExpenseController extends Controller
             $arr['recorded_by_name'] = $e->recorder?->displayName();
             $arr['employee_name'] = $e->employee?->name;
             $arr['scope'] = $e->vehicle_id ? 'vehicle' : 'general';
-            $arr['period_locked'] = $this->periods->isExpenseInLockedPeriod($e);
+            $clearance = $this->periods->expenseClearanceInfo($e);
+            $arr['period_locked'] = (bool) ($clearance['period_locked'] ?? false);
+            $arr['clearance_status'] = $clearance['clearance_status'] ?? null;
+            $arr['clearance_no'] = $clearance['clearance_no'] ?? null;
+            $arr['clearance_on'] = $clearance['clearance_on'] ?? null;
+            $arr['clearance_label'] = $clearance['clearance_label'] ?? null;
 
             return $arr;
         })->values();

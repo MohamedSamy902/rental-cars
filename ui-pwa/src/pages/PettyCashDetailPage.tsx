@@ -61,6 +61,11 @@ type LedgerRow = {
   balance_after?: number
   running_balance: number
   notes?: string | null
+  clearance_status?: 'open' | 'settled' | 'clearance' | string | null
+  clearance_no?: number | null
+  clearance_on?: string | null
+  clearance_label?: string | null
+  period_locked?: boolean
   expense?: {
     id: number
     title: string
@@ -87,7 +92,7 @@ type LedgerRow = {
   parts?: Array<{ id: number; description?: string | null; quantity?: number; amount?: number }>
 }
 
-const LedgerTabs = ['all', 'topup', 'expense', 'maintenance', 'settlement'] as const
+const LedgerTabs = ['all', 'open', 'settled', 'topup', 'expense', 'maintenance', 'settlement'] as const
 
 const categoryLabel: Record<string, string> = {
   topup: 'تغذية',
@@ -173,6 +178,8 @@ export function PettyCashDetailPage() {
   const chips = useMemo(() => {
     const counts = {
       all: ledger.length,
+      open: ledger.filter((r) => (r.clearance_status || 'open') === 'open').length,
+      settled: ledger.filter((r) => r.clearance_status === 'settled' || r.clearance_status === 'clearance').length,
       topup: ledger.filter((r) => r.category === 'topup').length,
       expense: ledger.filter((r) => r.category === 'expense' || r.category === 'inventory' || r.category === 'reversal').length,
       maintenance: ledger.filter((r) => r.category === 'maintenance').length,
@@ -180,6 +187,8 @@ export function PettyCashDetailPage() {
     }
     return [
       { id: 'all', label: `الكل (${counts.all})` },
+      { id: 'open', label: `مفتوحة (${counts.open})` },
+      { id: 'settled', label: `مُصفَّاة (${counts.settled})` },
       { id: 'topup', label: `تغذية (${counts.topup})` },
       { id: 'expense', label: `مصروفات (${counts.expense})` },
       { id: 'maintenance', label: `صيانة (${counts.maintenance})` },
@@ -188,9 +197,13 @@ export function PettyCashDetailPage() {
   }, [ledger])
 
   const filtered = useMemo(() => {
-    const q = search.trim()
+    const q = search.trim().toLowerCase()
     return ledger.filter((r) => {
-      if (chip === 'expense') {
+      if (chip === 'open') {
+        if ((r.clearance_status || 'open') !== 'open') return false
+      } else if (chip === 'settled') {
+        if (!['settled', 'clearance'].includes(String(r.clearance_status || ''))) return false
+      } else if (chip === 'expense') {
         if (!['expense', 'inventory', 'reversal'].includes(r.category)) return false
       } else if (chip === 'settlement') {
         if (!['settlement', 'clearance'].includes(r.category)) return false
@@ -198,7 +211,7 @@ export function PettyCashDetailPage() {
         return false
       }
       if (!q) return true
-      const hay = `${r.label} ${r.source_label || ''} ${r.performed_by_name || ''} ${r.notes || ''} ${r.vehicle?.label || ''} ${r.vehicle?.plate || ''} ${r.expense?.title || ''} ${r.work_order?.workshop || ''}`
+      const hay = `${r.label} ${r.source_label || ''} ${r.performed_by_name || ''} ${r.notes || ''} ${r.vehicle?.label || ''} ${r.vehicle?.plate || ''} ${r.expense?.title || ''} ${r.work_order?.workshop || ''} ${r.clearance_label || ''} ${r.clearance_no || ''}`.toLowerCase()
       return hay.includes(q)
     })
   }, [ledger, chip, search])
@@ -220,6 +233,28 @@ export function PettyCashDetailPage() {
         </span>
       ),
       sortValue: (r) => r.category,
+    },
+    {
+      id: 'clearance',
+      header: 'التصفية',
+      cell: (r) => {
+        const status = r.clearance_status || 'open'
+        const tone = status === 'settled' || status === 'clearance' ? 'settled' : 'open'
+        return (
+          <span className={`pcd-clearance-pill pcd-clearance-pill--${tone}`}>
+            {r.clearance_label
+              || (status === 'settled' && r.clearance_no
+                ? `مُصفَّاة · تصفية #${r.clearance_no}`
+                : status === 'clearance' && r.clearance_no
+                  ? `تصفية #${r.clearance_no}`
+                  : 'مفتوحة · لم تُصفَّ')}
+            {r.clearance_on && status === 'settled' ? (
+              <span className="pcd-clearance-pill__date">{formatDate(r.clearance_on)}</span>
+            ) : null}
+          </span>
+        )
+      },
+      sortValue: (r) => r.clearance_no || (r.clearance_status === 'open' ? 0 : 1),
       mobile: 'badge',
     },
     {
@@ -555,28 +590,6 @@ export function PettyCashDetailPage() {
           <h3>سجل حركات العهدة الكامل</h3>
           <span className="muted">{summary.ledger_count} حركة</span>
         </div>
-        <div className="pcd-sticky-summary" aria-label="ملخص ثابت لسجل العهدة">
-          <div>
-            <span>إجمالي العهدة المستلمة</span>
-            <strong className="pcd-amt--in">{formatMoney(summary.lifetime_topup ?? summary.total_topup)}</strong>
-          </div>
-          <div>
-            <span>إجمالي المصروف</span>
-            <strong className="pcd-amt--out">{formatMoney(summary.lifetime_spent ?? summary.total_spent)}</strong>
-          </div>
-          <div>
-            <span>الرصيد المتبقي</span>
-            <strong>{formatMoney(summary.current_balance ?? summary.balance)}</strong>
-          </div>
-          <div>
-            <span>آخر تصفية</span>
-            <strong>{summary.last_cleared_on ? formatDate(summary.last_cleared_on) : '—'}</strong>
-          </div>
-          <div>
-            <span>حركات بعد آخر تصفية</span>
-            <strong>{summary.movements_after_clearance ?? summary.ledger_count}</strong>
-          </div>
-        </div>
         <div className="rpm-form-grid" style={{ marginBlockEnd: '0.75rem' }}>
           <DateField label="من تاريخ" value={dateFrom} onChange={(e) => setDateFrom(e.target.value)} />
           <DateField label="إلى تاريخ" value={dateTo} onChange={(e) => setDateTo(e.target.value)} />
@@ -659,56 +672,11 @@ export function PettyCashDetailPage() {
         }
       >
         <div className="pcd-clearance">
-          <p className="muted" style={{ margin: 0 }}>
-            التصفية تغلق فترة العدّ لـ{employeeName} وتبدأ فترة جديدة. المتبقي يفضل يبقى معه تلقائياً — مش لازم تصفير ثم تغذية منفصلة.
-            حدّد «الرصيد بعده» بالمتبقي كما هو، أو زوّده لو هتديله فلوس إضافية في نفس الخطوة، أو صغّره/صفّره لو هتستلم جزء أو الكل للصندوق.
-            {' '}السجل السابق يبقى للتدقيق بلا حذف.
-          </p>
           {Number(clearancePreview?.remaining ?? summary.current_balance ?? summary.balance ?? 0) < 0 ? (
             <p className="pcd-clearance__plan" role="alert" style={{ color: 'var(--danger-ink, #991b1b)' }}>
               الرصيد سالب حالياً — سُدِّ العجز (بتغذية أو تعديل) قبل التصفية. زر التأكيد معطّل لهذا السبب.
             </p>
           ) : null}
-
-          <div className="pcd-clearance__kpis" aria-label="ملخص الفترة قبل التصفية">
-            <div>
-              <span>رصيد أول الفترة</span>
-              <strong className="tabular-nums">
-                {formatMoney(clearancePreview?.opening_balance ?? 0)}
-              </strong>
-            </div>
-            <div>
-              <span>إضافات الفترة</span>
-              <strong className="tabular-nums">
-                {formatMoney(clearancePreview?.total_topup ?? 0)}
-              </strong>
-            </div>
-            <div>
-              <span>منصرف الفترة</span>
-              <strong className="tabular-nums">
-                {formatMoney(clearancePreview?.total_spent ?? 0)}
-              </strong>
-            </div>
-            <div>
-              <span>المتبقي الحالي</span>
-              <strong className="tabular-nums">
-                {formatMoney(clearancePreview?.remaining ?? summary.current_balance ?? summary.balance)}
-              </strong>
-            </div>
-          </div>
-          <p className="pcd-clearance__eq muted">
-            {formatMoney(clearancePreview?.opening_balance ?? 0)}
-            {' + '}
-            {formatMoney(clearancePreview?.total_topup ?? 0)}
-            {' − '}
-            {formatMoney(clearancePreview?.total_spent ?? 0)}
-            {(clearancePreview?.total_returned ?? 0) > 0 ? ` − ${formatMoney(clearancePreview?.total_returned ?? 0)}` : ''}
-            {' = '}
-            {formatMoney(clearancePreview?.remaining ?? 0)}
-            {(clearancePreview?.summary.last_cleared_on || summary.last_cleared_on)
-              ? ` · من بعد تصفية ${formatDate(clearancePreview?.summary.last_cleared_on || summary.last_cleared_on || '')}`
-              : ' · من أول حركة عهدة حتى اليوم'}
-          </p>
 
           {(() => {
             const remainingNow = Number(clearancePreview?.remaining ?? summary.current_balance ?? summary.balance ?? 0)
