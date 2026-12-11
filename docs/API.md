@@ -871,7 +871,7 @@ password: password
 |--------|------|------------------|
 | PUT | `/settings/operational` | `settings.update` — تشغيل يومي فقط |
 | PUT | `/integrator/tenant` | دور `super_admin` فقط |
-| GET/POST/PUT | `/expenses` · `/expenses/{id}` | `expenses.view` / `create` / `update` — صيانة ↔ `work_order_id` · عهدة `from_petty_cash`+`employee_id` |
+| GET/POST/PUT | `/expenses` · `/expenses/{id}` | `expenses.view` / `create` / `update` — صيانة ↔ `work_order_id` · عهدة `from_petty_cash`+`employee_id` · `GET` يعيد `summary` = كروت العهدة (`total_topup`/`total_spent`/`balance`) + `list_spent`/`count` لمجموع القائمة المفلترة + `employee_name`/`is_aggregated` لتوضيح تبع مين |
 | GET/POST | `/payroll` · `/payroll/draft` · `/payroll/{id}/approve` | `hr.salaries` / `hr.payroll_approve` |
 | GET/POST/DELETE | `/salary-advances` · `/salary-advances/{id}` | `hr.advances` — سلف الشهر تُخصم من المسودة |
 | POST | `/payroll/lines/{id}/payout` | صرف جزئي أو كامل بعد الاعتماد؛ المتبقي يُرحَّل |

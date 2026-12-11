@@ -71,6 +71,7 @@ class ExpenseController extends Controller
 
         $summaryBase = clone $q;
         $totalCount = (int) (clone $summaryBase)->count();
+        $listSpent = (int) (clone $summaryBase)->sum('amount');
         $custody = $this->custodySummaryForIndex($employeeId);
 
         $perPage = PaginationInput::perPage($request, 50, PaginationInput::MAX_PER_PAGE);
@@ -88,11 +89,15 @@ class ExpenseController extends Controller
         return response()->json([
             'data' => $data,
             'summary' => [
-                // نفس كروت صفحة العهدة: إجمالي العهدة · إجمالي المنصرف · الرصيد المتبقي
+                // كروت العهدة (من حسابات DB) منفصلة عن إجمالي قائمة المصروفات المفلترة
                 'total_topup' => $custody['total_topup'],
                 'total_spent' => $custody['total_spent'],
                 'balance' => $custody['balance'],
                 'count' => $totalCount,
+                'list_spent' => $listSpent,
+                'employee_id' => $custody['employee_id'],
+                'employee_name' => $custody['employee_name'],
+                'is_aggregated' => $custody['is_aggregated'],
             ],
             'meta' => [
                 'current_page' => $rows->currentPage(),
@@ -103,11 +108,11 @@ class ExpenseController extends Controller
     }
 
     /**
-     * @return array{total_topup:int,total_spent:int,balance:int}
+     * @return array{total_topup:int,total_spent:int,balance:int,employee_id:?int,employee_name:?string,is_aggregated:bool}
      */
     private function custodySummaryForIndex(?int $employeeId): array
     {
-        $accountsQuery = PettyCashAccount::query()->orderBy('id');
+        $accountsQuery = PettyCashAccount::query()->with('employee')->orderBy('id');
         if ($employeeId) {
             $accountsQuery->where('employee_id', $employeeId);
         }
@@ -117,6 +122,9 @@ class ExpenseController extends Controller
                 'total_topup' => 0,
                 'total_spent' => 0,
                 'balance' => 0,
+                'employee_id' => $employeeId,
+                'employee_name' => null,
+                'is_aggregated' => $employeeId === null || $employeeId <= 0,
             ];
         }
 
@@ -130,10 +138,18 @@ class ExpenseController extends Controller
             $balance += (int) $row['balance'];
         }
 
+        $employeeName = null;
+        if ($employeeId && count($accounts) === 1) {
+            $employeeName = $accounts[0]->employee?->name;
+        }
+
         return [
             'total_topup' => $totalTopup,
             'total_spent' => $totalSpent,
             'balance' => $balance,
+            'employee_id' => $employeeId,
+            'employee_name' => $employeeName,
+            'is_aggregated' => $employeeId === null || $employeeId <= 0,
         ];
     }
 

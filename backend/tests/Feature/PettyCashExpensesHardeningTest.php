@@ -684,12 +684,18 @@ class PettyCashExpensesHardeningTest extends TestCase
         $all = $this->getJson('/api/expenses')->assertOk();
         $all->assertJsonPath('summary.total_topup', 1500)
             ->assertJsonPath('summary.total_spent', 200)
-            ->assertJsonPath('summary.balance', 1300);
+            ->assertJsonPath('summary.balance', 1300)
+            ->assertJsonPath('summary.is_aggregated', true)
+            ->assertJsonPath('summary.list_spent', 200)
+            ->assertJsonPath('summary.count', 1);
 
         $one = $this->getJson("/api/expenses?employee_id={$this->haitham->id}")->assertOk();
         $one->assertJsonPath('summary.total_topup', 1000)
             ->assertJsonPath('summary.total_spent', 200)
-            ->assertJsonPath('summary.balance', 800);
+            ->assertJsonPath('summary.balance', 800)
+            ->assertJsonPath('summary.is_aggregated', false)
+            ->assertJsonPath('summary.employee_name', $this->haitham->name)
+            ->assertJsonPath('summary.list_spent', 200);
     }
 
     public function test_7_petty_cash_has_no_ceiling_even_with_legacy_limit_amount(): void

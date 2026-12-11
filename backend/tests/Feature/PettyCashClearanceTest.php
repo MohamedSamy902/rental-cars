@@ -111,6 +111,19 @@ class PettyCashClearanceTest extends TestCase
         $this->assertSame(500, (int) $dossier->json('data.summary.balance'));
         $this->assertSame('2026-11-10', $dossier->json('data.summary.last_cleared_on'));
         $this->assertGreaterThan(1, (int) $dossier->json('data.summary.ledger_count'));
+
+        // شيت التصفية يعتمد على حركات الفترة الحالية فقط (بعد آخر تصفية).
+        $ledger = collect($dossier->json('data.ledger') ?? []);
+        $period = [];
+        foreach ($ledger as $row) {
+            if (($row['category'] ?? '') === 'clearance') {
+                break;
+            }
+            $period[] = $row;
+        }
+        $this->assertNotEmpty($period);
+        $this->assertTrue(collect($period)->every(fn ($row) => ($row['category'] ?? '') !== 'clearance'));
+        $this->assertSame(500, (int) collect($period)->where('category', 'topup')->sum('amount'));
     }
 
     public function test_clearance_rejects_negative_balance(): void

@@ -11,6 +11,7 @@ import {
 } from '@/shared/ui'
 import { ExpenseSheet, type ExpenseEditInitial } from '@/shared/forms/ExpenseSheet'
 import './pages.css'
+import './ExpensesPage.css'
 
 type Expense = ExpenseEditInitial & {
   category: string
@@ -26,6 +27,10 @@ type ExpenseSummary = {
   total_spent: number
   balance: number
   count: number
+  list_spent?: number
+  employee_id?: number | null
+  employee_name?: string | null
+  is_aggregated?: boolean
 }
 
 type EmployeeOption = { id: number; name: string; job_title?: string | null }
@@ -48,6 +53,24 @@ const columns: DataColumn<Expense>[] = [
   },
   { id: 'date', header: 'التاريخ', cell: (r) => formatDate(r.spent_on), sortValue: (r) => r.spent_on, mobile: 'subtitle' },
   {
+    id: 'owner',
+    header: 'تبع مين',
+    cell: (r) => (
+      <div className="exp-owner">
+        <strong>{r.employee_name || '—'}</strong>
+        <span className="exp-owner__meta">
+          {r.from_petty_cash ? 'من عهدته' : (methodLabel[r.payment_method] || r.payment_method)}
+          {' · '}
+          {r.vehicle_id
+            ? (r.vehicle ? `${r.vehicle.plate || r.vehicle.brand || 'عربية'}` : 'عربية')
+            : 'مصروف عام'}
+        </span>
+      </div>
+    ),
+    sortValue: (r) => r.employee_name || '',
+    mobile: 'badge',
+  },
+  {
     id: 'scope',
     header: 'النطاق',
     cell: (r) => (
@@ -61,24 +84,12 @@ const columns: DataColumn<Expense>[] = [
   },
   { id: 'category', header: 'التصنيف', cell: (r) => <Badge tone="muted" dot={false}>{r.category}</Badge>, sortValue: (r) => r.category },
   {
-    id: 'employee',
-    header: 'صاحب العهدة / الموظف',
-    cell: (r) => r.employee_name || '—',
-    sortValue: (r) => r.employee_name || '',
-  },
-  {
     id: 'who',
     header: 'من سجّل',
     cell: (r) => r.recorded_by_name || '—',
     sortValue: (r) => r.recorded_by_name || '',
   },
-  {
-    id: 'method',
-    header: 'الدفع',
-    cell: (r) => (r.from_petty_cash ? 'من العهدة' : methodLabel[r.payment_method] || r.payment_method),
-    sortValue: (r) => r.payment_method,
-  },
-  { id: 'amount', header: 'المبلغ', cell: (r) => <strong>{formatMoney(r.amount)}</strong>, sortValue: (r) => Number(r.amount), mobile: 'badge' },
+  { id: 'amount', header: 'المبلغ', cell: (r) => <strong>{formatMoney(r.amount)}</strong>, sortValue: (r) => Number(r.amount) },
 ]
 
 export function ExpensesPage() {
@@ -117,6 +128,35 @@ export function ExpensesPage() {
     ],
     [],
   )
+
+  const selectedEmployee = useMemo(
+    () => employees.find((e) => String(e.id) === employeeId) || null,
+    [employees, employeeId],
+  )
+
+  const custodyOwnerLabel = useMemo(() => {
+    if (summary.employee_name) return summary.employee_name
+    if (selectedEmployee) return selectedEmployee.name
+    if (summary.is_aggregated === false && employeeId) return `موظف #${employeeId}`
+    return null
+  }, [summary.employee_name, summary.is_aggregated, selectedEmployee, employeeId])
+
+  const metricLabel = custodyOwnerLabel
+    ? `ملخص عهدة · ${custodyOwnerLabel}`
+    : 'ملخص كل العُهد (مجمّع)'
+
+  const listContextParts = useMemo(() => {
+    const parts: string[] = []
+    if (custodyOwnerLabel) parts.push(`موظف العهدة: ${custodyOwnerLabel}`)
+    else if (canBrowseEmployees) parts.push('كل الموظفين')
+    if (chip === 'vehicle') parts.push('نطاق: عربيات')
+    if (chip === 'general') parts.push('نطاق: عام')
+    if (dateFrom || dateTo) {
+      parts.push(`الفترة: ${dateFrom ? formatDate(dateFrom) : 'البداية'} ← ${dateTo ? formatDate(dateTo) : 'اليوم'}`)
+    }
+    if (search.trim()) parts.push(`بحث: «${search.trim()}»`)
+    return parts
+  }, [custodyOwnerLabel, canBrowseEmployees, chip, dateFrom, dateTo, search])
 
   useEffect(() => {
     const t = window.setTimeout(() => {
@@ -214,7 +254,7 @@ export function ExpensesPage() {
     <div className="rpm-stack">
       <PageHeader
         title="المصروفات"
-        subtitle="عام · عربيات · مع تتبّع العهدة ومن سجّل ومتى"
+        subtitle="كل صف يوضح تبع مين (موظف العهدة) · النطاق · ومن سجّل — ملخص العهدة فوق القائمة منفصل عن مجموع صفوف الفلتر"
         action={
           <>
             {canReport ? (
@@ -230,19 +270,24 @@ export function ExpensesPage() {
       {canCreate ? <Fab label="مصروف جديد" onClick={openCreate} /> : null}
 
       <MetricCardGrid
-        label="ملخص العهدة"
+        label={metricLabel}
         items={[
           { id: 'topup', label: 'إجمالي العهدة', value: summary.total_topup, format: 'money', tone: 'success', icon: <IconCash size={16} /> },
-          { id: 'spent', label: 'إجمالي المنصرف', value: summary.total_spent, format: 'money', tone: 'warning', icon: <IconReceipt size={16} /> },
+          { id: 'spent', label: 'إجمالي المنصرف من العهدة', value: summary.total_spent, format: 'money', tone: 'warning', icon: <IconReceipt size={16} /> },
           { id: 'balance', label: 'الرصيد المتبقي الحالي', value: summary.balance, format: 'money', tone: summary.balance > 0 ? 'success' : 'warning', icon: <IconWallet size={16} /> },
         ]}
       />
+      {!custodyOwnerLabel && canBrowseEmployees ? (
+        <p className="exp-hint muted">
+          الكروت أعلاه مجموع كل العُهد. اختر موظفاً من الفلتر لتشوف عهدته لوحدها بوضوح، والقائمة تحت تتبع نفس الفلتر.
+        </p>
+      ) : null}
 
       <section className="rpm-panel" aria-label="فلاتر المصروفات">
         <div className="rpm-form-grid">
           {canBrowseEmployees ? (
             <SelectField
-              label="الموظف"
+              label="موظف العهدة"
               searchable
               searchPlaceholder="ابحث باسم الموظف…"
               value={employeeId}
@@ -286,6 +331,17 @@ export function ExpensesPage() {
           </div>
         ) : null}
       </section>
+
+      <div className="exp-context" role="status">
+        <div className="exp-context__main">
+          <strong>عرض القائمة:</strong>
+          <span>{listContextParts.join(' · ') || 'كل المصروفات الظاهرة لك'}</span>
+        </div>
+        <div className="exp-context__totals">
+          <span>{summary.count} مصروف</span>
+          <span className="tabular-nums">مجموع القائمة {formatMoney(summary.list_spent ?? 0)}</span>
+        </div>
+      </div>
 
       <FilterBar
         search={search}
