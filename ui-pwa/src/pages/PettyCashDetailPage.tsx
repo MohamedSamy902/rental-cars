@@ -125,7 +125,11 @@ export function PettyCashDetailPage() {
   const [saving, setSaving] = useState(false)
   const [move, setMove] = useState({ amount: '', moved_on: todayCivilIso(), notes: '' })
   const [clearanceOpen, setClearanceOpen] = useState(false)
-  const [clearance, setClearance] = useState<{ notes: string; mode: 'keep' | 'zero' }>({ notes: '', mode: 'keep' })
+  const [clearance, setClearance] = useState<{ notes: string; mode: 'keep' | 'zero'; balance_after: string }>({
+    notes: '',
+    mode: 'keep',
+    balance_after: '',
+  })
   const [clearancePreview, setClearancePreview] = useState<{
     summary: Summary
     rows: LedgerRow[]
@@ -414,7 +418,7 @@ export function PettyCashDetailPage() {
 
   async function openClearanceSheet() {
     if (!id) return
-    setClearance({ notes: '', mode: 'keep' })
+    setClearance({ notes: '', mode: 'keep', balance_after: '' })
     setClearanceNowLabel(formatDateTime(new Date().toISOString()))
     setClearanceOpen(true)
     setClearancePreview(null)
@@ -426,8 +430,12 @@ export function PettyCashDetailPage() {
       }>(`/petty-cash/${id}`)
       const preview = buildClearancePreview(res.data.summary, res.data.ledger || [])
       setClearancePreview(preview)
-      // افتراضي: إبقاء المتبقي معه
-      setClearance({ notes: '', mode: 'keep' })
+      // افتراضي: إبقاء المتبقي معه — قابل للتعديل من الحقل
+      setClearance({
+        notes: '',
+        mode: 'keep',
+        balance_after: String(Math.max(0, Math.trunc(preview.remaining))),
+      })
     } catch (e) {
       toast.error((e as ApiError).message)
     } finally {
@@ -449,7 +457,18 @@ export function PettyCashDetailPage() {
       toast.error('لا يمكن التصفية والرصيد سالب — سدّد العجز أولاً.')
       return
     }
-    const balanceAfter = clearance.mode === 'zero' ? 0 : Math.max(0, Math.trunc(current))
+    let balanceAfter = 0
+    if (clearance.mode === 'zero') {
+      balanceAfter = 0
+    } else {
+      const raw = String(clearance.balance_after ?? '').replace(/,/g, '').trim()
+      const parsed = raw === '' ? Math.max(0, Math.trunc(current)) : Math.trunc(Number(raw))
+      if (!Number.isFinite(parsed) || parsed < 0) {
+        toast.error('أدخل رصيداً بعد التصفية صحيحاً (صفر أو أكثر).')
+        return
+      }
+      balanceAfter = parsed
+    }
     setSaving(true)
     try {
       // التاريخ/الوقت من السيرفر لحظة التأكيد — بلا اختيار يدوي
@@ -463,7 +482,7 @@ export function PettyCashDetailPage() {
       toast.success(res.message || 'تم تصفية العهدة.')
       setClearanceOpen(false)
       setClearancePreview(null)
-      setClearance({ notes: '', mode: 'keep' })
+      setClearance({ notes: '', mode: 'keep', balance_after: '' })
       await load()
     } catch (e) {
       toast.error((e as ApiError).message)
@@ -663,7 +682,15 @@ export function PettyCashDetailPage() {
           <>
             <Button
               loading={saving}
-              disabled={clearancePreviewLoading || Number(clearancePreview?.remaining ?? summary.current_balance ?? summary.balance ?? 0) < 0}
+              disabled={(() => {
+                const rem = Number(clearancePreview?.remaining ?? summary.current_balance ?? summary.balance ?? 0)
+                if (clearancePreviewLoading || rem < 0) return true
+                if (clearance.mode !== 'keep') return false
+                const raw = String(clearance.balance_after ?? '').replace(/,/g, '').trim()
+                if (raw === '') return false
+                const n = Math.trunc(Number(raw))
+                return !Number.isFinite(n) || n < 0
+              })()}
               onClick={() => void saveClearance()}
             >
               تأكيد التصفية
@@ -682,9 +709,13 @@ export function PettyCashDetailPage() {
           {(() => {
             const remainingNow = Number(clearancePreview?.remaining ?? summary.current_balance ?? summary.balance ?? 0)
             const mode = clearance.mode
-            const desired = mode === 'zero' ? 0 : Math.max(0, Math.trunc(remainingNow))
-            const returned = Math.max(0, remainingNow - desired)
-            const carried = Math.min(Math.max(0, remainingNow), desired)
+            const raw = String(clearance.balance_after ?? '').replace(/,/g, '').trim()
+            const parsedKeep = raw === '' ? Math.max(0, Math.trunc(remainingNow)) : Math.trunc(Number(raw))
+            const desiredOk = mode === 'zero' || (Number.isFinite(parsedKeep) && parsedKeep >= 0)
+            const desired = mode === 'zero' ? 0 : (desiredOk ? parsedKeep : 0)
+            const returned = desiredOk ? Math.max(0, remainingNow - desired) : 0
+            const carried = desiredOk ? Math.min(Math.max(0, remainingNow), desired) : 0
+            const extra = desiredOk ? Math.max(0, desired - Math.max(0, remainingNow)) : 0
             return (
               <>
                 <p className="pcd-clearance__when muted">
@@ -698,10 +729,14 @@ export function PettyCashDetailPage() {
                     aria-checked={mode === 'keep'}
                     className={`pcd-clearance__choice-btn${mode === 'keep' ? ' is-active' : ''}`}
                     disabled={clearancePreviewLoading}
-                    onClick={() => setClearance({ ...clearance, mode: 'keep' })}
+                    onClick={() => setClearance({
+                      ...clearance,
+                      mode: 'keep',
+                      balance_after: clearance.balance_after || String(Math.max(0, Math.trunc(remainingNow))),
+                    })}
                   >
                     <strong>إبقاء المتبقي</strong>
-                    <span>{formatMoney(Math.max(0, remainingNow))} معه بعد التصفية</span>
+                    <span>عدّل المبلغ اللي هيفضل معاه</span>
                     {mode === 'keep' ? <em>الافتراضي</em> : null}
                   </button>
                   <button
@@ -716,12 +751,28 @@ export function PettyCashDetailPage() {
                     <span>استلام {formatMoney(Math.max(0, remainingNow))} للصندوق</span>
                   </button>
                 </div>
-                <p className="pcd-clearance__plan muted">
-                  بعد التأكيد:
-                  {carried > 0 ? ` يبقى معه ${formatMoney(carried)}` : ' لا يبقى معه شيء'}
-                  {returned > 0 ? ` · يُستلم للصندوق ${formatMoney(returned)}` : ''}
-                  {` · الرصيد النهائي ${formatMoney(desired)}`}
-                </p>
+                {mode === 'keep' ? (
+                  <MoneyField
+                    label="الرصيد معه بعد التصفية"
+                    required
+                    value={clearance.balance_after}
+                    onChange={(e) => setClearance({ ...clearance, mode: 'keep', balance_after: e.target.value })}
+                    hint={`المتبقي الحالي ${formatMoney(Math.max(0, remainingNow))} — عدّل الرقم لو هتستلم جزء للصندوق أو هتديله زيادة.`}
+                  />
+                ) : null}
+                {desiredOk ? (
+                  <p className="pcd-clearance__plan muted">
+                    بعد التأكيد:
+                    {carried > 0 ? ` يبقى معه ${formatMoney(carried)}` : ' لا يبقى معه شيء'}
+                    {extra > 0 ? ` · تغذية إضافية ${formatMoney(extra)}` : ''}
+                    {returned > 0 ? ` · يُستلم للصندوق ${formatMoney(returned)}` : ''}
+                    {` · الرصيد النهائي ${formatMoney(desired)}`}
+                  </p>
+                ) : (
+                  <p className="pcd-clearance__plan" role="alert" style={{ color: 'var(--danger-ink, #991b1b)' }}>
+                    أدخل مبلغاً صحيحاً (صفر أو أكثر) ليُعتمد عند التأكيد.
+                  </p>
+                )}
               </>
             )
           })()}
