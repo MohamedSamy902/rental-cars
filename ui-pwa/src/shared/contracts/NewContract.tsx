@@ -405,7 +405,7 @@ export function NewContractProvider({ children }: { children: ReactNode }) {
   async function onSave() {
     setErrors({})
     const paidRaw = form.payment_amount.trim()
-    const paid = paidRaw !== '' ? Number(paidRaw) : NaN
+    const paid = paidRaw === '' ? 0 : Number(paidRaw)
     const rate = Number(form.daily_rate || 0)
     const halfMonthly = Number(form.half_monthly_rate || 0)
     const monthly = Number(form.monthly_rate || 0)
@@ -427,12 +427,7 @@ export function NewContractProvider({ children }: { children: ReactNode }) {
     const deliveryNow = form.has_delivery_service ? Math.max(0, Number(form.delivery_service_fee || 0)) : 0
     const rentNow = days && rate ? estimatePeriodRent(days, rate, halfMonthly, monthly) : 0
     const total = rentNow ? rentNow + deliveryNow + prepaidAmount : 0
-    if (!Number.isFinite(paid) || paid < 1) {
-      setErrors({ payment_amount: 'دفعة عند الإنشاء مطلوبة وأكبر من صفر' })
-      toast.error('لا تأجير بلا دفع — أدخل دفعة عند الإنشاء')
-      return
-    }
-    if (paid < 0) {
+    if (!Number.isFinite(paid) || paid < 0) {
       setErrors({ payment_amount: 'لا يجوز مبلغ سالب' })
       toast.error('لا يجوز مبلغ سالب')
       return
@@ -444,8 +439,10 @@ export function NewContractProvider({ children }: { children: ReactNode }) {
     }
     const left = Math.max(0, total - paid)
     if (left > 0 && !form.balance_due_on) {
-      setErrors({ balance_due_on: 'حدد تاريخ تحصيل باقي المبلغ' })
-      toast.error('حدد تاريخ تحصيل باقي المبلغ')
+      setErrors({ balance_due_on: 'حدد تاريخ تحصيل المتبقي على العميل' })
+      toast.error(paid < 1
+        ? 'حدد تاريخ تحصيل المبلغ — العقد بلا دفعة والمتبقي كله على العميل'
+        : 'حدد تاريخ تحصيل باقي المبلغ')
       return
     }
     if (form.include_vehicle_value_obligation && !form.vehicle_value_text.trim()) {
@@ -967,37 +964,38 @@ export function NewContractProvider({ children }: { children: ReactNode }) {
               </p>
               <p className="muted" style={{ marginBlockStart: '0.35rem' }}>
                 إجمالي بنود العقد (بدون التأمين) {formatMoney(estimatedTotal)}
-                {paidNow > 0 ? ` · مدفوع الآن ${formatMoney(paidNow)} · المتبقي ${formatMoney(remainingBalance)}` : ' · دفعة عند الإنشاء مطلوبة'}
+                {` · مدفوع الآن ${formatMoney(paidNow)} · المتبقي على العميل ${formatMoney(remainingBalance)}`}
               </p>
             </div>
           ) : null}
 
           <MoneyField
             label="دفعة عند الإنشاء"
-            required
             value={form.payment_amount}
             error={errors.payment_amount}
             onChange={(e) => setForm({ ...form, payment_amount: e.target.value })}
-            hint="مطلوبة · أكبر من صفر · لا تتجاوز إجمالي العقد التقديري (بدون التأمين)"
+            hint="صفر مسموح — المتبقي كله على العميل · لا تتجاوز إجمالي العقد التقديري (بدون التأمين)"
           />
-          <SelectField
-            label="طريقة الدفعة"
-            value={form.payment_method}
-            onChange={(e) => setForm({ ...form, payment_method: e.target.value })}
-            options={[
-              { value: 'cash', label: 'نقدي' },
-              { value: 'card', label: 'بطاقة' },
-              { value: 'transfer', label: 'تحويل' },
-            ]}
-          />
-          {remainingBalance > 0 && paidNow > 0 ? (
+          {paidNow > 0 ? (
+            <SelectField
+              label="طريقة الدفعة"
+              value={form.payment_method}
+              onChange={(e) => setForm({ ...form, payment_method: e.target.value })}
+              options={[
+                { value: 'cash', label: 'نقدي' },
+                { value: 'card', label: 'بطاقة' },
+                { value: 'transfer', label: 'تحويل' },
+              ]}
+            />
+          ) : null}
+          {remainingBalance > 0 ? (
             <DateField
-              label="تاريخ تحصيل باقي المبلغ"
+              label={paidNow > 0 ? 'تاريخ تحصيل باقي المبلغ' : 'تاريخ تحصيل المبلغ على العميل'}
               required
               value={form.balance_due_on}
               error={errors.balance_due_on}
               onChange={(e) => setForm({ ...form, balance_due_on: e.target.value })}
-              hint="يصل إشعار قبل الموعد بيومين ويتكرر حتى استلام الباقي بالكامل"
+              hint="يصل إشعار قبل الموعد بيومين ويتكرر حتى التحصيل بالكامل"
             />
           ) : null}
           <TextField

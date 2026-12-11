@@ -549,7 +549,9 @@ export function ContractActionSheet({ action, selected, vehicles, saving, form, 
             }}
           >
             <strong>المبلغ المتبقي على العميل {formatMoney(returnOwed)}</strong>
-            <span className="muted">هل استلمت هذا المبلغ فعلاً عند الاستلام؟ (الأغلب نعم — حدّد طريقه إن استلمته، أو تاريخه إن سيظل مؤجلاً.)</span>
+            <span className="muted">
+              تقدر تستلم العربية والإيجار يخلص والمتبقي لسه على العميل. فعّل «استلمته بالفعل» فقط لو قبضت المبلغ دلوقتي، وإلا حط تاريخ تحصيل.
+            </span>
             <label style={{ display: 'flex', alignItems: 'center', gap: '0.5rem', fontWeight: 700 }}>
               <input
                 type="checkbox"
@@ -573,9 +575,9 @@ export function ContractActionSheet({ action, selected, vehicles, saving, form, 
               <DateField
                 label="تاريخ تحصيل المتبقي"
                 required
-                value={form.balance_due_on}
+                value={form.balance_due_on || selected?.balance_due_on || ''}
                 onChange={(e) => patch({ balance_due_on: e.target.value })}
-                hint="سيظل المبلغ مطلوباً بهذا التاريخ ولا يُسجَّل كمحصّل."
+                hint="العقد يكتمل والاستلام يتم — المبلغ يبقى مطلوباً بهذا التاريخ بلا تسجيل تحصيل."
               />
             )}
           </div>

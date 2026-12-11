@@ -121,11 +121,12 @@ class OwnerVehicleContractRequiredFieldsTest extends TestCase
         ]);
     }
 
-    public function test_contract_create_requires_positive_payment_not_over_rent_total(): void
+    public function test_contract_create_allows_zero_payment_with_balance_due(): void
     {
         $this->injectRequiredCreateFields = false;
         $starts = now()->addDay()->startOfHour();
         $ends = $starts->copy()->addDays(2);
+        $due = now()->addDays(3)->toDateString();
 
         $this->postJson('/api/contracts', [
             'customer_id' => $this->customer->id,
@@ -135,6 +136,7 @@ class OwnerVehicleContractRequiredFieldsTest extends TestCase
             'daily_rate' => 500,
         ])->assertStatus(422)->assertJsonValidationErrors(['payment_amount']);
 
+        // صفر بلا تاريخ تحصيل = مرفوض
         $this->postJson('/api/contracts', [
             'customer_id' => $this->customer->id,
             'vehicle_id' => $this->vehicle->id,
@@ -142,7 +144,7 @@ class OwnerVehicleContractRequiredFieldsTest extends TestCase
             'planned_ends_at' => $ends->toDateTimeString(),
             'daily_rate' => 500,
             'payment_amount' => 0,
-        ])->assertStatus(422)->assertJsonValidationErrors(['payment_amount']);
+        ])->assertStatus(422)->assertJsonValidationErrors(['balance_due_on']);
 
         $this->postJson('/api/contracts', [
             'customer_id' => $this->customer->id,
@@ -163,15 +165,36 @@ class OwnerVehicleContractRequiredFieldsTest extends TestCase
             'payment_amount' => 1501,
         ])->assertStatus(422)->assertJsonValidationErrors(['payment_amount']);
 
-        $this->postJson('/api/contracts', [
+        // صفر مع تاريخ تحصيل = مسموح (المتبقي كله على العميل)
+        $zero = $this->postJson('/api/contracts', [
             'customer_id' => $this->customer->id,
             'vehicle_id' => $this->vehicle->id,
             'starts_at' => $starts->toDateTimeString(),
             'planned_ends_at' => $ends->toDateTimeString(),
             'daily_rate' => 500,
+            'payment_amount' => 0,
+            'balance_due_on' => $due,
+        ])->assertCreated();
+        $createdId = (int) $zero->json('data.id');
+        $this->assertNotNull(
+            \App\Models\Contract::query()->findOrFail($createdId)->balance_due_on
+        );
+        $this->assertSame(
+            0,
+            \App\Models\Payment::query()->where('link_id', $createdId)->where('direction', 'in')->count()
+        );
+
+        $laterStarts = $ends->copy()->addDay();
+        $laterEnds = $laterStarts->copy()->addDays(2);
+        $this->postJson('/api/contracts', [
+            'customer_id' => $this->customer->id,
+            'vehicle_id' => $this->vehicle->id,
+            'starts_at' => $laterStarts->toDateTimeString(),
+            'planned_ends_at' => $laterEnds->toDateTimeString(),
+            'daily_rate' => 500,
             'payment_amount' => 500,
             'payment_method' => 'cash',
-            'balance_due_on' => now()->addDays(3)->toDateString(),
+            'balance_due_on' => $due,
         ])->assertCreated();
     }
 }

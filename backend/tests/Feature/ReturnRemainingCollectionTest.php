@@ -164,4 +164,42 @@ class ReturnRemainingCollectionTest extends TestCase
 
         $this->assertSame('active', Contract::query()->findOrFail($id)->status);
     }
+
+    public function test_unpaid_create_handover_and_return_keeps_full_balance_on_customer(): void
+    {
+        $due = now()->addDays(14)->toDateString();
+        $create = $this->postJson('/api/contracts', [
+            'payment_amount' => 0,
+            'customer_id' => $this->customer->id,
+            'vehicle_id' => $this->vehicle->id,
+            'starts_at' => now()->toIso8601String(),
+            'duration_days' => 5,
+            'daily_rate' => 1000,
+            'deposit' => 2000,
+            'balance_due_on' => $due,
+        ])->assertCreated();
+        $id = (int) $create->json('data.id');
+
+        $this->postJson("/api/contracts/{$id}/approve")->assertOk();
+        $this->postJson("/api/contracts/{$id}/handover", ['odometer_out' => 10000])->assertOk();
+
+        $active = Contract::query()->findOrFail($id);
+        $this->assertSame('active', $active->status);
+        $this->assertSame(5000, app(ContractLedgerMath::class)->remainingCollectible($active));
+
+        $this->postJson("/api/contracts/{$id}/return", [
+            'odometer_in' => 10100,
+            'period_rent_amount' => 5000,
+            'remaining_collected' => false,
+            'balance_due_on' => $due,
+        ])->assertOk()->assertJsonPath('data.status', 'completed');
+
+        $done = Contract::query()->findOrFail($id);
+        $this->assertSame(5000, app(ContractLedgerMath::class)->remainingCollectible($done));
+        $this->assertSame($due, $done->balance_due_on?->toDateString());
+        $this->assertSame(0, Payment::query()
+            ->where('link_id', $id)
+            ->where('direction', 'in')
+            ->count());
+    }
 }
