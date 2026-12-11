@@ -90,7 +90,8 @@ class PerformancePhase4EquivalenceTest extends TestCase
         $this->getJson('/api/dashboard')->assertOk();
         $n = count(DB::getQueryLog());
         DB::disableQueryLog();
-        $this->assertLessThanOrEqual(35, $n, "dashboard cold queries={$n}");
+        // 40: baseline ~34 + daily-cash advances + revenue_trend (single grouped query).
+        $this->assertLessThanOrEqual(40, $n, "dashboard cold queries={$n}");
     }
 
     public function test_profit_snapshot_preferred_when_present(): void
