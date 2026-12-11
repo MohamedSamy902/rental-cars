@@ -213,6 +213,10 @@ class PettyCashLedgerService
                         $label = 'مصروف · '.$expense->title;
                         $vehicle = $expense->vehicle;
                         $sourceLabel = 'مصروف #'.$expense->id.($expense->category ? ' · '.$expense->category : '');
+                    } elseif (trim((string) ($movement->notes ?? '')) !== '') {
+                        // حركات يدوية/بذرة بلا رابط مصروف — البيان من الملاحظات حتى لا تبقى غامضة.
+                        $label = trim((string) $movement->notes);
+                        $sourceLabel = 'صرف عهدة بلا رابط مصروف';
                     }
                 }
             }
@@ -470,12 +474,14 @@ class PettyCashLedgerService
         $periodRemaining = ($from !== null && $from !== '')
             ? ($openingBeforePeriod + $openingInPeriod + $totalTopup - $totalSpent - $totalReturned)
             : ($hasDateFilter
-                ? ($explicitOpening + $totalTopup - $totalSpent - $totalReturned)
+                ? ($opening + $totalTopup - $totalSpent - $totalReturned)
                 : $currentBalance);
 
+        // opening_balance يُظهر فرق التوفيق المحسوب (إن وُجد) للتدقيق دون إعادة كتابة الرصيد (ك٫١ / V4-04).
+        // بعد التصفية: الفترة الجديدة تبدأ من صفر ظاهر.
         $summaryOpening = ($from !== null && $from !== '')
             ? ($openingBeforePeriod + $openingInPeriod)
-            : ($lastClearedOn !== null ? 0 : $explicitOpening);
+            : ($lastClearedOn !== null ? 0 : $opening);
 
         return [
             'account' => $account,
