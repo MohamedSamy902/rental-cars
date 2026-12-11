@@ -89,6 +89,11 @@ echo "==> تصحيح رسوم/أيام التأخير التلقائية (إن �
 "$PHP_BIN" artisan contracts:correct-auto-late-closes --apply --force --surplus=credit \
   2>/dev/null || echo "تنبيه: contracts:correct-auto-late-closes تُخطّي أو غير متاح بعد"
 
+# مرآة صرف العهدة اليتيم كمصروفات ظاهرة — بلا خصم إضافي (ك٫١).
+echo "==> مرآة صرف العهدة بلا مصروف → /expenses"
+"$PHP_BIN" artisan expenses:backfill-from-petty-spends --apply --force \
+  2>/dev/null || echo "تنبيه: expenses:backfill-from-petty-spends تُخطّي أو غير متاح بعد"
+
 "$PHP_BIN" artisan config:cache
 "$PHP_BIN" artisan route:cache
 "$PHP_BIN" artisan view:cache 2>/dev/null || true
