@@ -527,11 +527,25 @@ export function PettyCashDetailPage() {
 
       <MetricCardGrid
         label={summary.last_cleared_on
-          ? `ملخص العهدة · من بعد التصفية ${formatDate(summary.last_cleared_on)}`
+          ? `ملخص الفترة الحالية · من بعد التصفية ${formatDate(summary.last_cleared_on)}`
           : 'ملخص العهدة'}
         items={[
-          { id: 'topup', label: 'إجمالي العهدة', value: summary.total_topup, format: 'money', tone: 'success', icon: <IconCash size={16} /> },
-          { id: 'spent', label: 'إجمالي المنصرف', value: summary.total_spent, format: 'money', tone: 'warning', icon: <IconReceipt size={16} /> },
+          {
+            id: 'topup',
+            label: summary.last_cleared_on ? 'عهدة الفترة' : 'إجمالي العهدة',
+            value: summary.total_topup,
+            format: 'money',
+            tone: 'success',
+            icon: <IconCash size={16} />,
+          },
+          {
+            id: 'spent',
+            label: summary.last_cleared_on ? 'منصرف الفترة' : 'إجمالي المنصرف',
+            value: summary.total_spent,
+            format: 'money',
+            tone: 'warning',
+            icon: <IconReceipt size={16} />,
+          },
           { id: 'balance', label: 'الرصيد المتبقي الحالي', value: summary.balance, format: 'money', tone: summary.balance > 0 ? 'success' : 'warning', icon: <IconWallet size={16} /> },
         ]}
       />
