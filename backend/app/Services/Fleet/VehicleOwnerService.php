@@ -13,7 +13,7 @@ use App\Models\TenantSetting;
 use App\Models\Vehicle;
 use App\Models\VehicleOwner;
 use App\Services\Accounting\AccountingService;
-use DateTimeImmutable;
+use App\Services\Accounting\MonthSettlement;
 use DomainException;
 use Illuminate\Support\Facades\DB;
 
@@ -360,9 +360,7 @@ class VehicleOwnerService
 
         $this->assertMonthOpenForAccrual($yearMonth);
 
-        $this->accounting->ensureChartOfAccounts();
-        $this->ensureOwnerAccounts();
-
+        // النموذج التشغيلي = صرف نقدي على 5200 فقط. لا قيود استحقاق 5200/2100 (تسبب تضاعف قائمة الدخل).
         return DB::transaction(function () use ($owner, $vehicle, $yearMonth, $amount, $userId) {
             $again = OwnerMonthDue::query()
                 ->where('owner_id', $owner->id)
@@ -374,40 +372,12 @@ class VehicleOwnerService
                 return $again;
             }
 
-            $payable = Account::query()->where('code', '2100')->firstOrFail();
-            $expense = Account::query()->where('code', '5200')->firstOrFail();
-            $entryDate = $yearMonth.'-01';
-            $source = "owner_accrual:{$vehicle->id}:{$yearMonth}";
-            $entry = JournalEntry::query()->where('source', $source)->lockForUpdate()->first();
-            if (! $entry) {
-                $entry = JournalEntry::query()->create([
-                    'entry_date' => $entryDate,
-                    'narration' => "استحقاق مالك {$owner->full_name} · {$vehicle->code} · {$yearMonth}",
-                    'source' => $source,
-                    'posted_by' => $userId,
-                ]);
-                JournalLine::query()->create([
-                    'journal_entry_id' => $entry->id,
-                    'account_id' => $expense->id,
-                    'debit' => $amount,
-                    'credit' => 0,
-                    'vehicle_id' => $vehicle->id,
-                ]);
-                JournalLine::query()->create([
-                    'journal_entry_id' => $entry->id,
-                    'account_id' => $payable->id,
-                    'debit' => 0,
-                    'credit' => $amount,
-                    'vehicle_id' => $vehicle->id,
-                ]);
-            }
-
             $due = OwnerMonthDue::query()->create([
                 'owner_id' => $owner->id,
                 'vehicle_id' => $vehicle->id,
                 'year_month' => $yearMonth,
                 'amount' => $amount,
-                'journal_entry_id' => $entry->id,
+                'journal_entry_id' => null,
                 'created_by' => $userId,
             ]);
 
@@ -425,7 +395,8 @@ class VehicleOwnerService
                     'year' => (int) substr($yearMonth, 0, 4),
                     'month' => (int) substr($yearMonth, 5, 2),
                     'amount' => $amount,
-                    'journal_entry_id' => $entry->id,
+                    'journal_entry_id' => null,
+                    'journals' => false,
                 ],
             ]);
 
@@ -446,18 +417,19 @@ class VehicleOwnerService
     }
 
     /**
+     * صرف للمالك مع توزيع تلقائي: يُصفّي الشهور المكتملة الأقدم أولاً (التسجيل داخل شهر التصفية)،
+     * وأي زيادة عن المتأخر تُحمَّل على الشهر المدني الحالي. التاريخ المحاسبي = آخر يوم في شهر التحميل
+     * (ليس يوم الصرف الحقيقي).
+     *
      * @param  array<string, mixed>  $data
+     * @return list<OwnerPayout>
      */
-    public function payout(VehicleOwner $owner, array $data, ?int $userId = null): OwnerPayout
+    public function payout(VehicleOwner $owner, array $data, ?int $userId = null): array
     {
         $amount = (int) $data['amount'];
         if ($amount < 1) {
             throw new DomainException('مبلغ السحب يجب أن يكون أكبر من صفر.');
         }
-
-        $paidOn = (string) ($data['paid_on'] ?? now()->toDateString());
-        $date = new DateTimeImmutable($paidOn);
-        $this->accounting->assertMonthOpen((int) $date->format('Y'), (int) $date->format('n'));
 
         $vehicleId = isset($data['vehicle_id']) ? (int) $data['vehicle_id'] : null;
         if ($vehicleId) {
@@ -468,53 +440,148 @@ class VehicleOwnerService
         }
 
         $method = (string) ($data['payment_method'] ?? 'cash');
+        $extraNotes = trim((string) ($data['notes'] ?? ''));
         $this->accounting->ensureChartOfAccounts();
         $this->ensureOwnerAccounts();
 
-        // صرف تشغيلي = مصروف إيجار ملاك مباشرة مقابل النقدية (بلا ترحيل استحقاق / بلا سقف متبقي).
-        return DB::transaction(function () use ($owner, $amount, $paidOn, $method, $vehicleId, $data, $userId) {
+        $tz = config('app.timezone', 'Africa/Cairo');
+        $currentYm = MonthSettlement::currentYearMonth($tz);
+
+        return DB::transaction(function () use ($owner, $amount, $method, $vehicleId, $extraNotes, $userId, $currentYm, $tz) {
             OwnerPayout::query()->where('owner_id', $owner->id)->lockForUpdate()->get();
+
+            $openByMonth = $this->openDuesByMonth($owner);
+            $chunks = MonthSettlement::allocate($amount, $openByMonth, $currentYm);
+            if ($chunks === []) {
+                throw new DomainException('لا يوجد مبلغ لتسجيله.');
+            }
 
             $expense = Account::query()->where('code', '5200')->firstOrFail();
             $cashCode = $method === 'transfer' || $method === 'bank' ? '1100' : '1000';
             $cash = Account::query()->where('code', $cashCode)->firstOrFail();
 
-            $payout = OwnerPayout::query()->create([
-                'owner_id' => $owner->id,
-                'vehicle_id' => $vehicleId,
-                'amount' => $amount,
-                'paid_on' => $paidOn,
-                'payment_method' => $method,
-                'notes' => $data['notes'] ?? null,
-                'journal_entry_id' => null,
-                'recorded_by' => $userId,
-            ]);
+            $created = [];
+            foreach ($chunks as $chunk) {
+                $forMonth = $chunk['for_month'];
+                $chunkAmount = (int) $chunk['amount'];
+                $kind = (string) $chunk['kind'];
+                $paidOn = MonthSettlement::monthEndDate($forMonth, $tz);
+                $label = $kind === 'settlement'
+                    ? MonthSettlement::settlementLabel($forMonth)
+                    : MonthSettlement::drawLabel($forMonth);
+                $notes = $extraNotes !== '' ? $label.' · '.$extraNotes : $label;
 
-            $entry = JournalEntry::query()->create([
-                'entry_date' => $paidOn,
-                'narration' => "صرف شهري لمالك {$owner->full_name}",
-                'source' => 'owner_payout:'.$payout->id,
-                'posted_by' => $userId,
-            ]);
-            JournalLine::query()->create([
-                'journal_entry_id' => $entry->id,
-                'account_id' => $expense->id,
-                'debit' => $amount,
-                'credit' => 0,
-                'vehicle_id' => $vehicleId,
-            ]);
-            JournalLine::query()->create([
-                'journal_entry_id' => $entry->id,
-                'account_id' => $cash->id,
-                'debit' => 0,
-                'credit' => $amount,
-                'vehicle_id' => $vehicleId,
-            ]);
+                $payout = OwnerPayout::query()->create([
+                    'owner_id' => $owner->id,
+                    'vehicle_id' => $vehicleId,
+                    'amount' => $chunkAmount,
+                    'paid_on' => $paidOn,
+                    'for_month' => $forMonth,
+                    'kind' => $kind,
+                    'payment_method' => $method,
+                    'notes' => $notes,
+                    'journal_entry_id' => null,
+                    'recorded_by' => $userId,
+                ]);
 
-            $payout->update(['journal_entry_id' => $entry->id]);
+                $entry = JournalEntry::query()->create([
+                    'entry_date' => $paidOn,
+                    'narration' => "{$label} · مالك {$owner->full_name}",
+                    'source' => 'owner_payout:'.$payout->id,
+                    'posted_by' => $userId,
+                ]);
+                JournalLine::query()->create([
+                    'journal_entry_id' => $entry->id,
+                    'account_id' => $expense->id,
+                    'debit' => $chunkAmount,
+                    'credit' => 0,
+                    'vehicle_id' => $vehicleId,
+                ]);
+                JournalLine::query()->create([
+                    'journal_entry_id' => $entry->id,
+                    'account_id' => $cash->id,
+                    'debit' => 0,
+                    'credit' => $chunkAmount,
+                    'vehicle_id' => $vehicleId,
+                ]);
 
-            return $payout->fresh('vehicle');
+                $payout->update(['journal_entry_id' => $entry->id]);
+                $created[] = $payout->fresh('vehicle');
+            }
+
+            return $created;
         });
+    }
+
+    /**
+     * Earned owner dues per completed civil month (schedule shares; current month excluded by schedule).
+     *
+     * @return array<string, int>
+     */
+    public function earnedByMonth(VehicleOwner $owner): array
+    {
+        $tz = config('app.timezone', 'Africa/Cairo');
+        $today = now()->timezone($tz)->toDateString();
+        $countsFrom = $this->duesCountsFrom();
+
+        $earned = [];
+        $vehicles = Vehicle::query()
+            ->where('owner_id', $owner->id)
+            ->where('is_active', true)
+            ->whereNotNull('owner_monthly_amount')
+            ->where('owner_monthly_amount', '>', 0)
+            ->get(['owner_monthly_amount', 'owner_agreement_starts_on', 'owner_agreement_ends_on']);
+
+        foreach ($vehicles as $vehicle) {
+            $shares = $this->rentSchedule->shares(
+                $vehicle->owner_agreement_starts_on?->toDateString(),
+                $vehicle->owner_agreement_ends_on?->toDateString(),
+                (int) $vehicle->owner_monthly_amount,
+                $today,
+                $countsFrom,
+            );
+            foreach ($shares as $ym => $amount) {
+                $earned[$ym] = ($earned[$ym] ?? 0) + (int) $amount;
+            }
+        }
+        ksort($earned);
+
+        return $earned;
+    }
+
+    /**
+     * Open dues per completed civil month (earned − already paid for that for_month), oldest first.
+     *
+     * @return array<string, int>
+     */
+    public function openDuesByMonth(VehicleOwner $owner): array
+    {
+        $earned = $this->earnedByMonth($owner);
+
+        $paidByMonth = [];
+        foreach (
+            OwnerPayout::query()
+                ->where('owner_id', $owner->id)
+                ->get(['for_month', 'paid_on', 'amount']) as $payout
+        ) {
+            $ym = $payout->for_month
+                ?: ($payout->paid_on ? substr((string) $payout->paid_on->toDateString(), 0, 7) : null);
+            if ($ym === null || $ym === '') {
+                continue;
+            }
+            $paidByMonth[$ym] = ($paidByMonth[$ym] ?? 0) + (int) $payout->amount;
+        }
+
+        $open = [];
+        foreach ($earned as $ym => $due) {
+            $remaining = max(0, (int) $due - (int) ($paidByMonth[$ym] ?? 0));
+            if ($remaining > 0) {
+                $open[$ym] = $remaining;
+            }
+        }
+        ksort($open);
+
+        return $open;
     }
 
     /**
@@ -534,8 +601,6 @@ class VehicleOwnerService
         if ($paidOn === '') {
             throw new DomainException('تاريخ الصرف غير صالح.');
         }
-        $date = new DateTimeImmutable($paidOn);
-        $this->accounting->assertMonthOpen((int) $date->format('Y'), (int) $date->format('n'));
 
         DB::transaction(function () use ($owner, $payout, $userId, $paidOn) {
             $locked = OwnerPayout::query()
@@ -785,10 +850,16 @@ class VehicleOwnerService
         }
 
         $paidTotal = (int) OwnerPayout::query()->where('owner_id', $owner->id)->sum('amount');
-        $overdue = max(0, $earnedTotal - $paidTotal);
+        // المتأخر = مجموع الشهور المكتملة المفتوحة فقط (draw على الشهر الحالي لا يخفّض متأخر سابق).
+        $overdue = (int) array_sum($this->openDuesByMonth($owner));
         $monthPaid = (int) OwnerPayout::query()
             ->where('owner_id', $owner->id)
-            ->whereBetween('paid_on', [$ym.'-01', $ym.'-31'])
+            ->where(function ($q) use ($ym) {
+                $q->where('for_month', $ym)
+                    ->orWhere(function ($qq) use ($ym) {
+                        $qq->whereNull('for_month')->whereBetween('paid_on', [$ym.'-01', $ym.'-31']);
+                    });
+            })
             ->sum('amount');
         $vehiclesMonthly = (int) $vehicles->sum('owner_monthly_amount');
 

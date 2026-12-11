@@ -3,7 +3,6 @@
 namespace App\Services\Accounting;
 
 use App\Models\Account;
-use App\Models\AuditLog;
 use App\Models\Contract;
 use App\Models\Customer;
 use App\Models\Deposit;
@@ -18,6 +17,7 @@ use App\Models\SalaryAdvance;
 use App\Models\Vehicle;
 use App\Services\Contracts\ContractLedgerMath;
 use App\Services\Contracts\ContractPricingService;
+use App\Support\DepositCurrency;
 use Carbon\Carbon;
 use Carbon\CarbonImmutable;
 use Carbon\CarbonInterface;
@@ -121,40 +121,18 @@ class AccountingService
         }
     }
 
+    /**
+     * إقفال الشهر المحاسبي ملغى — التصفية (رواتب/ملاك) تحتاج الكتابة على الشهر السابق.
+     * تبقى الدالة للتوافق مع المسارات القديمة ولا ترفض.
+     */
     public function assertMonthOpen(int $year, int $month): void
     {
-        $lock = MonthLock::query()->where(compact('year', 'month'))->first();
-        if ($lock && $lock->isLocked()) {
-            throw new DomainException(sprintf('الشهر %04d-%02d مقفل ولا يمكن تعديله.', $year, $month));
-        }
+        // no-op: month lock feature retired
     }
 
     public function lockMonth(int $year, int $month, ?int $userId = null): MonthLock
     {
-        $lock = MonthLock::query()->firstOrNew(compact('year', 'month'));
-        if ($lock->isLocked()) {
-            throw new DomainException('الشهر مقفل مسبقاً.');
-        }
-
-        return DB::transaction(function () use ($lock, $year, $month, $userId) {
-            $this->recognizeRentForMonth($year, $month, $userId);
-
-            $lock->fill([
-                'locked_by' => $userId,
-                'locked_at' => now(),
-                'reopen_reason' => null,
-            ])->save();
-
-            AuditLog::query()->create([
-                'user_id' => $userId,
-                'action' => 'month_locked',
-                'record_type' => MonthLock::class,
-                'record_id' => $lock->id,
-                'after' => compact('year', 'month'),
-            ]);
-
-            return $lock;
-        });
+        throw new DomainException('إقفال الشهر المحاسبي ملغى — تصفية الرواتب وملاك العربيات تتم على الشهر السابق من الشهر التالي.');
     }
 
     /**
@@ -251,7 +229,7 @@ class AccountingService
 
         return $this->pricing->periodRent(
             $days,
-            (string) ($contract->rent_basis ?? \App\Services\Contracts\ContractPricingService::BASIS_DAILY),
+            (string) ($contract->rent_basis ?? ContractPricingService::BASIS_DAILY),
             $dailyRate,
             $contract->frozen_half_monthly_rate !== null ? (int) $contract->frozen_half_monthly_rate : null,
             $contract->frozen_monthly_rate !== null ? (int) $contract->frozen_monthly_rate : null,
@@ -515,29 +493,7 @@ class AccountingService
 
     public function reopenMonth(int $year, int $month, string $reason, ?int $userId = null): MonthLock
     {
-        $lock = MonthLock::query()->where(compact('year', 'month'))->first();
-        if (! $lock || ! $lock->isLocked()) {
-            throw new DomainException('الشهر غير مقفل.');
-        }
-        if (trim($reason) === '') {
-            throw new DomainException('سبب إعادة الفتح إلزامي.');
-        }
-
-        $lock->fill([
-            'locked_at' => null,
-            'locked_by' => null,
-            'reopen_reason' => $reason,
-        ])->save();
-
-        AuditLog::query()->create([
-            'user_id' => $userId,
-            'action' => 'month_reopened',
-            'record_type' => MonthLock::class,
-            'record_id' => $lock->id,
-            'after' => ['year' => $year, 'month' => $month, 'reason' => $reason],
-        ]);
-
-        return $lock;
+        throw new DomainException('إقفال الشهر المحاسبي ملغى — لا حاجة لإعادة الفتح.');
     }
 
     /**
@@ -962,7 +918,7 @@ class AccountingService
     public function postDepositHold(Deposit $deposit, Contract $contract, ?int $userId = null, ?string $method = null): JournalEntry
     {
         $cash = $this->methods->cashAccountCode($method ?? (string) ($deposit->collection_method ?? 'cash'));
-        $currency = \App\Support\DepositCurrency::normalize($contract->frozen_deposit_currency ?? null);
+        $currency = DepositCurrency::normalize($contract->frozen_deposit_currency ?? null);
 
         return $this->postTransfer(
             'deposit_hold:'.$deposit->id,
@@ -1282,6 +1238,7 @@ class AccountingService
         int $payrollPaid,
         int $ownersPaid,
         int $clientPayouts = 0,
+        int $salaryAdvances = 0,
     ): array {
         $income = $rentRevenue + $feesRevenue;
         $netCollected = $paymentsIn - $clientPayouts;
@@ -1290,7 +1247,8 @@ class AccountingService
         return [
             'uncollected' => $uncollected,
             'net_collected' => $netCollected,
-            'net_operating' => $netCollected - $expenses - $payrollPaid - $ownersPaid,
+            // سلف نقدية خارجة فعلياً تخصم هنا؛ صرف الراتب يبقى بالصافي بعد خصم السلفة من المسير.
+            'net_operating' => $netCollected - $expenses - $payrollPaid - $ownersPaid - $salaryAdvances,
         ];
     }
 
@@ -1356,24 +1314,60 @@ class AccountingService
             $ym = CarbonImmutable::parse((string) $expense->spent_on, $tz)->format('Y-m');
             $expensesByYm[$ym] = ($expensesByYm[$ym] ?? 0) + (int) $expense->amount;
         }
+        // صيانة/قطع من أمر الشغل أو المخزون تُرحَّل قيوداً بلا صف Expense — تُضمّ للبطاقة.
+        foreach ($this->maintenanceSpendOutsideExpensesByYm($rangeStart, $rangeEnd, $tz) as $ym => $amount) {
+            $expensesByYm[$ym] = ($expensesByYm[$ym] ?? 0) + $amount;
+        }
+
+        $advancesByYm = [];
+        foreach (
+            SalaryAdvance::query()
+                ->whereBetween('advanced_on', [$rangeStart, $rangeEnd])
+                ->get(['advanced_on', 'amount']) as $advance
+        ) {
+            $ym = CarbonImmutable::parse((string) $advance->advanced_on, $tz)->format('Y-m');
+            $advancesByYm[$ym] = ($advancesByYm[$ym] ?? 0) + (int) $advance->amount;
+        }
 
         $payrollByYm = [];
         foreach (
             PayrollPayout::query()
-                ->whereBetween('paid_on', [$rangeStart, $rangeEnd])
-                ->get(['paid_on', 'amount']) as $payout
+                ->where(function ($q) use ($rangeStart, $rangeEnd) {
+                    $q->whereBetween('for_month', [
+                        substr($rangeStart, 0, 7),
+                        substr($rangeEnd, 0, 7),
+                    ])->orWhere(function ($qq) use ($rangeStart, $rangeEnd) {
+                        $qq->whereNull('for_month')->whereBetween('paid_on', [$rangeStart, $rangeEnd]);
+                    });
+                })
+                ->get(['paid_on', 'for_month', 'amount']) as $payout
         ) {
-            $ym = CarbonImmutable::parse((string) $payout->paid_on, $tz)->format('Y-m');
+            $ym = $payout->for_month
+                ?: CarbonImmutable::parse((string) $payout->paid_on, $tz)->format('Y-m');
+            if ($ym < substr($rangeStart, 0, 7) || $ym > substr($rangeEnd, 0, 7)) {
+                continue;
+            }
             $payrollByYm[$ym] = ($payrollByYm[$ym] ?? 0) + (int) $payout->amount;
         }
 
         $ownersByYm = [];
         foreach (
             OwnerPayout::query()
-                ->whereBetween('paid_on', [$rangeStart, $rangeEnd])
-                ->get(['paid_on', 'amount']) as $ownerPay
+                ->where(function ($q) use ($rangeStart, $rangeEnd) {
+                    $q->whereBetween('for_month', [
+                        substr($rangeStart, 0, 7),
+                        substr($rangeEnd, 0, 7),
+                    ])->orWhere(function ($qq) use ($rangeStart, $rangeEnd) {
+                        $qq->whereNull('for_month')->whereBetween('paid_on', [$rangeStart, $rangeEnd]);
+                    });
+                })
+                ->get(['paid_on', 'for_month', 'amount']) as $ownerPay
         ) {
-            $ym = CarbonImmutable::parse((string) $ownerPay->paid_on, $tz)->format('Y-m');
+            $ym = $ownerPay->for_month
+                ?: CarbonImmutable::parse((string) $ownerPay->paid_on, $tz)->format('Y-m');
+            if ($ym < substr($rangeStart, 0, 7) || $ym > substr($rangeEnd, 0, 7)) {
+                continue;
+            }
             $ownersByYm[$ym] = ($ownersByYm[$ym] ?? 0) + (int) $ownerPay->amount;
         }
 
@@ -1442,6 +1436,7 @@ class AccountingService
             $expensesTotal = (int) ($expensesByYm[$ym] ?? 0);
             $payrollPaid = (int) ($payrollByYm[$ym] ?? 0);
             $ownersPaid = (int) ($ownersByYm[$ym] ?? 0);
+            $salaryAdvances = (int) ($advancesByYm[$ym] ?? 0);
             $paymentsIn = (int) ($paymentsInByYm[$ym] ?? 0);
             $clientPayouts = (int) ($paymentsOutByYm[$ym] ?? 0);
             $completed = (int) ($completedByYm[$ym] ?? 0);
@@ -1453,6 +1448,7 @@ class AccountingService
                 $payrollPaid,
                 $ownersPaid,
                 $clientPayouts,
+                $salaryAdvances,
             );
 
             $isCurrent = $ym === $currentYm;
@@ -1463,6 +1459,7 @@ class AccountingService
                 || $expensesTotal !== 0
                 || $payrollPaid !== 0
                 || $ownersPaid !== 0
+                || $salaryAdvances !== 0
                 || $paymentsIn !== 0
                 || $clientPayouts !== 0
                 || $completed > 0;
@@ -1488,7 +1485,8 @@ class AccountingService
                 'expenses' => $expensesTotal,
                 'payroll_paid' => $payrollPaid,
                 'owners_paid' => $ownersPaid,
-                // صافي نقدي = (محصّل نقداً − مردودات عملاء) − مصروفات − رواتب − صرف ملاك
+                'salary_advances' => $salaryAdvances,
+                // صافي نقدي = (محصّل − مردودات) − مصروفات − رواتب − سلف − صرف ملاك
                 'net_operating' => $cash['net_operating'],
                 'completed_contracts' => $completed,
             ];
@@ -1501,5 +1499,63 @@ class AccountingService
             'payments_in' => (int) Payment::query()->cashMovement()->where('direction', 'in')->sum('amount'),
             'payments_out' => (int) Payment::query()->cashMovement()->where('direction', 'out')->sum('amount'),
         ];
+    }
+
+    /**
+     * مصروف صيانة من مخزون يُستهلك قيداً بلا صف expenses.
+     * صرف العهدة من أمر الشغل يُنشئ مرآة Expense — لا تُعاد إضافته من custody_spend:wol|pcm.
+     *
+     * @return array<string, int>
+     */
+    public function maintenanceSpendOutsideExpensesByYm(string $rangeStart, string $rangeEnd, ?string $tz = null): array
+    {
+        $tz = $tz ?: config('app.timezone', 'Africa/Cairo');
+        $rows = JournalLine::query()
+            ->join('journal_entries', 'journal_entries.id', '=', 'journal_lines.journal_entry_id')
+            ->join('accounts', 'accounts.id', '=', 'journal_lines.account_id')
+            ->whereNull('journal_lines.deleted_at')
+            ->whereNull('journal_entries.deleted_at')
+            ->whereIn('accounts.code', ['5100', '5300'])
+            ->where('journal_entries.source', 'like', 'inventory_usage:%')
+            ->whereBetween('journal_entries.entry_date', [$rangeStart, $rangeEnd])
+            ->get([
+                'journal_entries.entry_date as entry_date',
+                'journal_lines.debit as debit',
+                'journal_lines.credit as credit',
+            ]);
+
+        $byYm = [];
+        foreach ($rows as $row) {
+            $ym = CarbonImmutable::parse((string) $row->entry_date, $tz)->format('Y-m');
+            $net = (int) $row->debit - (int) $row->credit;
+            if ($net === 0) {
+                continue;
+            }
+            $byYm[$ym] = ($byYm[$ym] ?? 0) + $net;
+        }
+
+        return $byYm;
+    }
+
+    /**
+     * Net debit of legacy owner_accrual journals on 5200 (excluded from operating P&L).
+     */
+    public function ownerAccrualExpenseNet(?string $from = null, ?string $to = null): int
+    {
+        $q = JournalLine::query()
+            ->join('journal_entries', 'journal_entries.id', '=', 'journal_lines.journal_entry_id')
+            ->join('accounts', 'accounts.id', '=', 'journal_lines.account_id')
+            ->whereNull('journal_lines.deleted_at')
+            ->whereNull('journal_entries.deleted_at')
+            ->where('accounts.code', '5200')
+            ->where('journal_entries.source', 'like', 'owner_accrual:%');
+        if ($from) {
+            $q->whereDate('journal_entries.entry_date', '>=', $from);
+        }
+        if ($to) {
+            $q->whereDate('journal_entries.entry_date', '<=', $to);
+        }
+
+        return (int) $q->selectRaw('COALESCE(SUM(journal_lines.debit - journal_lines.credit), 0) as net')->value('net');
     }
 }

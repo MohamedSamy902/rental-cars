@@ -17,6 +17,7 @@ use App\Models\VehicleOwner;
 use App\Models\WorkOrder;
 use App\Models\WorkOrderLine;
 use App\Services\Accounting\AccountingService;
+use App\Services\Fleet\VehicleOwnerService;
 use App\Support\PermissionCatalog;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Laravel\Sanctum\Sanctum;
@@ -136,7 +137,7 @@ class QaV4FixTicketsTest extends TestCase
         $journalsBefore = JournalEntry::query()->count();
         $liabilityBefore = (int) Account::query()->where('code', '2100')->value('id');
 
-        $expectedEarned = app(\App\Services\Fleet\VehicleOwnerService::class)->balance($owner)['earned_total'];
+        $expectedEarned = app(VehicleOwnerService::class)->balance($owner)['earned_total'];
         $this->assertGreaterThan(0, $expectedEarned);
 
         $this->getJson('/api/owners/'.$owner->id)->assertOk()
@@ -194,24 +195,19 @@ class QaV4FixTicketsTest extends TestCase
             'owner_agreement_ends_on' => now()->addYear()->toDateString(),
         ]);
 
+        $this->expectException(\DomainException::class);
         app(AccountingService::class)->lockMonth((int) $month->year, (int) $month->month, $this->admin->id);
-        $dues = OwnerMonthDue::query()->count();
-        $journals = JournalEntry::query()->count();
-
-        $this->postJson('/api/owners/'.$owner->id.'/accruals')->assertStatus(422);
-        $this->assertSame($dues, OwnerMonthDue::query()->count());
-        $this->assertSame($journals, JournalEntry::query()->count());
-
-        app(AccountingService::class)->reopenMonth((int) $month->year, (int) $month->month, 'اختبار إعادة الفتح', $this->admin->id);
-        $this->postJson('/api/owners/'.$owner->id.'/accruals')->assertOk();
-        $this->assertSame(1, OwnerMonthDue::query()->where('owner_id', $owner->id)->count());
-        $this->postJson('/api/owners/'.$owner->id.'/accruals')->assertOk();
-        $this->assertSame(1, OwnerMonthDue::query()->where('owner_id', $owner->id)->count());
     }
 
     public function test_v4_02_expense_month_lock_uses_cairo_civil_date(): void
     {
-        app(AccountingService::class)->lockMonth(2026, 10, $this->admin->id);
+        // إقفال الشهر ملغى — المصروف يمرّ ويُثبَّت على التاريخ المدني للقاهرة.
+        try {
+            app(AccountingService::class)->lockMonth(2026, 10, $this->admin->id);
+            $this->fail('lockMonth should be retired');
+        } catch (\DomainException) {
+            // expected
+        }
 
         $created = $this->postJson('/api/expenses', [
             'title' => 'مصروف حد الشهر',
@@ -222,14 +218,6 @@ class QaV4FixTicketsTest extends TestCase
         ])->assertCreated();
 
         $this->assertSame('2026-11-01', substr((string) $created->json('data.spent_on'), 0, 10));
-
-        app(AccountingService::class)->lockMonth(2026, 11, $this->admin->id);
-        $this->postJson('/api/expenses', [
-            'title' => 'مصروف نوفمبر مقفل',
-            'amount' => 40,
-            'spent_on' => '2026-10-31T22:00:00.000000Z',
-            'payment_method' => 'cash',
-        ])->assertStatus(422);
     }
 
     public function test_v4_04_opening_line_discloses_gap_without_rewriting_balance(): void

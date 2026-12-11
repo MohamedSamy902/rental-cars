@@ -84,13 +84,15 @@ class VehicleOwnerPayoutTest extends TestCase
 
         $payout = $this->postJson('/api/owners/'.$owner['id'].'/payouts', [
             'amount' => 20000,
-            'paid_on' => now()->toDateString(),
             'payment_method' => 'cash',
             'vehicle_id' => $v1->id,
             'notes' => 'صرف الشهر',
         ])->assertCreated();
 
         $this->assertSame(20000, $payout->json('data.amount'));
+        $this->assertSame('2026-11', $payout->json('data.for_month'));
+        $this->assertSame('settlement', $payout->json('data.kind'));
+        $this->assertSame('2026-11-30', $payout->json('data.paid_on'));
         $this->assertSame(20000, $payout->json('balance.paid_total'));
         $this->assertSame(0, $payout->json('balance.overdue'));
         $this->assertSame(0, $payout->json('balance.remaining'));
@@ -106,12 +108,14 @@ class VehicleOwnerPayoutTest extends TestCase
             JournalLine::query()->where('account_id', $cash->id)->where('credit', 20000)->exists()
         );
 
-        // صرف إضافي مسموح (لا سقف متبقي محاسبي)
+        // زيادة بعد التصفية = صرف على الشهر الحالي (draw)
         $this->postJson('/api/owners/'.$owner['id'].'/payouts', [
             'amount' => 5000,
-            'paid_on' => now()->toDateString(),
             'payment_method' => 'transfer',
-        ])->assertCreated()->assertJsonPath('balance.paid_total', 25000);
+        ])->assertCreated()
+            ->assertJsonPath('balance.paid_total', 25000)
+            ->assertJsonPath('payouts.0.for_month', '2026-12')
+            ->assertJsonPath('payouts.0.kind', 'draw');
     }
 
     public function test_void_owner_payout_reverses_balance_and_journal(): void

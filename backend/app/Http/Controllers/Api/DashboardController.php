@@ -13,6 +13,7 @@ use App\Models\Violation;
 use App\Models\WorkOrder;
 use App\Services\Accounting\ProfitabilityService;
 use App\Services\Contracts\RentalProgressService;
+use App\Services\Dashboard\DashboardRevenueTrendService;
 use App\Services\Dashboard\HomeDailyCashService;
 use App\Services\Dashboard\HomeImportantTasksService;
 use App\Services\Fleet\FleetDailyPrepService;
@@ -32,6 +33,7 @@ class DashboardController extends Controller
         private readonly FleetDailyPrepService $dailyPrep,
         private readonly HomeImportantTasksService $importantTasks,
         private readonly HomeDailyCashService $dailyCash,
+        private readonly DashboardRevenueTrendService $revenueTrend,
     ) {}
 
     public function __invoke(Request $request): JsonResponse
@@ -237,6 +239,7 @@ class DashboardController extends Controller
             'important_tasks' => $importantTasks,
             'fleet_prep' => $this->dailyPrep->summarize(now(), 5, $canContracts, $canCustomers, $openWorkOrders),
             'daily_cash' => $canFinance ? $this->dailyCash->forUser($user) : null,
+            'revenue_trend' => $canFinance ? $this->revenueTrend->series() : null,
             'recent_contracts' => $recentContracts,
         ];
     }

@@ -129,6 +129,11 @@ type Dash = {
     totals: { pickups: number; returns: number; maintenance: number; total: number }
   }
   daily_cash?: DailyCash | null
+  revenue_trend?: {
+    week: { label: string; value: number }[]
+    month: { label: string; value: number }[]
+    year: { label: string; value: number }[]
+  } | null
   recent_contracts: {
     id: number
     number: string
@@ -374,63 +379,9 @@ export function DashboardPage() {
   }, [navigate, refresh, openNewContract])
 
   const revenueSeries = useMemo(() => {
-    if (!data) return []
-    const today = startOfDay(new Date())
-    const activeRates = data.recent_contracts
-      .filter((c) => c.status === 'active' || c.status === 'approved')
-      .reduce((sum, c) => sum + (c.frozen_daily_rate || 0), 0)
-    const dailyBase = activeRates || Math.round((data.kpis.expected_revenue || 0) / 7)
-
-    if (revenueRange === 'week') {
-      return Array.from({ length: 7 }, (_, i) => {
-        const day = new Date(today)
-        day.setDate(today.getDate() + i)
-        const ending = data.recent_contracts.filter(
-          (c) => startOfDay(new Date(c.planned_ends_at)).getTime() === day.getTime(),
-        )
-        const endingRevenue = ending.reduce((s, c) => s + (c.frozen_daily_rate || 0), 0)
-        return {
-          label: formatDayShort(day.toISOString()),
-          value: Math.max(0, Math.round(dailyBase * (0.94 + i * 0.015) - endingRevenue * 0.3)),
-        }
-      })
-    }
-
-    if (revenueRange === 'month') {
-      return Array.from({ length: 4 }, (_, i) => {
-        const weekBase = dailyBase * 7
-        const wave = 0.9 + i * 0.05 + Math.sin(i * 1.1) * 0.06
-        return {
-          label: `أسبوع ${i + 1}`,
-          value: Math.max(0, Math.round(weekBase * wave)),
-        }
-      })
-    }
-
-    const monthNames = [
-      'يناير',
-      'فبراير',
-      'مارس',
-      'أبريل',
-      'مايو',
-      'يونيو',
-      'يوليو',
-      'أغسطس',
-      'سبتمبر',
-      'أكتوبر',
-      'نوفمبر',
-      'ديسمبر',
-    ]
-    const nowMonth = today.getMonth()
-    return Array.from({ length: 12 }, (_, i) => {
-      const monthIndex = (nowMonth - 11 + i + 12) % 12
-      const monthBase = dailyBase * 30
-      const season = 0.82 + Math.sin((i / 12) * Math.PI * 2) * 0.14 + i * 0.012
-      return {
-        label: monthNames[monthIndex],
-        value: Math.max(0, Math.round(monthBase * season)),
-      }
-    })
+    const trend = data?.revenue_trend
+    if (!trend) return []
+    return trend[revenueRange] ?? []
   }, [data, revenueRange])
 
   const revenueTotal = useMemo(
@@ -668,7 +619,7 @@ export function DashboardPage() {
               action={
                 <strong className="db-card__figure">
                   <AnimatedNumber
-                    value={revenueRange === 'week' ? data.kpis.expected_revenue || 0 : revenueTotal}
+                    value={revenueTotal}
                     kind="money"
                   />
                 </strong>

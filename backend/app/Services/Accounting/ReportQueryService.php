@@ -100,26 +100,42 @@ class ReportQueryService
             }
             if ($row['type'] === 'expense') {
                 $amount = (int) $row['debit'] - (int) $row['credit'];
+                // 5200 التشغيلي = صرف نقدي للملاك فقط؛ قيود owner_accrual القديمة تُستبعد من الصافي.
+                if (($row['code'] ?? '') === '5200') {
+                    $accrualNet = $this->accounting->ownerAccrualExpenseNet(
+                        $from?->toDateString(),
+                        $to?->toDateString(),
+                    );
+                    $amount -= $accrualNet;
+                }
                 if ($amount === 0) {
                     continue;
                 }
-                // 5200 = مصروف إيجار ملاك النقدي عند الصرف الشهري (يدخل مصروفات التشغيل).
                 $expenses[] = [...$row, 'amount' => $amount];
                 $expenseTotal += $amount;
             }
         }
+
+        $legacyAccrual = $this->accounting->ownerAccrualExpenseNet(
+            $from?->toDateString(),
+            $to?->toDateString(),
+        );
 
         return [
             'from' => $from?->toDateString(),
             'to' => $to?->toDateString(),
             'income' => $income,
             'expenses' => $expenses,
-            'owner_accruals' => [],
+            'owner_accruals' => $legacyAccrual !== 0 ? [[
+                'code' => '5200',
+                'name' => 'استحقاق ملاك (إرث — خارج الصافي التشغيلي)',
+                'amount' => $legacyAccrual,
+            ]] : [],
             'income_total' => $incomeTotal,
             'expense_total' => $expenseTotal,
-            'owner_accrual_total' => 0,
+            'owner_accrual_total' => $legacyAccrual,
             'net' => $incomeTotal - $expenseTotal,
-            'net_with_owner_accrual' => $incomeTotal - $expenseTotal,
+            'net_with_owner_accrual' => $incomeTotal - $expenseTotal - $legacyAccrual,
         ];
     }
 
@@ -128,7 +144,8 @@ class ReportQueryService
      */
     public function paymentMethodBalances(?Carbon $from = null, ?Carbon $to = null): array
     {
-        $q = Payment::query();
+        // Same cash scope as accounts overview / daily cash (no deposit or credit memos).
+        $q = Payment::query()->cashMovement();
         if ($from) {
             $q->whereDate('paid_at', '>=', $from);
         }
@@ -141,6 +158,9 @@ class ReportQueryService
         }
         foreach ($q->get() as $payment) {
             $canonical = $this->methods->canonical((string) $payment->method);
+            if (in_array($canonical, ['deposit', 'credit'], true)) {
+                continue;
+            }
             if (! isset($buckets[$canonical])) {
                 $buckets[$canonical] = ['in' => 0, 'out' => 0];
             }

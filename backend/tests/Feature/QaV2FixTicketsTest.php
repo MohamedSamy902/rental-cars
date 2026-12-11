@@ -67,29 +67,27 @@ class QaV2FixTicketsTest extends TestCase
             'signature_data' => 'sig-'.str_repeat('x', 40),
         ])->assertOk();
 
-        $this->postJson('/api/accounting/lock-month', ['year' => 2026, 'month' => 1])->assertOk();
+        // إقفال الشهر ملغى — إثبات الإيجار عبر المزامنة/التسليم، والتوزيع على الشهور يبقى.
+        $this->postJson('/api/accounting/lock-month', ['year' => 2026, 'month' => 1])->assertStatus(422);
+        app(AccountingService::class)->recognizeRentForMonth(2026, 1, $this->admin->id);
+        app(AccountingService::class)->recognizeRentForMonth(2026, 2, $this->admin->id);
+
         $jan = $this->getJson('/api/accounting/months/2026/1')->assertOk()->json('data');
-        $this->assertTrue($jan['lock']['locked']);
         $this->assertSame(250, $jan['summary']['rent_revenue']);
         $this->assertNotEmpty($jan['rents']);
 
-        $this->postJson('/api/accounting/lock-month', ['year' => 2026, 'month' => 2])->assertOk();
         $feb = $this->getJson('/api/accounting/months/2026/2')->assertOk()->json('data');
         $this->assertSame(250, $feb['summary']['rent_revenue']);
 
-        $this->postJson('/api/accounting/lock-month', ['year' => 2026, 'month' => 1])->assertStatus(422);
         $rentRecogBefore = JournalEntry::query()->where('source', 'like', 'rent_recog:%')->count();
         $this->assertGreaterThanOrEqual(2, $rentRecogBefore);
 
-        $this->postJson('/api/accounting/reopen-month', [
-            'year' => 2026, 'month' => 1, 'reason' => 'اختبار إعادة فتح',
-        ])->assertOk();
-        $this->postJson('/api/accounting/lock-month', ['year' => 2026, 'month' => 1])->assertOk();
+        app(AccountingService::class)->recognizeRentForMonth(2026, 1, $this->admin->id);
         $this->assertSame(250, $this->getJson('/api/accounting/months/2026/1')->json('data.summary.rent_revenue'));
         $this->assertSame(
             $rentRecogBefore,
             JournalEntry::query()->where('source', 'like', 'rent_recog:%')->count(),
-            'reopen/relock must not duplicate rent_recog journals',
+            're-sync must not duplicate rent_recog journals',
         );
     }
 

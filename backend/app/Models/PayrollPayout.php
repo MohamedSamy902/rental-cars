@@ -7,7 +7,10 @@ use Illuminate\Database\Eloquent\Relations\BelongsTo;
 
 class PayrollPayout extends Model
 {
-    protected $fillable = ['payroll_line_id', 'amount', 'paid_on', 'method', 'paid_by', 'notes'];
+    protected $fillable = [
+        'payroll_line_id', 'amount', 'paid_on', 'for_month', 'kind',
+        'method', 'paid_by', 'notes',
+    ];
 
     protected function casts(): array
     {

@@ -183,10 +183,17 @@ export function HrPage() {
 
   useEffect(() => { void load() }, [])
 
+  function settlementPeriod() {
+    // في بداية الشهر الجديد نجهّز تصفية الشهر السابق (مثلاً في ديسمبر → نوفمبر).
+    const d = new Date(now.getFullYear(), now.getMonth() - 1, 1)
+    return { year: d.getFullYear(), month: d.getMonth() + 1 }
+  }
+
   async function draftPayroll() {
     try {
-      await api('/payroll/draft', { method: 'POST', json: { year: now.getFullYear(), month: now.getMonth() + 1 } })
-      toast.success('تم إعداد كشف رواتب الشهر.')
+      const period = settlementPeriod()
+      await api('/payroll/draft', { method: 'POST', json: period })
+      toast.success(`تم إعداد كشف رواتب ${periodLabel(period.year, period.month)} (تصفية الشهر السابق).`)
       await load()
     } catch (e) {
       toast.error((e as ApiError).message)
@@ -359,7 +366,7 @@ export function HrPage() {
           <>
             {canAdvances && canBrowseEmployees ? <Button variant="secondary" onClick={() => setAdvanceOpen(true)}>سلفة</Button> : null}
             {canCustody && canBrowseEmployees ? <Button variant="secondary" onClick={() => setAssignOpen(true)}>تسليم عهدة</Button> : null}
-            {canSalaries ? <Button onClick={() => void draftPayroll()}>إعداد رواتب الشهر</Button> : null}
+            {canSalaries ? <Button onClick={() => void draftPayroll()}>إعداد رواتب الشهر السابق</Button> : null}
           </>
         }
       />
@@ -491,7 +498,7 @@ export function HrPage() {
       {canSalaries && (chip === 'all' || chip === 'payroll') ? (
       <section className="rpm-panel">
         <div className="rpm-panel__head"><h3>كشف الرواتب الشهري</h3></div>
-        {!loading && payrolls.length === 0 ? <EmptyState title="لا كشوف رواتب بعد" description="ابدأ بإعداد رواتب الشهر الحالي من الزر أعلاه." /> : null}
+        {!loading && payrolls.length === 0 ? <EmptyState title="لا كشوف رواتب بعد" description="ابدأ بإعداد تصفية رواتب الشهر السابق من الزر أعلاه." /> : null}
         <div className="rpm-card-list">
           {payrolls.map((p) => (
             <article key={p.id} className="rpm-card hr-card">
@@ -573,8 +580,11 @@ export function HrPage() {
               الصافي {formatMoney(payoutLine.net_amount)} · مصروف {formatMoney(payoutLine.paid_amount)} · متبقي {formatMoney(Math.max(0, payoutLine.net_amount - payoutLine.paid_amount))}.
               أي مبلغ أقل من المتبقي يُرحَّل تلقائياً لكشف الرواتب التالي.
             </p>
+            <p className="muted">
+              التصفية تُسجَّل داخل شهر الكشف (مش يوم الصرف الحقيقي). أي مبلغ أكبر من المتبقي يتحول سلفة على الشهر الحالي.
+              الصرف الجزئي يترك المتبقي مفتوحاً للترحيل.
+            </p>
             <MoneyField label="المبلغ المصروف" required value={payoutForm.amount} onChange={(e) => setPayoutForm({ ...payoutForm, amount: e.target.value })} />
-            <TextField label="تاريخ الصرف" type="date" required value={payoutForm.paid_on} onChange={(e) => setPayoutForm({ ...payoutForm, paid_on: e.target.value })} />
             <SelectField
               label="طريقة الصرف"
               value={payoutForm.method}

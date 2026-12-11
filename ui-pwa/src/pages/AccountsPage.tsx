@@ -1,12 +1,11 @@
 import { useEffect, useMemo, useState } from 'react'
 import { Link, useNavigate } from 'react-router-dom'
 import { api, type ApiError } from '@/shared/api/client'
-import { useAuth } from '@/shared/auth/AuthContext'
 import { todayCivilIso } from '@/shared/lib/dates'
 import { formatMoney, formatDate, formatDateTime } from '@/shared/lib/format'
 import {
-  PageHeader, MetricCardGrid, Button, StatusPill, useToast,
-  SkeletonBlock, ErrorState, TextField, Sheet, DateField,
+  PageHeader, MetricCardGrid, Button, StatusPill,
+  SkeletonBlock, ErrorState, DateField,
   IconCash, IconLandmark, IconWallet,
 } from '@/shared/ui'
 import './pages.css'
@@ -37,6 +36,7 @@ type MonthRow = {
   expenses?: number
   payroll_paid?: number
   owners_paid?: number
+  salary_advances?: number
   net_operating?: number
   completed_contracts: number
 }
@@ -67,22 +67,13 @@ function monthKey(m: MonthRow) {
 }
 
 export function AccountsPage() {
-  const toast = useToast()
   const navigate = useNavigate()
-  const { can } = useAuth()
-  /** موقّت: أعد تفعيل أزرار إقفال الشهر بضبط VITE_MONTH_LOCK_UI=1 */
-  const monthLockUi = import.meta.env.VITE_MONTH_LOCK_UI === '1'
-  const canLock = can('accounting.lock_month')
-  const canReopen = can('accounting.reopen_month')
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState('')
   const [months, setMonths] = useState<MonthRow[]>([])
   const [accounts, setAccounts] = useState<Account[]>([])
   const [payments, setPayments] = useState<Payment[]>([])
   const [totals, setTotals] = useState({ payments_in: 0, payments_out: 0 })
-  const [reopen, setReopen] = useState<MonthRow | null>(null)
-  const [reason, setReason] = useState('')
-  const [saving, setSaving] = useState(false)
   const [cashDate, setCashDate] = useState(todayCivilIso())
   const [daily, setDaily] = useState<DailyCash | null>(null)
   const [dailyLoading, setDailyLoading] = useState(true)
@@ -149,35 +140,6 @@ export function AccountsPage() {
 
   useEffect(() => { void load() }, [])
   useEffect(() => { void loadDaily(cashDate) }, [cashDate])
-
-  async function lockMonth(m: MonthRow) {
-    try {
-      await api('/accounting/lock-month', { method: 'POST', json: { year: m.year, month: m.month } })
-      toast.success(`أُقفل ${m.label}`)
-      await load()
-    } catch (e) {
-      toast.error((e as ApiError).message)
-    }
-  }
-
-  async function reopenMonth() {
-    if (!reopen) return
-    setSaving(true)
-    try {
-      await api('/accounting/reopen-month', {
-        method: 'POST',
-        json: { year: reopen.year, month: reopen.month, reason },
-      })
-      toast.success(`أُعيد فتح ${reopen.label}`)
-      setReopen(null)
-      setReason('')
-      await load()
-    } catch (e) {
-      toast.error((e as ApiError).message)
-    } finally {
-      setSaving(false)
-    }
-  }
 
   if (loading) return <SkeletonBlock rows={8} />
   if (error) return <ErrorState title="تعذّر تحميل الحسابات" description={error} />
@@ -296,12 +258,13 @@ export function AccountsPage() {
               const expenses = m.expenses ?? 0
               const payroll = m.payroll_paid ?? 0
               const owners = m.owners_paid ?? 0
+              const advances = m.salary_advances ?? 0
               const clientPayouts = m.client_payouts ?? 0
               const incomeTotal = m.rent_revenue + fees
               const collected = m.payments_in ?? 0
               const netCollected = m.net_collected ?? (collected - clientPayouts)
               const uncollected = m.uncollected ?? Math.max(0, incomeTotal - netCollected)
-              const outflowTotal = expenses + payroll + owners
+              const outflowTotal = expenses + payroll + owners + advances
               const net = m.net_operating ?? (netCollected - outflowTotal)
               return (
               <article key={monthKey(m)} className="ac-month">
@@ -348,6 +311,12 @@ export function AccountsPage() {
                     <dt>رواتب مصروفة</dt>
                     <dd className="tabular-nums">{formatMoney(payroll)}</dd>
                   </div>
+                  {advances > 0 ? (
+                    <div>
+                      <dt>سلف رواتب</dt>
+                      <dd className="tabular-nums">{formatMoney(advances)}</dd>
+                    </div>
+                  ) : null}
                   <div className="ac-month__metric--total">
                     <dt>إجمالي المصروف</dt>
                     <dd className="tabular-nums">{formatMoney(outflowTotal)}</dd>
@@ -364,19 +333,13 @@ export function AccountsPage() {
                   </div>
                 </dl>
                 <p className="ac-month__formula muted">
-                  صافي نقدي = (استلمته فعلاً − مردودات عملاء) − (تشغيل + ملاك + رواتب) · المتأخر = المستحق − صافي التحصيل ·
-                  المتأخر لا يُخصم من الصافي · التأمين خارج المعادلة · صرف الملاك يخفض الصافي مباشرة
+                  صافي نقدي = (استلمته فعلاً − مردودات عملاء) − (تشغيل + ملاك + رواتب + سلف) · المتأخر = المستحق − صافي التحصيل ·
+                  المتأخر لا يُخصم من الصافي · التأمين خارج المعادلة · صرف الملاك والسلف يخفضان الصافي مباشرة
                 </p>
                 <div className="ac-month__actions">
                   <Button size="sm" variant="primary" onClick={() => navigate(`/accounts/months/${monthKey(m)}`)}>
                     دفتر الشهر
                   </Button>
-                  {monthLockUi && !m.locked && canLock ? (
-                    <Button size="sm" variant="danger" onClick={() => void lockMonth(m)}>إقفال</Button>
-                  ) : null}
-                  {monthLockUi && m.locked && canReopen ? (
-                    <Button size="sm" variant="secondary" onClick={() => setReopen(m)}>إعادة فتح</Button>
-                  ) : null}
                 </div>
               </article>
               )
@@ -463,25 +426,6 @@ export function AccountsPage() {
         ) : null}
       </section>
 
-      <Sheet
-        open={!!reopen}
-        title={reopen ? `إعادة فتح ${reopen.label}` : ''}
-        onClose={() => setReopen(null)}
-        footer={
-          <>
-            <Button loading={saving} onClick={() => void reopenMonth()}>تأكيد</Button>
-            <Button variant="secondary" onClick={() => setReopen(null)}>إلغاء</Button>
-          </>
-        }
-      >
-        <TextField
-          label="سبب إعادة الفتح"
-          required
-          value={reason}
-          onChange={(e) => setReason(e.target.value)}
-          hint="إلزامي ويُسجَّل في سجل التعديلات"
-        />
-      </Sheet>
     </div>
   )
 }

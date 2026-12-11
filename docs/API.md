@@ -133,9 +133,16 @@ Query شائع: `?per_page=50&page=1&search=...`
       }
     ]
   },
+  "revenue_trend": {
+    "week": [{ "label": "جمعة", "value": 1500 }],
+    "month": [{ "label": "أسبوع 1", "value": 4000 }],
+    "year": [{ "label": "نوفمبر", "value": 12000 }]
+  },
   "unread_notifications": 1
 }
 ```
+
+`revenue_trend` = صافي قيود الدخل المعترف بها (`4000` + `4100–4400`) لآخر ٧ أيام / ٤ أسابيع / ١٢ شهراً — أو `null` بلا صلاحية مالية. `daily_cash.totals` يغطي **كل** حركات اليوم؛ `entries` محدودة للعرض.
 
 `fleet_prep.groups.maintenance` ليوم «اليوم» = كل أوامر الشغل المفتوحة/`in_progress`؛ للأيام التالية = المجدولة بـ `next_service_on`.
 
@@ -549,9 +556,9 @@ Query:
 |--------|------|
 | GET | `/accounting/overview` | شهور (إيرادات · رسوم · `payments_in` · `uncollected` · مصروفات · `net_operating` نقدي · عقود مكتملة) · حسابات · مقبوضات |
 | GET | `/accounting/daily-cash?date=` | حركة فلوس يوم (قبض · مصروف · راتب · مالك) — افتراضي تاريخ اليوم |
-| GET | `/accounting/months/{year}/{month}` | دفتر الشهر: إيجار · رسوم · مصروفات · تأمينات · مدفوعات عملاء · رواتب · مخالفات متابعة · سجل إقفال |
-| POST | `/accounting/lock-month` | `{ year, month }` |
-| POST | `/accounting/reopen-month` | `{ year, month, reason }` |
+| GET | `/accounting/months/{year}/{month}` | دفتر الشهر: إيجار · رسوم · مصروفات · مدفوعات عملاء · رواتب/ملاك حسب `for_month` · مخالفات متابعة |
+| POST | `/accounting/lock-month` | **ملغى** → 422 |
+| POST | `/accounting/reopen-month` | **ملغى** → 422 |
 | GET | `/accounting/payments` | آخر ١٠٠ |
 | POST | `/accounting/payments` | حركة |
 

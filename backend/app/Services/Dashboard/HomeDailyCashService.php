@@ -6,6 +6,7 @@ use App\Models\Expense;
 use App\Models\OwnerPayout;
 use App\Models\Payment;
 use App\Models\PayrollPayout;
+use App\Models\SalaryAdvance;
 use App\Models\User;
 use App\Services\Accounting\PaymentMethodNormalizer;
 use Carbon\Carbon;
@@ -14,6 +15,8 @@ use Carbon\Carbon;
  * سجل حركة الفلوس ليوم واحد — مقبوضات/مدفوعات + مصروفات (+ رواتب/ملاك عند الصلاحية).
  * مفلتر بصلاحيات المستخدم (payments/accounting · expenses · hr · owners).
  * التأمين النقدي خارج الحركة (قبض/رد/تسوية method=deposit).
+ *
+ * الإجماليات من كل حركات اليوم؛ القائمة تُقصّ للعرض فقط (بدون استعلامات مجاميع إضافية).
  */
 class HomeDailyCashService
 {
@@ -40,30 +43,26 @@ class HomeDailyCashService
         $canExpenses = $this->can($user, 'expenses.view');
         $canContracts = $this->can($user, 'contracts.view');
         $canPayroll = $this->can($user, 'hr.salaries') || $this->can($user, 'hr.payroll_approve') || $this->can($user, 'accounting.view');
+        $canAdvances = $this->can($user, 'hr.advances') || $canPayroll;
         $canOwners = $this->can($user, 'owners.view') || $this->can($user, 'owners.payout') || $this->can($user, 'accounting.view');
-        if (! $canPayments && ! $canExpenses && ! $canPayroll && ! $canOwners) {
+        if (! $canPayments && ! $canExpenses && ! $canPayroll && ! $canAdvances && ! $canOwners) {
             return null;
         }
 
         $day = ($day ? $day->copy() : now())->timezone(config('app.timezone', 'Africa/Cairo'))->startOfDay();
         $dateKey = $day->toDateString();
         $entries = [];
-        $fetchLimit = max($limit, self::LIMIT);
+        // سقف أمان ليوم مزدحم — بلا قصّ قبل حساب الإجماليات.
+        $fetchCap = 2000;
 
         if ($canPayments) {
             $payments = Payment::query()
+                ->cashMovement()
                 ->whereDate('paid_at', $dateKey)
-                ->where('link_type', '!=', 'deposit')
                 ->orderByDesc('paid_at')
                 ->orderByDesc('id')
-                ->limit($fetchLimit)
-                ->get()
-                // تأمين/رصيد دائن = مذكرة تسوية بلا نقد حقيقي — لا يدخل حركة الفلوس.
-                ->reject(fn (Payment $p) => in_array(
-                    $this->methods->canonical((string) $p->method),
-                    ['deposit', 'credit'],
-                    true
-                ));
+                ->limit($fetchCap)
+                ->get();
 
             foreach ($payments as $p) {
                 $direction = $p->direction === 'in' ? 'in' : 'out';
@@ -87,7 +86,7 @@ class HomeDailyCashService
                 ->with(['vehicle:id,brand,model,plate'])
                 ->whereDate('spent_on', $dateKey)
                 ->orderByDesc('id')
-                ->limit($fetchLimit)
+                ->limit($fetchCap)
                 ->get();
 
             foreach ($expenses as $e) {
@@ -110,7 +109,7 @@ class HomeDailyCashService
                 ->with('line.employee:id,name')
                 ->whereDate('paid_on', $dateKey)
                 ->orderByDesc('id')
-                ->limit($fetchLimit)
+                ->limit($fetchCap)
                 ->get();
             foreach ($payouts as $p) {
                 $entries[] = [
@@ -127,12 +126,35 @@ class HomeDailyCashService
             }
         }
 
+
+        if ($canAdvances) {
+            $advances = SalaryAdvance::query()
+                ->with('employee:id,name')
+                ->whereDate('advanced_on', $dateKey)
+                ->orderByDesc('id')
+                ->limit($fetchCap)
+                ->get();
+            foreach ($advances as $a) {
+                $entries[] = [
+                    'id' => 'salary_advance:'.$a->id,
+                    'source' => 'salary_advance',
+                    'direction' => 'out',
+                    'amount' => (int) $a->amount,
+                    'title' => 'سلفة راتب',
+                    'subtitle' => trim(($a->employee?->name ?: 'موظف').($a->method ? ' · '.$a->method : '')),
+                    'method' => $a->method,
+                    'at' => $a->advanced_on?->startOfDay()->toIso8601String(),
+                    'href' => '/hr',
+                ];
+            }
+        }
+
         if ($canOwners) {
             $ownerPays = OwnerPayout::query()
                 ->with(['owner:id,full_name', 'vehicle:id,plate,brand,model'])
                 ->whereDate('paid_on', $dateKey)
                 ->orderByDesc('id')
-                ->limit($fetchLimit)
+                ->limit($fetchCap)
                 ->get();
             foreach ($ownerPays as $p) {
                 $plate = $p->vehicle?->plate ?: trim(($p->vehicle?->brand ?? '').' '.($p->vehicle?->model ?? ''));
@@ -160,8 +182,6 @@ class HomeDailyCashService
             return ($b['id'] ?? '') <=> ($a['id'] ?? '');
         });
 
-        $entries = array_slice($entries, 0, $limit);
-
         $in = 0;
         $out = 0;
         foreach ($entries as $row) {
@@ -171,6 +191,8 @@ class HomeDailyCashService
                 $out += (int) $row['amount'];
             }
         }
+        $count = count($entries);
+        $entries = array_slice($entries, 0, $limit);
 
         return [
             'date' => $dateKey,
@@ -178,7 +200,7 @@ class HomeDailyCashService
                 'in' => $in,
                 'out' => $out,
                 'net' => $in - $out,
-                'count' => count($entries),
+                'count' => $count,
             ],
             'entries' => array_values($entries),
         ];

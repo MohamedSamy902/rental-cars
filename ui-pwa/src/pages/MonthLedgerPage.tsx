@@ -3,7 +3,7 @@ import { useParams } from 'react-router-dom'
 import { api, type ApiError } from '@/shared/api/client'
 import { formatDate, formatDateTime, formatMoney, formatNumber } from '@/shared/lib/format'
 import {
-  Button, BackNavButton, MetricCardGrid, StatusPill, SkeletonBlock, ErrorState, Sheet, TextField, useToast,
+  Button, BackNavButton, MetricCardGrid, SkeletonBlock, ErrorState,
   IconCash, IconReceipt, IconWallet, IconTrend, IconBriefcase, IconAlert,
 } from '@/shared/ui'
 import './pages.css'
@@ -22,7 +22,8 @@ type Row = {
   receipt?: string | null
   reason?: string | null
   narration?: string | null
-  kind?: string
+  kind?: string | null
+  for_month?: string | null
   employee?: string | null
   plate?: string | null
   status?: string
@@ -42,6 +43,7 @@ type Ledger = {
     expenses: number
     payroll_paid: number
     owners_paid?: number
+    salary_advances?: number
     net_operating: number
     payments_in: number
     net_collected?: number
@@ -56,6 +58,7 @@ type Ledger = {
   payments_in: Row[]
   client_payouts: Row[]
   payroll: Row[]
+  salary_advances?: Row[]
   owner_payouts?: Row[]
   violations: Row[]
   audit: { id: number; action: string; at?: string | null; user?: string | null; reason?: string | null }[]
@@ -115,14 +118,8 @@ function MoneyRows({ rows, empty, render }: { rows: Row[]; empty: string; render
 
 export function MonthLedgerPage() {
   const { monthId } = useParams()
-  const toast = useToast()
-  /** موقّت: أعد تفعيل أزرار إقفال الشهر بضبط VITE_MONTH_LOCK_UI=1 */
-  const monthLockUi = import.meta.env.VITE_MONTH_LOCK_UI === '1'
   const [data, setData] = useState<Ledger | null>(null)
   const [error, setError] = useState('')
-  const [reopen, setReopen] = useState(false)
-  const [reason, setReason] = useState('')
-  const [saving, setSaving] = useState(false)
 
   const match = /^(\d{4})-(\d{2})$/.exec(monthId || '')
   const year = match ? Number(match[1]) : 0
@@ -144,33 +141,6 @@ export function MonthLedgerPage() {
 
   useEffect(() => { void load() }, [year, month])
 
-  async function lockMonth() {
-    if (!data) return
-    try {
-      await api('/accounting/lock-month', { method: 'POST', json: { year: data.year, month: data.month } })
-      toast.success(`أُقفل ${data.label}`)
-      await load()
-    } catch (e) {
-      toast.error((e as ApiError).message)
-    }
-  }
-
-  async function reopenMonth() {
-    if (!data) return
-    setSaving(true)
-    try {
-      await api('/accounting/reopen-month', { method: 'POST', json: { year: data.year, month: data.month, reason } })
-      toast.success(`أُعيد فتح ${data.label}`)
-      setReopen(false)
-      setReason('')
-      await load()
-    } catch (e) {
-      toast.error((e as ApiError).message)
-    } finally {
-      setSaving(false)
-    }
-  }
-
   function exportCsv() {
     if (!data) return
     const rows: unknown[][] = []
@@ -181,6 +151,7 @@ export function MonthLedgerPage() {
     data.fees.forEach((r) => push(r.kind || 'رسوم', r))
     data.expenses.forEach((r) => push(`مصروف/${r.category || ''}`, r, r.title || ''))
     data.payroll.forEach((r) => push('راتب', r))
+    ;(data.salary_advances || []).forEach((r) => push('سلفة', r, r.employee || ''))
     ;(data.owner_payouts || []).forEach((r) => push('صرف مالك', r, r.customer || ''))
     ;(data.client_payouts || []).forEach((r) => push('رد لعميل', r, r.customer || ''))
     data.violations.forEach((r) => push('مخالفة (متابعة)', r))
@@ -200,22 +171,11 @@ export function MonthLedgerPage() {
           <BackNavButton to="/accounts" label="رجوع للحسابات" />
           <div className="ml-hero__actions">
             <Button size="sm" variant="secondary" onClick={exportCsv}>تصدير CSV</Button>
-            {monthLockUi && !data.lock.locked ? (
-              <Button size="sm" variant="secondary" onClick={() => void lockMonth()}>إقفال الشهر</Button>
-            ) : null}
-            {monthLockUi && data.lock.locked ? (
-              <Button size="sm" variant="secondary" onClick={() => setReopen(true)}>إعادة فتح</Button>
-            ) : null}
           </div>
         </div>
         <div className="ml-identity">
-          <StatusPill status={data.lock.locked ? 'maintenance' : 'available'} label={data.lock.locked ? 'مقفل' : 'مفتوح'} />
           <h1>{data.label}</h1>
-          <p>
-            {formatNumber(s.completed_contracts)} عقود مكتملة
-            {data.lock.locked_by ? ` · أقفل ${data.lock.locked_by}` : ''}
-            {data.lock.reopen_reason ? ` · آخر سبب إعادة فتح: ${data.lock.reopen_reason}` : ''}
-          </p>
+          <p>{formatNumber(s.completed_contracts)} عقود مكتملة · الرواتب وصرف الملاك حسب شهر التصفية</p>
         </div>
       </header>
 
@@ -233,6 +193,9 @@ export function MonthLedgerPage() {
           { id: 'exp', label: 'المصروفات', value: s.expenses, format: 'money', tone: 'warning', icon: <IconReceipt size={16} /> },
           { id: 'owners', label: 'صرف ملاك', value: s.owners_paid ?? 0, format: 'money', tone: 'warning', icon: <IconReceipt size={16} /> },
           { id: 'pay', label: 'رواتب مصروفة', value: s.payroll_paid, format: 'money', icon: <IconBriefcase size={16} /> },
+          ...((s.salary_advances ?? 0) > 0
+            ? [{ id: 'adv', label: 'سلف رواتب', value: s.salary_advances ?? 0, format: 'money' as const, tone: 'warning' as const, icon: <IconBriefcase size={16} /> }]
+            : []),
           { id: 'net', label: 'صافي الربح الحقيقي', value: s.net_operating, format: 'money', tone: s.net_operating >= 0 ? 'success' : 'danger', icon: <IconWallet size={16} /> },
           { id: 'viol', label: 'مخالفات متابعة', value: s.violations_tracked ?? 0, format: 'money', tone: 'warning', icon: <IconAlert size={16} /> },
         ]}
@@ -271,15 +234,25 @@ export function MonthLedgerPage() {
         <div className="rpm-panel__head"><h3>صرف الرواتب</h3></div>
         <MoneyRows rows={data.payroll} empty="لا صرف رواتب" render={(r) => ({
           title: r.employee || 'موظف',
-          sub: `${when(r.date)} · ${r.method || ''}`,
+          sub: `${r.notes || (r.kind === 'settlement' ? 'تصفية' : when(r.date))} · ${r.method || ''}`,
         })} />
       </section>
+
+      {(data.salary_advances || []).length > 0 ? (
+        <section className="rpm-panel">
+          <div className="rpm-panel__head"><h3>سلف رواتب</h3></div>
+          <MoneyRows rows={data.salary_advances || []} empty="لا سلف" render={(r) => ({
+            title: r.employee || 'موظف',
+            sub: `${when(r.date)} · ${r.method || ''}${r.notes ? ` · ${r.notes}` : ''}`,
+          })} />
+        </section>
+      ) : null}
 
       <section className="rpm-panel">
         <div className="rpm-panel__head"><h3>صرف ملاك العربيات</h3></div>
         <MoneyRows rows={data.owner_payouts || []} empty="لا صرف لملاك هذا الشهر" render={(r) => ({
           title: r.customer || 'مالك',
-          sub: `${when(r.date)} · ${r.vehicle || r.method || ''}`,
+          sub: `${r.notes || when(r.date)} · ${r.vehicle || r.method || ''}`,
         })} />
       </section>
 
@@ -302,53 +275,11 @@ export function MonthLedgerPage() {
       </section>
 
       <section className="rpm-panel">
-        <div className="rpm-panel__head"><h3>سجل الإقفال</h3></div>
-        <p className="muted" style={{ marginBlockEnd: '0.75rem' }}>
-          سجل تدقيق لإقفال الشهر المحاسبي أو إعادة فتحه بعد الإقفال. كل صف يوثّق من نفّذ العملية ومتى ولماذا (عند إعادة الفتح).
-          بعد الإقفال تُمنع القيود الجديدة على هذا الشهر حتى إعادة الفتح بصلاحية مناسبة.
+        <div className="rpm-panel__head"><h3>إقفال الشهر</h3></div>
+        <p className="muted" style={{ marginBlockEnd: 0 }}>
+          خيار إقفال الشهر المحاسبي ملغى — تصفية الرواتب وملاك العربيات تُسجَّل على الشهر السابق من بداية الشهر الجديد.
         </p>
-        {data.audit.length === 0 ? (
-          <div className="rpm-dense-list">
-            <div className="rpm-dense-row">
-              <div>
-                <strong>لا أثر إقفال بعد</strong>
-                <p className="muted">يظهر هنا عند أول إقفال أو إعادة فتح لهذا الشهر</p>
-              </div>
-              <strong className="tabular-nums">٠</strong>
-            </div>
-          </div>
-        ) : (
-          <ol className="ml-audit">
-            {data.audit.map((a) => (
-              <li key={a.id}>
-                <strong>{a.action === 'month_locked' ? 'إقفال' : 'إعادة فتح'}</strong>
-                <span className="muted">{a.user || 'النظام'} · {a.at ? formatDateTime(a.at) : '—'}</span>
-                {a.reason ? <p>{a.reason}</p> : null}
-              </li>
-            ))}
-          </ol>
-        )}
       </section>
-
-      <Sheet
-        open={reopen}
-        title={`إعادة فتح ${data.label}`}
-        onClose={() => setReopen(false)}
-        footer={
-          <>
-            <Button loading={saving} onClick={() => void reopenMonth()}>تأكيد</Button>
-            <Button variant="secondary" onClick={() => setReopen(false)}>إلغاء</Button>
-          </>
-        }
-      >
-        <TextField
-          label="سبب إعادة الفتح"
-          required
-          value={reason}
-          onChange={(e) => setReason(e.target.value)}
-          hint="إلزامي ويُسجَّل في سجل التعديلات"
-        />
-      </Sheet>
     </div>
   )
 }
