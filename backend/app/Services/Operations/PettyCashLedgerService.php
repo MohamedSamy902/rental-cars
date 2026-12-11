@@ -430,9 +430,24 @@ class PettyCashLedgerService
         foreach ($kpiRows as $row) {
             $cat = (string) $row['category'];
             $signed = (int) $row['signed_amount'];
+            $hasMovement = array_key_exists('movement_id', $row) && $row['movement_id'] !== null;
+
+            // رصيد افتتاحي محسوب للتوفيق مع مصروفات يتيمة = للتدقيق في السجل فقط، لا يدخل كروت الملخص.
             if ($cat === 'opening') {
+                if (! empty($row['is_computed'])) {
+                    continue;
+                }
                 $openingInPeriod += $signed;
-            } elseif ($cat === 'topup') {
+
+                continue;
+            }
+
+            // مصروف/بند بدون حركة عهدة يظهر في السجل للتدقيق ولا يضخّم إجمالي المنصرف الظاهر.
+            if (! $hasMovement && $cat !== 'clearance') {
+                continue;
+            }
+
+            if ($cat === 'topup') {
                 $totalTopup += abs($signed);
             } elseif ($cat === 'reversal') {
                 $totalSpent -= abs($signed);
@@ -450,12 +465,12 @@ class PettyCashLedgerService
         $periodRemaining = ($from !== null && $from !== '')
             ? ($openingBeforePeriod + $openingInPeriod + $totalTopup - $totalSpent - $totalReturned)
             : ($hasDateFilter
-                ? ($opening + $totalTopup - $totalSpent - $totalReturned)
+                ? ($explicitOpening + $totalTopup - $totalSpent - $totalReturned)
                 : $currentBalance);
 
         $summaryOpening = ($from !== null && $from !== '')
             ? ($openingBeforePeriod + $openingInPeriod)
-            : ($lastClearedOn !== null ? 0 : $opening);
+            : ($lastClearedOn !== null ? 0 : $explicitOpening);
 
         return [
             'account' => $account,

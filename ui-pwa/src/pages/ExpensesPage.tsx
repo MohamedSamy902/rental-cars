@@ -269,19 +269,24 @@ export function ExpensesPage() {
       />
       {canCreate ? <Fab label="مصروف جديد" onClick={openCreate} /> : null}
 
-      <MetricCardGrid
-        label={metricLabel}
-        items={[
-          { id: 'topup', label: 'إجمالي العهدة', value: summary.total_topup, format: 'money', tone: 'success', icon: <IconCash size={16} /> },
-          { id: 'spent', label: 'إجمالي المنصرف من العهدة', value: summary.total_spent, format: 'money', tone: 'warning', icon: <IconReceipt size={16} /> },
-          { id: 'balance', label: 'الرصيد المتبقي الحالي', value: summary.balance, format: 'money', tone: summary.balance > 0 ? 'success' : 'warning', icon: <IconWallet size={16} /> },
-        ]}
-      />
-      {!custodyOwnerLabel && canBrowseEmployees ? (
-        <p className="exp-hint muted">
-          الكروت أعلاه مجموع كل العُهد. اختر موظفاً من الفلتر لتشوف عهدته لوحدها بوضوح، والقائمة تحت تتبع نفس الفلتر.
-        </p>
-      ) : null}
+      <div className="exp-metrics-block">
+        <div className="exp-metrics-block__head">
+          <h3>{metricLabel}</h3>
+          <span className="muted">
+            {custodyOwnerLabel
+              ? 'كروت عهدة هذا الموظف فقط — مش مجموع القائمة تحت'
+              : 'مجموع كل العُهد الظاهرة — اختر موظفاً لتفريق الحسابات'}
+          </span>
+        </div>
+        <MetricCardGrid
+          label={metricLabel}
+          items={[
+            { id: 'topup', label: 'إجمالي العهدة', value: summary.total_topup, format: 'money', tone: 'success', icon: <IconCash size={16} /> },
+            { id: 'spent', label: 'إجمالي المنصرف من العهدة', value: summary.total_spent, format: 'money', tone: 'warning', icon: <IconReceipt size={16} /> },
+            { id: 'balance', label: 'الرصيد المتبقي الحالي', value: summary.balance, format: 'money', tone: summary.balance > 0 ? 'success' : 'warning', icon: <IconWallet size={16} /> },
+          ]}
+        />
+      </div>
 
       <section className="rpm-panel" aria-label="فلاتر المصروفات">
         <div className="rpm-form-grid">
@@ -341,6 +346,12 @@ export function ExpensesPage() {
           <span>{summary.count} مصروف</span>
           <span className="tabular-nums">مجموع القائمة {formatMoney(summary.list_spent ?? 0)}</span>
         </div>
+        {custodyOwnerLabel && typeof summary.list_spent === 'number' && summary.list_spent !== summary.total_spent ? (
+          <p className="exp-context__note muted">
+            مجموع القائمة ({formatMoney(summary.list_spent)}) يختلف عن منصرف العهدة ({formatMoney(summary.total_spent)})
+            لأن كروت العهدة تعتمد حركات الخصم المسجّلة على الرصيد، والقائمة تعرض كل مصروف مربوط بالموظف حسب الفلتر.
+          </p>
+        ) : null}
       </div>
 
       <FilterBar

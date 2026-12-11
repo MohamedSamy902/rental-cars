@@ -1,3 +1,21 @@
+.exp-metrics-block {
+  display: grid;
+  gap: 0.55rem;
+}
+
+.exp-metrics-block__head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 0.35rem 0.85rem;
+}
+
+.exp-metrics-block__head h3 {
+  margin: 0;
+  font-size: 0.98rem;
+}
+
 .exp-owner {
   display: grid;
   gap: 0.12rem;
@@ -49,4 +67,12 @@
   font-size: 0.86rem;
   font-weight: 700;
   color: var(--text);
+}
+
+.exp-context__note {
+  flex: 1 1 100%;
+  margin: 0;
+  font-size: 0.8rem;
+  line-height: 1.4;
+  font-weight: 500;
 }
