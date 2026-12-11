@@ -115,7 +115,7 @@ export function PettyCashDetailPage() {
   const [saving, setSaving] = useState(false)
   const [move, setMove] = useState({ amount: '', moved_on: todayCivilIso(), notes: '' })
   const [clearanceOpen, setClearanceOpen] = useState(false)
-  const [clearance, setClearance] = useState({ moved_on: todayCivilIso(), notes: '' })
+  const [clearance, setClearance] = useState({ moved_on: todayCivilIso(), notes: '', balance_after: '' })
   const [clearancePreview, setClearancePreview] = useState<{
     summary: Summary
     rows: LedgerRow[]
@@ -365,7 +365,7 @@ export function PettyCashDetailPage() {
 
   async function openClearanceSheet() {
     if (!id) return
-    setClearance({ moved_on: todayCivilIso(), notes: '' })
+    setClearance({ moved_on: todayCivilIso(), notes: '', balance_after: '' })
     setClearanceOpen(true)
     setClearancePreview(null)
     setClearancePreviewLoading(true)
@@ -374,7 +374,14 @@ export function PettyCashDetailPage() {
       const res = await api<{
         data: { summary: Summary; ledger: LedgerRow[] }
       }>(`/petty-cash/${id}`)
-      setClearancePreview(buildClearancePreview(res.data.summary, res.data.ledger || []))
+      const preview = buildClearancePreview(res.data.summary, res.data.ledger || [])
+      setClearancePreview(preview)
+      // افتراضي: إبقاء المتبقي معه بدون خطوة تغذية منفصلة
+      setClearance({
+        moved_on: todayCivilIso(),
+        notes: '',
+        balance_after: String(preview.remaining),
+      })
     } catch (e) {
       toast.error((e as ApiError).message)
     } finally {
@@ -396,6 +403,12 @@ export function PettyCashDetailPage() {
       toast.error('لا يمكن التصفية والرصيد سالب — سدّد العجز أولاً.')
       return
     }
+    const balanceAfterRaw = String(clearance.balance_after ?? '').replace(/,/g, '').trim()
+    const balanceAfter = balanceAfterRaw === '' ? current : Math.trunc(Number(balanceAfterRaw))
+    if (!Number.isFinite(balanceAfter) || balanceAfter < 0) {
+      toast.error('أدخل رصيداً بعد التصفية صحيحاً (صفر أو أكثر).')
+      return
+    }
     setSaving(true)
     try {
       const res = await api<{ message?: string }>(`/petty-cash/${account.id}/clearance`, {
@@ -403,12 +416,13 @@ export function PettyCashDetailPage() {
         json: {
           moved_on: clearance.moved_on || todayCivilIso(),
           notes: clearance.notes || undefined,
+          balance_after: balanceAfter,
         },
       })
       toast.success(res.message || 'تم تصفية العهدة.')
       setClearanceOpen(false)
       setClearancePreview(null)
-      setClearance({ moved_on: todayCivilIso(), notes: '' })
+      setClearance({ moved_on: todayCivilIso(), notes: '', balance_after: '' })
       await load()
     } catch (e) {
       toast.error((e as ApiError).message)
@@ -605,10 +619,8 @@ export function PettyCashDetailPage() {
       >
         <div className="pcd-clearance">
           <p className="muted" style={{ margin: 0 }}>
-            التصفية تغلق فترة العدّ الحالية لـ{employeeName}: الرصيد الظاهر يصير صفراً، والعدّ يبدأ من تاريخ التصفية.
-            {Number(clearancePreview?.remaining ?? summary.current_balance ?? summary.balance ?? 0) > 0
-              ? ` المتبقي ${formatMoney(clearancePreview?.remaining ?? summary.current_balance ?? summary.balance)} يُستلم للصندوق.`
-              : ' الرصيد الحالي صفر — الفترة الجديدة تبدأ فوراً.'}
+            التصفية تغلق فترة العدّ لـ{employeeName} وتبدأ فترة جديدة. المتبقي يفضل يبقى معه تلقائياً — مش لازم تصفير ثم تغذية منفصلة.
+            حدّد «الرصيد بعده» بالمتبقي كما هو، أو زوّده لو هتديله فلوس إضافية في نفس الخطوة، أو صغّره/صفّره لو هتستلم جزء أو الكل للصندوق.
             {' '}السجل السابق يبقى للتدقيق بلا حذف.
           </p>
 
@@ -632,7 +644,7 @@ export function PettyCashDetailPage() {
               </strong>
             </div>
             <div>
-              <span>المتبقي للاستلام</span>
+              <span>المتبقي الحالي</span>
               <strong className="tabular-nums">
                 {formatMoney(clearancePreview?.remaining ?? summary.current_balance ?? summary.balance)}
               </strong>
@@ -651,6 +663,64 @@ export function PettyCashDetailPage() {
               ? ` · من بعد تصفية ${formatDate(clearancePreview?.summary.last_cleared_on || summary.last_cleared_on || '')}`
               : ' · من أول حركة عهدة حتى اليوم'}
           </p>
+
+          {(() => {
+            const remainingNow = Number(clearancePreview?.remaining ?? summary.current_balance ?? summary.balance ?? 0)
+            const raw = String(clearance.balance_after ?? '').replace(/,/g, '').trim()
+            const desired = raw === '' ? remainingNow : Math.trunc(Number(raw))
+            const desiredOk = Number.isFinite(desired) && desired >= 0
+            const returned = desiredOk ? Math.max(0, remainingNow - desired) : 0
+            const carried = desiredOk ? Math.min(remainingNow, desired) : 0
+            const extra = desiredOk ? Math.max(0, desired - remainingNow) : 0
+            return (
+              <>
+                <div className="rpm-form-grid">
+                  <MoneyField
+                    label="الرصيد معه بعد التصفية"
+                    required
+                    value={clearance.balance_after}
+                    onChange={(e) => setClearance({ ...clearance, balance_after: e.target.value })}
+                    hint="افتراضي = المتبقي الحالي. زوّده لو هتديله فلوس إضافية، أو اجعله صفراً لاستلام الكل للصندوق."
+                  />
+                  <DateField
+                    label="تاريخ التصفية"
+                    required
+                    value={clearance.moved_on}
+                    onChange={(e) => setClearance({ ...clearance, moved_on: e.target.value })}
+                  />
+                </div>
+                <div className="pcd-clearance__quick" role="group" aria-label="اختصارات الرصيد بعد التصفية">
+                  <Button
+                    type="button"
+                    size="sm"
+                    variant="secondary"
+                    disabled={clearancePreviewLoading}
+                    onClick={() => setClearance({ ...clearance, balance_after: String(remainingNow) })}
+                  >
+                    إبقاء المتبقي ({formatMoney(remainingNow)})
+                  </Button>
+                  <Button
+                    type="button"
+                    size="sm"
+                    variant="secondary"
+                    disabled={clearancePreviewLoading}
+                    onClick={() => setClearance({ ...clearance, balance_after: '0' })}
+                  >
+                    استلام الكل للصندوق
+                  </Button>
+                </div>
+                {desiredOk ? (
+                  <p className="pcd-clearance__plan muted">
+                    بعد التأكيد:
+                    {carried > 0 ? ` يبقى معه ${formatMoney(carried)}` : ' لا يبقى معه شيء'}
+                    {extra > 0 ? ` · تغذية إضافية ${formatMoney(extra)}` : ''}
+                    {returned > 0 ? ` · يُستلم للصندوق ${formatMoney(returned)}` : ''}
+                    {` · الرصيد النهائي ${formatMoney(desired)}`}
+                  </p>
+                ) : null}
+              </>
+            )
+          })()}
 
           <div className="pcd-clearance__list-head">
             <h4>حركات العهدة في الفترة</h4>
@@ -697,26 +767,18 @@ export function PettyCashDetailPage() {
               <strong>تنبيه محاسبي:</strong>
               <span>
                 {' '}هناك {clearancePreview?.orphanRows.length} مصروف/بند مربوط بالموظف بدون حركة خصم عهدة —
-                لا يدخل في المتبقي المستلم عند التصفية.
+                لا يدخل في المتبقي عند التصفية.
                 {' '}
                 {(clearancePreview?.orphanRows ?? []).map((row) => `${row.label} (${formatMoney(row.amount)})`).join(' · ')}
               </span>
             </div>
           ) : null}
 
-          <div className="rpm-form-grid">
-            <DateField
-              label="تاريخ التصفية"
-              required
-              value={clearance.moved_on}
-              onChange={(e) => setClearance({ ...clearance, moved_on: e.target.value })}
-            />
-            <TextAreaField
-              label="ملاحظات"
-              value={clearance.notes}
-              onChange={(e) => setClearance({ ...clearance, notes: e.target.value })}
-            />
-          </div>
+          <TextAreaField
+            label="ملاحظات"
+            value={clearance.notes}
+            onChange={(e) => setClearance({ ...clearance, notes: e.target.value })}
+          />
         </div>
       </Sheet>
 

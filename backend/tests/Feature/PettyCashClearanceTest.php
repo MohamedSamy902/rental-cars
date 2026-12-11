@@ -71,11 +71,16 @@ class PettyCashClearanceTest extends TestCase
         $account->refresh();
         $this->assertSame(1300, (int) $account->balance);
 
+        // سلوك قديم صريح: استلام كل المتبقي للصندوق
         $this->postJson("/api/petty-cash/{$account->id}/clearance", [
             'moved_on' => '2026-11-10',
             'notes' => 'تصفية نهاية نوفمبر',
+            'balance_after' => 0,
         ])->assertOk()
             ->assertJsonPath('data.settled_amount', 1300)
+            ->assertJsonPath('data.carried_amount', 0)
+            ->assertJsonPath('data.topup_amount', 0)
+            ->assertJsonPath('data.balance_after', 0)
             ->assertJsonPath('data.account.balance', 0);
 
         $this->assertSame(0, (int) $account->fresh()->balance);
@@ -124,6 +129,90 @@ class PettyCashClearanceTest extends TestCase
         $this->assertNotEmpty($period);
         $this->assertTrue(collect($period)->every(fn ($row) => ($row['category'] ?? '') !== 'clearance'));
         $this->assertSame(500, (int) collect($period)->where('category', 'topup')->sum('amount'));
+    }
+
+    public function test_clearance_keeps_remaining_by_default(): void
+    {
+        $this->postJson('/api/petty-cash', [
+            'employee_id' => $this->employee->id,
+            'balance' => 1500,
+            'moved_on' => '2026-11-01',
+        ])->assertCreated();
+
+        $account = PettyCashAccount::query()->where('employee_id', $this->employee->id)->firstOrFail();
+        $this->postJson('/api/expenses', [
+            'title' => 'مصروف',
+            'category' => 'تشغيل',
+            'amount' => 500,
+            'spent_on' => '2026-11-05',
+            'from_petty_cash' => true,
+            'employee_id' => $this->employee->id,
+        ])->assertCreated();
+
+        $this->postJson("/api/petty-cash/{$account->id}/clearance", [
+            'moved_on' => '2026-11-10',
+        ])->assertOk()
+            ->assertJsonPath('data.settled_amount', 0)
+            ->assertJsonPath('data.carried_amount', 1000)
+            ->assertJsonPath('data.topup_amount', 0)
+            ->assertJsonPath('data.balance_after', 1000)
+            ->assertJsonPath('data.account.balance', 1000);
+
+        $this->assertSame(1000, (int) $account->fresh()->balance);
+        $this->assertSame(
+            1,
+            PettyCashMovement::query()->where('petty_cash_account_id', $account->id)->where('type', 'clearance')->count()
+        );
+        $this->assertSame(
+            1,
+            PettyCashMovement::query()
+                ->where('petty_cash_account_id', $account->id)
+                ->where('type', 'topup')
+                ->where('source_type', 'clearance_carry')
+                ->count()
+        );
+
+        $list = $this->getJson('/api/petty-cash')->assertOk();
+        $row = collect($list->json('data'))->firstWhere('id', $account->id);
+        $this->assertSame(1000, (int) $row['balance']);
+        $this->assertSame(1000, (int) $row['total_topup']);
+        $this->assertSame(0, (int) $row['total_spent']);
+        $this->assertSame('2026-11-10', $row['last_cleared_on']);
+    }
+
+    public function test_clearance_can_top_up_in_same_step(): void
+    {
+        $this->postJson('/api/petty-cash', [
+            'employee_id' => $this->employee->id,
+            'balance' => 1000,
+            'moved_on' => '2026-11-01',
+        ])->assertCreated();
+
+        $account = PettyCashAccount::query()->where('employee_id', $this->employee->id)->firstOrFail();
+
+        $this->postJson("/api/petty-cash/{$account->id}/clearance", [
+            'moved_on' => '2026-11-10',
+            'balance_after' => 2000,
+        ])->assertOk()
+            ->assertJsonPath('data.settled_amount', 0)
+            ->assertJsonPath('data.carried_amount', 1000)
+            ->assertJsonPath('data.topup_amount', 1000)
+            ->assertJsonPath('data.balance_after', 2000)
+            ->assertJsonPath('data.account.balance', 2000);
+
+        $this->assertSame(2000, (int) $account->fresh()->balance);
+        $this->assertSame(
+            1,
+            PettyCashMovement::query()
+                ->where('petty_cash_account_id', $account->id)
+                ->where('source_type', 'clearance_topup')
+                ->count()
+        );
+
+        $dossier = $this->getJson("/api/petty-cash/{$account->id}")->assertOk();
+        $this->assertSame(2000, (int) $dossier->json('data.summary.total_topup'));
+        $this->assertSame(0, (int) $dossier->json('data.summary.total_spent'));
+        $this->assertSame(2000, (int) $dossier->json('data.summary.balance'));
     }
 
     public function test_clearance_rejects_negative_balance(): void

@@ -111,7 +111,12 @@ class PettyCashLedgerService
             if ($type === 'topup') {
                 $direction = 'in';
                 $category = 'topup';
-                $label = $sourceType === 'self_topup' ? 'إضافة عهدة ذاتية' : 'إيداع / تغذية عهدة';
+                $label = match ($sourceType) {
+                    'self_topup' => 'إضافة عهدة ذاتية',
+                    'clearance_carry' => 'متبقي مع الموظف بعد التصفية',
+                    'clearance_topup' => 'تغذية مع التصفية',
+                    default => 'إيداع / تغذية عهدة',
+                };
                 $delta = $amount;
             } elseif ($type === 'reversal') {
                 $direction = 'in';
@@ -500,6 +505,8 @@ class PettyCashLedgerService
         return match ($sourceType) {
             'self_topup' => 'إضافة عهدة ذاتية',
             'manual_topup' => 'تغذية إدارية',
+            'clearance_carry' => 'متبقي مع الموظف بعد التصفية',
+            'clearance_topup' => 'تغذية مع التصفية',
             'expense' => $movement->expense_id ? 'مصروف #'.$movement->expense_id : 'مصروف من العهدة',
             'expense_reversal' => $movement->expense_id ? 'عكس تعديل مصروف #'.$movement->expense_id : 'عكس مصروف',
             'work_order' => $movement->work_order_id ? 'أمر شغل #'.$movement->work_order_id : 'أمر شغل صيانة',

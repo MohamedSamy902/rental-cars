@@ -151,6 +151,23 @@
   line-height: 1.45;
 }
 
+.pcd-clearance__quick {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.45rem;
+}
+
+.pcd-clearance__plan {
+  margin: 0;
+  font-size: 0.84rem;
+  line-height: 1.45;
+  padding-block: 0.55rem;
+  padding-inline: 0.7rem;
+  border-radius: 12px;
+  border: 1px solid var(--border);
+  background: var(--surface-2);
+}
+
 .pcd-clearance__kpis > div {
   display: grid;
   gap: 0.2rem;

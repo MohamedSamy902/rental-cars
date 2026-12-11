@@ -467,22 +467,32 @@ class PettyCashService
     }
 
     /**
-     * تصفية العهدة: تُصفّر الرصيد الظاهر وتبدأ فترة عدّ جديدة من تاريخ التصفية.
-     * إن بقي رصيد موجب يُعاد للصندوق محاسبياً (مثل الرد) دون مسح الحركات السابقة (ك٫١).
+     * تصفية العهدة: تغلق فترة العدّ الحالية وتبدأ فترة جديدة من تاريخ التصفية.
+     * افتراضياً يبقى المتبقي مع الموظف (بدون استلام للصندوق). يمكن تحديد `balanceAfter`
+     * ليصير الرصيد بعد التصفية = المتبقي أو أقل (استلام فرق للصندوق) أو أكثر (تغذية إضافية في نفس الخطوة).
+     * السجل السابق لا يُمسح (ك٫١).
      *
-     * @return array{account: PettyCashAccount, movement: PettyCashMovement, settled_amount: int}
+     * @return array{
+     *   account: PettyCashAccount,
+     *   movement: PettyCashMovement,
+     *   settled_amount: int,
+     *   carried_amount: int,
+     *   topup_amount: int,
+     *   balance_after: int
+     * }
      */
     public function clearAccount(
         PettyCashAccount $account,
         ?int $userId,
         ?string $movedOn = null,
         ?string $notes = null,
+        ?int $balanceAfter = null,
     ): array {
         $actor = $this->assertKnownActor($userId);
         $day = $this->resolveMovementDate($movedOn);
         $this->accounting->ensureChartOfAccounts();
 
-        return DB::transaction(function () use ($account, $actor, $day, $notes) {
+        return DB::transaction(function () use ($account, $actor, $day, $notes, $balanceAfter) {
             $locked = PettyCashAccount::query()
                 ->with('employee:id,name')
                 ->whereKey($account->id)
@@ -498,19 +508,36 @@ class PettyCashService
                 );
             }
 
-            $settledAmount = $beforeBalance;
+            // الافتراضي: إبقاء المتبقي معه — مش لازم تصفير ثم تغذية منفصلة.
+            $desiredAfter = $balanceAfter === null ? $beforeBalance : $balanceAfter;
+            if ($desiredAfter < 0) {
+                throw new DomainException('الرصيد بعد التصفية لا يمكن أن يكون سالباً.');
+            }
+
+            $returnedAmount = max(0, $beforeBalance - $desiredAfter);
+            $carriedAmount = min($beforeBalance, $desiredAfter);
+            $extraTopup = max(0, $desiredAfter - $beforeBalance);
+
             $noteText = trim((string) ($notes ?? ''));
             if ($noteText === '') {
-                $noteText = $settledAmount > 0
-                    ? 'تصفية عهدة — استلام المتبقي '.$settledAmount.' وإعادة العدّ من الصفر'
-                    : 'تصفية عهدة — بدء فترة جديدة من الصفر';
+                if ($desiredAfter === 0 && $beforeBalance > 0) {
+                    $noteText = 'تصفية عهدة — استلام المتبقي '.$beforeBalance.' وبدء فترة من الصفر';
+                } elseif ($extraTopup > 0) {
+                    $noteText = 'تصفية عهدة — إبقاء '.$carriedAmount.' معه + تغذية إضافية '.$extraTopup;
+                } elseif ($returnedAmount > 0) {
+                    $noteText = 'تصفية عهدة — استلام '.$returnedAmount.' وإبقاء '.$carriedAmount.' معه';
+                } elseif ($carriedAmount > 0) {
+                    $noteText = 'تصفية عهدة — إبقاء المتبقي '.$carriedAmount.' معه وبدء فترة جديدة';
+                } else {
+                    $noteText = 'تصفية عهدة — بدء فترة جديدة من الصفر';
+                }
             }
 
             $movement = PettyCashMovement::query()->create([
                 'petty_cash_account_id' => $locked->id,
                 'type' => 'clearance',
                 'source_type' => 'clearance',
-                'amount' => $settledAmount,
+                'amount' => $beforeBalance,
                 'balance_before' => $beforeBalance,
                 'balance_after' => 0,
                 'moved_on' => $day,
@@ -518,18 +545,62 @@ class PettyCashService
                 'notes' => $noteText,
             ]);
 
-            $afterBalance = $this->calculateBalanceFromDb($locked->id, $opening);
-            $locked->update(['balance' => $afterBalance]);
-
-            if ($settledAmount > 0) {
+            if ($returnedAmount > 0) {
                 $this->accounting->postCustodyMovement(
                     'petty_clearance:'.$movement->id,
                     'out',
-                    $settledAmount,
+                    $returnedAmount,
                     $day,
                     $actor->id,
                 );
             }
+
+            $carryMovement = null;
+            if ($carriedAmount > 0) {
+                $carryMovement = PettyCashMovement::query()->create([
+                    'petty_cash_account_id' => $locked->id,
+                    'type' => 'topup',
+                    'source_type' => 'clearance_carry',
+                    'amount' => $carriedAmount,
+                    'balance_before' => 0,
+                    'balance_after' => $carriedAmount,
+                    'moved_on' => $day,
+                    'performed_by' => $actor->id,
+                    'notes' => 'متبقي مع الموظف بعد التصفية',
+                ]);
+                // بلا قيد صندوق: الفلوس أصلاً معه ولم تُستلم.
+            }
+
+            $topupMovement = null;
+            if ($extraTopup > 0) {
+                $topupBefore = $carriedAmount;
+                $topupMovement = PettyCashMovement::query()->create([
+                    'petty_cash_account_id' => $locked->id,
+                    'type' => 'topup',
+                    'source_type' => 'clearance_topup',
+                    'amount' => $extraTopup,
+                    'balance_before' => $topupBefore,
+                    'balance_after' => $topupBefore + $extraTopup,
+                    'moved_on' => $day,
+                    'performed_by' => $actor->id,
+                    'notes' => 'تغذية مع التصفية',
+                ]);
+                $this->accounting->postCustodyMovement(
+                    'petty_clearance_topup:'.$topupMovement->id,
+                    'in',
+                    $extraTopup,
+                    $day,
+                    $actor->id,
+                );
+            }
+
+            $afterBalance = $this->calculateBalanceFromDb($locked->id, $opening);
+            if ($afterBalance !== $desiredAfter) {
+                throw new DomainException(
+                    'فشل ضبط رصيد ما بعد التصفية (محسوب '.$afterBalance.' · مطلوب '.$desiredAfter.').'
+                );
+            }
+            $locked->update(['balance' => $afterBalance]);
 
             $this->writeAudit(
                 $actor->id,
@@ -542,10 +613,15 @@ class PettyCashService
                 ],
                 [
                     'balance' => $afterBalance,
-                    'amount' => $settledAmount,
+                    'amount' => $returnedAmount,
+                    'carried_amount' => $carriedAmount,
+                    'topup_amount' => $extraTopup,
+                    'balance_after' => $afterBalance,
                     'type' => 'clearance',
                     'source_type' => 'clearance',
                     'movement_id' => $movement->id,
+                    'carry_movement_id' => $carryMovement?->id,
+                    'topup_movement_id' => $topupMovement?->id,
                     'moved_on' => $day,
                     'employee_id' => $locked->employee_id,
                     'employee_name' => $locked->employee?->name,
@@ -556,7 +632,10 @@ class PettyCashService
             return [
                 'movement' => $movement,
                 'account' => $locked->fresh('employee') ?? $locked,
-                'settled_amount' => $settledAmount,
+                'settled_amount' => $returnedAmount,
+                'carried_amount' => $carriedAmount,
+                'topup_amount' => $extraTopup,
+                'balance_after' => $afterBalance,
             ];
         });
     }

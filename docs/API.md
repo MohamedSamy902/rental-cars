@@ -535,7 +535,7 @@ Query:
 | GET | `/petty-cash/{account}` | ملف عهدة: `account` + `summary` (حد · تغذية · منصرف · مرتجع · رصيد · `last_cleared_on`) + `ledger[]` موحّد زمنياً (تغذية/مصروف/صيانة/تسوية/تصفية) مع عربية وروابط وأرصدة بعد الحركة — الملخص الظاهر بعد آخر تصفية |
 | POST | `/petty-cash` | `{ employee_id, balance?, topup_amount?, moved_on?, notes? }` — لا يوجد حد أقصى (`limit_amount` يقبل للتوافق لكنه بلا أثر) |
 | POST | `/petty-cash/{account}/move` | `{ type: topup\|spend\|adjust\|return, amount, notes? }` |
-| POST | `/petty-cash/{account}/clearance` | `{ moved_on?, notes? }` — تصفية عهدة: تصفير الرصيد الظاهر وبدء عدّ جديد؛ المتبقي الموجب يُستلم للصندوق؛ مرفوض إن كان الرصيد سالباً |
+| POST | `/petty-cash/{account}/clearance` | `{ moved_on?, notes?, balance_after? }` — تصفية عهدة وبدء عدّ جديد؛ `balance_after` اختياري (افتراضي = المتبقي الحالي فيبقى معه؛ `0` = استلام الكل للصندوق؛ أكبر من المتبقي = إبقاء + تغذية إضافية)؛ مرفوض إن كان الرصيد سالباً |
 
 `spend` و`return` يرفضان إن المبلغ > الرصيد (`422`). `return` = رد/تسوية نقدية تخصم من الرصيد.
 
