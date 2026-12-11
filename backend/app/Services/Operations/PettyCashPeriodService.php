@@ -146,15 +146,91 @@ class PettyCashPeriodService
             ->first();
     }
 
-    public function isExpenseInLockedPeriod(Expense $expense): bool
+    /**
+     * وسم صفوف السجل (الأحدث أولاً) بحالة التصفية ورقمها الظاهر.
+     *
+     * @param  list<array<string, mixed>>  $ledgerNewestFirst
+     * @return list<array<string, mixed>>
+     */
+    public function annotateLedgerRows(array $ledgerNewestFirst): array
+    {
+        $chrono = array_reverse(array_values($ledgerNewestFirst));
+        $pending = [];
+        $tagged = [];
+
+        foreach ($chrono as $row) {
+            $cat = (string) ($row['category'] ?? '');
+            $type = (string) ($row['type'] ?? '');
+            if ($cat === 'clearance' || $type === 'clearance') {
+                $no = (int) ($row['movement_id'] ?? 0);
+                $on = (string) ($row['occurred_on'] ?? '');
+                foreach ($pending as $item) {
+                    $tagged[] = $this->withClearanceMeta($item, 'settled', $no > 0 ? $no : null, $on !== '' ? $on : null);
+                }
+                $pending = [];
+                $tagged[] = $this->withClearanceMeta($row, 'clearance', $no > 0 ? $no : null, $on !== '' ? $on : null);
+
+                continue;
+            }
+            $pending[] = $row;
+        }
+
+        foreach ($pending as $item) {
+            $tagged[] = $this->withClearanceMeta($item, 'open', null, null);
+        }
+
+        return array_values(array_reverse($tagged));
+    }
+
+    /**
+     * @param  array<string, mixed>  $row
+     * @return array<string, mixed>
+     */
+    private function withClearanceMeta(array $row, string $status, ?int $clearanceNo, ?string $clearanceOn): array
+    {
+        $row['clearance_status'] = $status;
+        $row['period_locked'] = $status === 'settled';
+        $row['clearance_no'] = $clearanceNo;
+        $row['clearance_on'] = $clearanceOn;
+        $row['clearance_label'] = match ($status) {
+            'settled' => $clearanceNo ? ('مُصفَّاة · تصفية #'.$clearanceNo) : 'مُصفَّاة',
+            'clearance' => $clearanceNo ? ('تصفية #'.$clearanceNo) : 'تصفية',
+            default => 'مفتوحة · لم تُصفَّ',
+        };
+
+        return $row;
+    }
+
+    /**
+     * @return array{
+     *   clearance_status: string,
+     *   period_locked: bool,
+     *   clearance_no: ?int,
+     *   clearance_on: ?string,
+     *   clearance_label: string
+     * }
+     */
+    public function expenseClearanceInfo(Expense $expense): array
     {
         if (! $expense->from_petty_cash || ! $expense->employee_id) {
-            return false;
+            return [
+                'clearance_status' => 'not_petty',
+                'period_locked' => false,
+                'clearance_no' => null,
+                'clearance_on' => null,
+                'clearance_label' => 'مش من عهدة',
+            ];
         }
 
         $account = PettyCashAccount::query()->where('employee_id', $expense->employee_id)->first();
         if (! $account) {
-            return false;
+            return [
+                'clearance_status' => 'open',
+                'period_locked' => false,
+                'clearance_no' => null,
+                'clearance_on' => null,
+                'clearance_label' => 'مفتوحة · لم تُصفَّ',
+            ];
         }
 
         $movement = PettyCashMovement::query()
@@ -170,36 +246,55 @@ class PettyCashPeriodService
             ->orderBy('id')
             ->get(['id', 'moved_on']);
 
-        if ($clearances->isEmpty()) {
-            return false;
-        }
-
+        $closing = null;
         if ($movement) {
             $mDay = $movement->moved_on?->toDateString() ?? '';
             $mId = (int) $movement->id;
             foreach ($clearances as $c) {
                 $cDay = $c->moved_on?->toDateString() ?? '';
                 if ($cDay > $mDay || ($cDay === $mDay && (int) $c->id > $mId)) {
-                    return true;
+                    $closing = $c;
+                    break;
                 }
             }
-
-            return false;
-        }
-
-        $spentOn = $expense->spent_on?->toDateString();
-        if (! $spentOn) {
-            return false;
-        }
-
-        foreach ($clearances as $c) {
-            $cDay = $c->moved_on?->toDateString() ?? '';
-            if ($cDay >= $spentOn) {
-                return true;
+        } else {
+            $spentOn = $expense->spent_on?->toDateString();
+            if ($spentOn) {
+                foreach ($clearances as $c) {
+                    $cDay = $c->moved_on?->toDateString() ?? '';
+                    if ($cDay >= $spentOn) {
+                        $closing = $c;
+                        break;
+                    }
+                }
             }
         }
 
-        return false;
+        if ($closing) {
+            $no = (int) $closing->id;
+            $on = $closing->moved_on?->toDateString();
+
+            return [
+                'clearance_status' => 'settled',
+                'period_locked' => true,
+                'clearance_no' => $no,
+                'clearance_on' => $on,
+                'clearance_label' => 'مُصفَّاة · تصفية #'.$no,
+            ];
+        }
+
+        return [
+            'clearance_status' => 'open',
+            'period_locked' => false,
+            'clearance_no' => null,
+            'clearance_on' => null,
+            'clearance_label' => 'مفتوحة · لم تُصفَّ',
+        ];
+    }
+
+    public function isExpenseInLockedPeriod(Expense $expense): bool
+    {
+        return (bool) ($this->expenseClearanceInfo($expense)['period_locked'] ?? false);
     }
 
     public function assertExpenseEditable(Expense $expense, ?User $actor, bool $canOverrideLocked): void

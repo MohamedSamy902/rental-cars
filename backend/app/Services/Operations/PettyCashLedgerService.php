@@ -511,7 +511,7 @@ class PettyCashLedgerService
             ? ($openingBeforePeriod + $openingInPeriod)
             : ($lastClearedOn !== null ? 0 : $opening);
 
-        $ledgerNewestFirst = array_reverse($visibleLedger);
+        $ledgerNewestFirst = $this->periods->annotateLedgerRows(array_reverse($visibleLedger));
         $periods = $this->periods->buildPeriods($ledgerNewestFirst);
         $openPeriod = $periods[0] ?? null;
 
@@ -536,7 +536,7 @@ class PettyCashLedgerService
                 'movements_after_clearance' => (int) ($openPeriod['items_count'] ?? 0),
                 'spent_after_clearance' => (int) ($openPeriod['spend_total'] ?? 0),
             ],
-            'ledger' => $ledgerNewestFirst, // newest first while preserving exact chronological running balance
+            'ledger' => $ledgerNewestFirst,
             'periods' => $periods,
             'movements' => $movements->sortByDesc('id')->values(),
             'linked_expenses' => $expenses->sortByDesc('id')->values(),

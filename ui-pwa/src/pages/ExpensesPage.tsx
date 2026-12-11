@@ -20,6 +20,11 @@ type Expense = ExpenseEditInitial & {
   recorded_by_name?: string | null
   employee_name?: string | null
   scope?: 'vehicle' | 'general' | string | null
+  period_locked?: boolean
+  clearance_status?: string | null
+  clearance_no?: number | null
+  clearance_on?: string | null
+  clearance_label?: string | null
 }
 
 type ExpenseSummary = {
@@ -68,6 +73,30 @@ const columns: DataColumn<Expense>[] = [
       </div>
     ),
     sortValue: (r) => r.employee_name || '',
+  },
+  {
+    id: 'clearance',
+    header: 'التصفية',
+    cell: (r) => {
+      if (!r.from_petty_cash) {
+        return <span className="exp-clearance-pill exp-clearance-pill--other">مش من عهدة</span>
+      }
+      const settled = r.clearance_status === 'settled' || r.period_locked
+      return (
+        <span className={`exp-clearance-pill ${settled ? 'exp-clearance-pill--settled' : 'exp-clearance-pill--open'}`}>
+          {r.clearance_label
+            || (settled && r.clearance_no
+              ? `مُصفَّاة · تصفية #${r.clearance_no}`
+              : settled
+                ? 'مُصفَّاة'
+                : 'مفتوحة · لم تُصفَّ')}
+          {settled && r.clearance_on ? (
+            <span className="exp-clearance-pill__date">{formatDate(r.clearance_on)}</span>
+          ) : null}
+        </span>
+      )
+    },
+    sortValue: (r) => r.clearance_no || (r.period_locked ? 1 : 0),
     mobile: 'badge',
   },
   {
