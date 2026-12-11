@@ -375,4 +375,85 @@ class AccountingAuditBugfixesTest extends TestCase
         $this->assertArrayHasKey('revenue_trend', $dash);
         $this->assertSame(1500, (int) collect($dash['revenue_trend']['week'])->sum('value'));
     }
+
+    public function test_expenses_enter_month_while_deposit_and_violations_stay_out_of_net(): void
+    {
+        $today = now()->toDateString();
+        $year = (int) now()->format('Y');
+        $month = (int) now()->format('n');
+
+        \App\Models\Expense::query()->create([
+            'title' => 'مصروف تشغيل اختبار',
+            'category' => 'تشغيل',
+            'amount' => 1200,
+            'spent_on' => $today,
+            'payment_method' => 'cash',
+            'from_petty_cash' => false,
+        ]);
+
+        $maint = Account::query()->where('code', '5300')->firstOrFail();
+        $cash = Account::query()->where('code', '1000')->firstOrFail();
+        $wo = JournalEntry::query()->create([
+            'entry_date' => $today,
+            'narration' => 'صيانة أمر شغل',
+            'source' => 'custody_spend:wol:audit-'.uniqid(),
+        ]);
+        JournalLine::query()->create([
+            'journal_entry_id' => $wo->id, 'account_id' => $maint->id, 'debit' => 400, 'credit' => 0,
+        ]);
+        JournalLine::query()->create([
+            'journal_entry_id' => $wo->id, 'account_id' => $cash->id, 'debit' => 0, 'credit' => 400,
+        ]);
+
+        Payment::query()->create([
+            'amount' => 5000,
+            'paid_at' => $today.' 10:00:00',
+            'method' => 'cash',
+            'direction' => 'in',
+            'reference' => 'CASH-EXP',
+            'link_type' => 'contract',
+            'link_id' => 1,
+        ]);
+        Payment::query()->create([
+            'amount' => 3000,
+            'paid_at' => $today.' 11:00:00',
+            'method' => 'deposit',
+            'direction' => 'in',
+            'reference' => 'DEP-OUT',
+            'link_type' => 'deposit',
+            'link_id' => 1,
+        ]);
+
+        $vehicle = Vehicle::query()->create([
+            'code' => 'VX-1', 'plate' => 'VX 1', 'brand' => 'نيسان', 'model' => 'صني',
+            'year' => 2020, 'category' => 'اقتصادي', 'fuel_type' => 'بنزين',
+            'odometer' => 1000, 'daily_rate' => 400, 'default_deposit' => 1000, 'is_active' => true,
+        ]);
+        \App\Models\Violation::query()->create([
+            'vehicle_id' => $vehicle->id,
+            'amount' => 8888,
+            'occurred_at' => $today.' 12:00:00',
+            'status' => 'open',
+            'notes' => 'مخالفة متابعة فقط',
+        ]);
+
+        $ledger = app(\App\Services\Accounting\MonthLedgerService::class)->build($year, $month);
+        $summary = $ledger['summary'];
+
+        $this->assertSame(1600, (int) $summary['expenses']);
+        $this->assertSame(5000, (int) $summary['payments_in']);
+        $this->assertSame(8888, (int) $summary['violations_tracked']);
+        $this->assertSame(
+            (int) $summary['net_collected']
+            - (int) $summary['expenses']
+            - (int) $summary['payroll_paid']
+            - (int) ($summary['salary_advances'] ?? 0)
+            - (int) $summary['owners_paid'],
+            (int) $summary['net_operating'],
+        );
+        $this->assertSame(
+            (int) $summary['net_collected'] - 1600,
+            (int) $summary['net_operating'],
+        );
+    }
 }
