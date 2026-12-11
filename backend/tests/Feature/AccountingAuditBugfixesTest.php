@@ -391,18 +391,41 @@ class AccountingAuditBugfixesTest extends TestCase
             'from_petty_cash' => false,
         ]);
 
+        // Stock usage has no Expense row — counted via inventory_usage journals only.
         $maint = Account::query()->where('code', '5300')->firstOrFail();
+        $inv = Account::query()->where('code', '1400')->firstOrFail();
+        $usage = JournalEntry::query()->create([
+            'entry_date' => $today,
+            'narration' => 'صرف مخزون',
+            'source' => 'inventory_usage:wol:audit-'.uniqid(),
+        ]);
+        JournalLine::query()->create([
+            'journal_entry_id' => $usage->id, 'account_id' => $maint->id, 'debit' => 400, 'credit' => 0,
+        ]);
+        JournalLine::query()->create([
+            'journal_entry_id' => $usage->id, 'account_id' => $inv->id, 'debit' => 0, 'credit' => 400,
+        ]);
+
+        // WO petty journal must NOT double-count when an Expense mirror already exists.
+        \App\Models\Expense::query()->create([
+            'title' => 'مرآة صرف أمر شغل',
+            'category' => 'صيانة',
+            'amount' => 250,
+            'spent_on' => $today,
+            'payment_method' => 'petty_cash',
+            'from_petty_cash' => true,
+        ]);
         $cash = Account::query()->where('code', '1000')->firstOrFail();
-        $wo = JournalEntry::query()->create([
+        $wol = JournalEntry::query()->create([
             'entry_date' => $today,
             'narration' => 'صيانة أمر شغل',
             'source' => 'custody_spend:wol:audit-'.uniqid(),
         ]);
         JournalLine::query()->create([
-            'journal_entry_id' => $wo->id, 'account_id' => $maint->id, 'debit' => 400, 'credit' => 0,
+            'journal_entry_id' => $wol->id, 'account_id' => $maint->id, 'debit' => 250, 'credit' => 0,
         ]);
         JournalLine::query()->create([
-            'journal_entry_id' => $wo->id, 'account_id' => $cash->id, 'debit' => 0, 'credit' => 400,
+            'journal_entry_id' => $wol->id, 'account_id' => $cash->id, 'debit' => 0, 'credit' => 250,
         ]);
 
         Payment::query()->create([
@@ -440,7 +463,8 @@ class AccountingAuditBugfixesTest extends TestCase
         $ledger = app(\App\Services\Accounting\MonthLedgerService::class)->build($year, $month);
         $summary = $ledger['summary'];
 
-        $this->assertSame(1600, (int) $summary['expenses']);
+        // 1200 expense + 400 inventory_usage + 250 WO mirror (wol journal ignored) = 1850
+        $this->assertSame(1850, (int) $summary['expenses']);
         $this->assertSame(5000, (int) $summary['payments_in']);
         $this->assertSame(8888, (int) $summary['violations_tracked']);
         $this->assertSame(
@@ -452,7 +476,7 @@ class AccountingAuditBugfixesTest extends TestCase
             (int) $summary['net_operating'],
         );
         $this->assertSame(
-            (int) $summary['net_collected'] - 1600,
+            (int) $summary['net_collected'] - 1850,
             (int) $summary['net_operating'],
         );
     }

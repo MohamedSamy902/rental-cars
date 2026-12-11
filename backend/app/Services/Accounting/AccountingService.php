@@ -1502,7 +1502,8 @@ class AccountingService
     }
 
     /**
-     * مصروف صيانة من أمر شغل/مخزون (قيود بلا صف expenses).
+     * مصروف صيانة من مخزون يُستهلك قيداً بلا صف expenses.
+     * صرف العهدة من أمر الشغل يُنشئ مرآة Expense — لا تُعاد إضافته من custody_spend:wol|pcm.
      *
      * @return array<string, int>
      */
@@ -1515,11 +1516,7 @@ class AccountingService
             ->whereNull('journal_lines.deleted_at')
             ->whereNull('journal_entries.deleted_at')
             ->whereIn('accounts.code', ['5100', '5300'])
-            ->where(function ($q) {
-                $q->where('journal_entries.source', 'like', 'custody_spend:wol:%')
-                    ->orWhere('journal_entries.source', 'like', 'custody_spend:pcm:%')
-                    ->orWhere('journal_entries.source', 'like', 'inventory_usage:%');
-            })
+            ->where('journal_entries.source', 'like', 'inventory_usage:%')
             ->whereBetween('journal_entries.entry_date', [$rangeStart, $rangeEnd])
             ->get([
                 'journal_entries.entry_date as entry_date',

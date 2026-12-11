@@ -69,6 +69,7 @@ class MonthLedgerService
             ]);
 
         $ym = sprintf('%04d-%02d', $year, $month);
+        // استهلاك مخزون بلا صف expenses فقط — مرايا صرف العهدة من أمر الشغل صفوف Expense بالفعل.
         $maintExtra = (int) ($this->accounting->maintenanceSpendOutsideExpensesByYm(
             $dateRange[0],
             $dateRange[1],
@@ -77,7 +78,7 @@ class MonthLedgerService
             $expenses->push([
                 'id' => null,
                 'date' => $dateRange[1],
-                'title' => 'صيانة/قطع من أوامر شغل ومخزون',
+                'title' => 'استهلاك مخزون (قيود بلا صف مصروف)',
                 'category' => 'صيانة',
                 'method' => 'journal',
                 'vehicle' => null,
