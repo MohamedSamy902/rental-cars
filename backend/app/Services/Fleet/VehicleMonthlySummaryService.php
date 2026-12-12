@@ -12,13 +12,15 @@ use Carbon\CarbonImmutable;
 use DateTimeImmutable;
 
 /**
- * ملخص تشغيلي شهري لعربية واحدة: أيام إيجار · إيراد معترف · صيانة · مصروفات · ربح.
+ * ملخص تشغيلي شهري لعربية واحدة: أيام إيجار · إيراد معترف · صيانة · مصروفات · مستحق المالك · ربح.
  * القراءة فقط — بلا كتابة قيود (ك٫١).
  */
 class VehicleMonthlySummaryService
 {
     public function __construct(
         private readonly MonthAllocationService $allocation,
+        private readonly OwnerRentSchedule $ownerSchedule,
+        private readonly VehicleOwnerService $owners,
     ) {}
 
     /**
@@ -40,6 +42,7 @@ class VehicleMonthlySummaryService
         $incomeByYm = $this->journalIncomeByMonth($vehicle->id, $rangeStart, $rangeEnd, $tz);
         $maintenanceByYm = $this->maintenanceByMonth($vehicle->id, $rangeStart, $rangeEnd);
         $expensesByYm = $this->expensesByMonth($vehicle->id, $rangeStart, $rangeEnd);
+        $ownerCostByYm = $this->ownerCostByMonth($vehicle, $today);
 
         $contractsByYm = $includeDetails
             ? $this->contractDetailsByMonth($vehicle->id, $oldest, $today)
@@ -59,11 +62,12 @@ class VehicleMonthlySummaryService
             $fees = (int) ($incomeByYm[$ym]['fees'] ?? 0);
             $maintenance = (int) ($maintenanceByYm[$ym] ?? 0);
             $expenses = (int) ($expensesByYm[$ym] ?? 0);
+            $ownerCost = (int) ($ownerCostByYm[$ym] ?? 0);
             $days = (int) ($daysByYm[$ym] ?? 0);
             $revenue = $rent + $fees;
-            $profit = $revenue - $maintenance - $expenses;
+            $profit = $revenue - $maintenance - $expenses - $ownerCost;
 
-            $hasActivity = $days > 0 || $revenue !== 0 || $maintenance !== 0 || $expenses !== 0
+            $hasActivity = $days > 0 || $revenue !== 0 || $maintenance !== 0 || $expenses !== 0 || $ownerCost !== 0
                 || ! empty($contractsByYm[$ym]) || ! empty($workOrdersByYm[$ym]) || ! empty($expenseRowsByYm[$ym]);
 
             // Always show current month; past months only with activity.
@@ -83,6 +87,7 @@ class VehicleMonthlySummaryService
                 'revenue' => $revenue,
                 'maintenance' => $maintenance,
                 'expenses' => $expenses,
+                'owner_cost' => $ownerCost,
                 'profit' => $profit,
                 'contracts_count' => count($contractsByYm[$ym] ?? []),
                 'work_orders_count' => count($workOrdersByYm[$ym] ?? []),
@@ -102,6 +107,27 @@ class VehicleMonthlySummaryService
             'vehicle_id' => (int) $vehicle->id,
             'months' => $months,
         ];
+    }
+
+    /**
+     * مستحق المالك للعربية لكل شهر (نفس جدول المستحقات) — يشمل الشهر الحالي كاملاً.
+     *
+     * @return array<string, int>
+     */
+    private function ownerCostByMonth(Vehicle $vehicle, CarbonImmutable $today): array
+    {
+        $monthly = (int) ($vehicle->owner_monthly_amount ?? 0);
+        if (! $vehicle->owner_id || $monthly < 1) {
+            return [];
+        }
+
+        return $this->ownerSchedule->shares(
+            $vehicle->owner_agreement_starts_on?->toDateString(),
+            $vehicle->owner_agreement_ends_on?->toDateString(),
+            $monthly,
+            $today->startOfMonth()->addMonth()->toDateString(),
+            $this->owners->duesCountsFrom(),
+        );
     }
 
     /**

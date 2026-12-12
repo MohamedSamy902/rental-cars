@@ -55,6 +55,17 @@ class VehicleMonthlySummaryTest extends TestCase
     public function test_monthly_summary_reports_days_rent_maintenance_expenses_and_profit(): void
     {
         Carbon::setTestNow(Carbon::parse('2026-12-15 12:00:00', 'Africa/Cairo'));
+        $owner = \App\Models\VehicleOwner::query()->create([
+            'full_name' => 'مالك ملخص',
+            'phone' => '01099990000',
+        ]);
+        $this->vehicle->update([
+            'owner_id' => $owner->id,
+            'owner_monthly_amount' => 3000,
+            'owner_since' => '2026-11-01',
+            'owner_agreement_starts_on' => '2026-11-01',
+            'owner_agreement_ends_on' => '2027-11-01',
+        ]);
         $customer = Customer::query()->create([
             'full_name' => 'عميل ملخص',
             'phone' => '01000001111',
@@ -124,10 +135,45 @@ class VehicleMonthlySummaryTest extends TestCase
         $this->assertSame(5000, (int) $dec['rent_revenue']);
         $this->assertSame(1000, (int) $dec['maintenance']);
         $this->assertSame(200, (int) $dec['expenses']);
-        $this->assertSame(5000 - 1000 - 200, (int) $dec['profit']);
+        $this->assertSame(3000, (int) $dec['owner_cost']);
+        $this->assertSame(5000 - 1000 - 200 - 3000, (int) $dec['profit']);
         $this->assertGreaterThanOrEqual(1, (int) $dec['contracts_count']);
         $this->assertCount(1, $dec['details']['work_orders']);
         $this->assertCount(1, $dec['details']['expenses']);
+        Carbon::setTestNow();
+    }
+
+    public function test_profit_is_hidden_without_owner_permission_when_owner_cost_exists(): void
+    {
+        Carbon::setTestNow(Carbon::parse('2026-12-15 12:00:00', 'Africa/Cairo'));
+        $owner = \App\Models\VehicleOwner::query()->create([
+            'full_name' => 'مالك مخفي',
+            'phone' => '01099990001',
+        ]);
+        $this->vehicle->update([
+            'owner_id' => $owner->id,
+            'owner_monthly_amount' => 3000,
+            'owner_agreement_starts_on' => '2026-11-01',
+            'owner_agreement_ends_on' => '2027-11-01',
+        ]);
+
+        $role = Role::query()->create(['name' => 'fleet_only', 'label' => 'أسطول فقط']);
+        $role->permissions()->sync(
+            \App\Models\Permission::query()
+                ->whereIn('key', ['vehicles.view', 'reports.view'])
+                ->pluck('id')
+        );
+        $user = User::factory()->create(['role_id' => $role->id, 'is_active' => true]);
+        Sanctum::actingAs($user);
+
+        $res = $this->getJson('/api/vehicles/'.$this->vehicle->id.'/monthly-summary')
+            ->assertOk()
+            ->json('data');
+        $dec = collect($res['months'])->firstWhere('year_month', '2026-12');
+        $this->assertNotNull($dec);
+        $this->assertNull($dec['owner_cost']);
+        $this->assertNull($dec['profit']);
+        $this->assertTrue((bool) ($dec['profit_hidden'] ?? false));
         Carbon::setTestNow();
     }
 }

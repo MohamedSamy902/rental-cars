@@ -142,8 +142,10 @@ type MonthSummary = {
   revenue: number
   maintenance: number
   expenses: number
+  owner_cost?: number | null
   profit: number | null
   money_hidden?: boolean
+  profit_hidden?: boolean
   contracts_count: number
   work_orders_count: number
   expenses_count: number
@@ -940,7 +942,7 @@ export function VehicleDetailPage() {
     <section className="vd-panel" key="monthly-summary">
       <div className="vd-panel__head">
         <h2>الملخص الشهري</h2>
-        <p>أيام الإيجار · الإيجار · الصيانة · الربح — اضغط الشهر للتفاصيل</p>
+        <p>صافي الربح = الإيجار − الصيانة − مصاريف العربية − فلوس المالك — اضغط الشهر للتفاصيل</p>
       </div>
       {monthSummaries.length === 0 ? (
         <Empty>لا ملخص شهري بعد</Empty>
@@ -966,8 +968,10 @@ export function VehicleDetailPage() {
                   <div><span>أيام الإيجار</span><b className="tabular-nums">{formatNumber(m.rented_days)}</b></div>
                   <div><span>فلوس الإيجار</span><b className="tabular-nums">{m.money_hidden ? '—' : formatMoney(m.revenue)}</b></div>
                   <div><span>الصيانات</span><b className="tabular-nums">{formatMoney(m.maintenance)}</b></div>
+                  <div><span>مصاريف العربية</span><b className="tabular-nums">{formatMoney(m.expenses)}</b></div>
+                  <div><span>فلوس المالك</span><b className="tabular-nums">{m.owner_cost == null ? '—' : formatMoney(m.owner_cost)}</b></div>
                   <div>
-                    <span>الربح</span>
+                    <span>صافي الربح</span>
                     <b className={`tabular-nums${profitTone === 'danger' ? ' is-neg' : profitTone === 'success' ? ' is-pos' : ''}`}>
                       {m.money_hidden || profit == null ? '—' : formatMoney(profit)}
                     </b>
@@ -1995,16 +1999,23 @@ export function VehicleDetailPage() {
                 { id: 'days', label: 'أيام الإيجار', value: openMonth.rented_days, format: 'number' },
                 { id: 'rent', label: 'فلوس الإيجار', value: openMonth.money_hidden ? '—' : openMonth.revenue, format: openMonth.money_hidden ? undefined : 'money' },
                 { id: 'maint', label: 'الصيانات', value: openMonth.maintenance, format: 'money', tone: 'warning' },
+                { id: 'exp', label: 'مصاريف العربية', value: openMonth.expenses, format: 'money', tone: 'warning' },
+                {
+                  id: 'owner',
+                  label: 'فلوس المالك',
+                  value: openMonth.owner_cost == null ? '—' : openMonth.owner_cost,
+                  format: openMonth.owner_cost == null ? undefined : 'money',
+                  tone: 'warning',
+                },
                 {
                   id: 'profit',
-                  label: 'الربح',
+                  label: 'صافي الربح',
                   value: openMonth.money_hidden || openMonth.profit == null ? '—' : openMonth.profit,
                   format: openMonth.money_hidden || openMonth.profit == null ? undefined : 'money',
                   tone: openMonth.profit == null || openMonth.money_hidden
                     ? 'default'
                     : openMonth.profit >= 0 ? 'success' : 'danger',
                 },
-                { id: 'exp', label: 'مصروفات أخرى', value: openMonth.expenses, format: 'money' },
                 { id: 'fees', label: 'رسوم', value: openMonth.money_hidden ? '—' : openMonth.fees_revenue, format: openMonth.money_hidden ? undefined : 'money' },
               ]}
             />

@@ -260,7 +260,7 @@ Query شائع: `?per_page=50&page=1&search=...`
 | POST | `/vehicles/brands` | إضافة ماركة للقائمة الرئيسية من نموذج العربية |
 | POST | `/vehicles` | إضافة (كود تلقائي · لوحة مقسومة · مالك مضمّن اختياري) |
 | GET | `/vehicles/{vehicle}` | تفاصيل + accessories + documents |
-| GET | `/vehicles/{vehicle}/monthly-summary?months=12` | ملخص شهري: أيام إيجار · إيجار معترف · رسوم · صيانة · مصروفات · ربح + تفاصيل العقود/الصيانة/المصروف |
+| GET | `/vehicles/{vehicle}/monthly-summary?months=12` | ملخص شهري: أيام إيجار · إيجار معترف · رسوم · صيانة · مصاريف · `owner_cost` (مستحق المالك) · ربح صافٍ + تفاصيل العقود/الصيانة/المصروف |
 | POST | `/vehicles/{vehicle}/share` | نص واتساب + رابط بطاقة عامة موقّعة (أسعار · صور `vehicle_photos`) · صلاحية ١٤ يوماً |
 | GET | `/public/vehicles/share` | صفحة HTML عامة موقّعة بلا لوجين (`id` + `signature`) |
 | PUT | `/vehicles/{vehicle}` | تعديل (الكود الداخلي غير قابل للتغيير) · عند تغيير رخصة التسيير (تاريخ/صورة) تُؤرشف السابقة تلقائياً ثم تُكتب الجديدة |

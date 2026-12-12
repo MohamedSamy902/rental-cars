@@ -330,6 +330,18 @@ class VehicleController extends Controller
                 return $row;
             }, $payload['months']);
         }
+        if (! $viewer?->hasPermission('owners.view')) {
+            // الربح يخصم مستحق المالك — بلا صلاحية المالك لا نكشفه بالطرح.
+            $payload['months'] = array_map(static function (array $row) {
+                if ((int) ($row['owner_cost'] ?? 0) > 0) {
+                    $row['profit'] = null;
+                    $row['profit_hidden'] = true;
+                }
+                $row['owner_cost'] = null;
+
+                return $row;
+            }, $payload['months']);
+        }
         if (! $canExpenses) {
             $payload['months'] = array_map(static function (array $row) {
                 $row['expenses'] = 0;
