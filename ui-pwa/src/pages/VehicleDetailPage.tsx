@@ -15,7 +15,8 @@ import {
   TextField, NumberField, SelectField, TextAreaField, SwitchField, MediaUpload, MultiImageUpload, AuthMediaImage,
   DateField, MediaLightbox, useMediaLightbox,
   useToast, SkeletonBlock, ErrorState, QrCode, PhoneActions,
-  type AttentionTone, type MultiImageItem,
+  FilterBar, DataTable,
+  type AttentionTone, type MultiImageItem, type DataColumn,
 } from '@/shared/ui'
 import { useNewContract } from '@/shared/contracts/newContractContext'
 import { ContractActionsBar } from '@/shared/contracts/ContractActionsBar'
@@ -345,6 +346,16 @@ function toPhotoItems(media: VehicleMedia[]): MultiImageItem[] {
 
 type TabId = 'overview' | 'months' | 'accessories' | 'bookings' | 'maintenance' | 'expenses' | 'docs' | 'owner'
 
+function normalizeSearch(value: string) {
+  return value
+    .replace(/[٠-٩]/g, (d) => String('٠١٢٣٤٥٦٧٨٩'.indexOf(d)))
+    .replace(/[أإآ]/g, 'ا')
+    .replace(/ى/g, 'ي')
+    .replace(/ة/g, 'ه')
+    .trim()
+    .toLowerCase()
+}
+
 const MONTH_HISTORY_START = { year: 2026, month: 10 } as const
 
 function monthHistoryCount(now = new Date()) {
@@ -413,6 +424,8 @@ export function VehicleDetailPage() {
   const [dossier, setDossier] = useState<Dossier | null>(null)
   const [monthSummaries, setMonthSummaries] = useState<MonthSummary[]>([])
   const [openMonth, setOpenMonth] = useState<MonthSummary | null>(null)
+  const [monthSearch, setMonthSearch] = useState('')
+  const [monthFilter, setMonthFilter] = useState<'all' | 'active'>('all')
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState('')
   const [tab, setTab] = useQueryTab<TabId>({ allowed: VEHICLE_DETAIL_TABS, defaultValue: 'overview' })
@@ -1005,19 +1018,73 @@ export function VehicleDetailPage() {
     </section>
   )
 
+  const monthQuery = normalizeSearch(monthSearch)
+  const monthRows = monthSummaries.filter((m) => {
+    if (monthFilter === 'active' && !m.is_current && m.has_activity === false) return false
+    if (!monthQuery) return true
+    const hay = normalizeSearch(`${m.label} ${m.year_month} ${m.year}/${m.month} ${m.month}-${m.year} ${m.year}`)
+    return hay.includes(monthQuery)
+  })
+
+  const monthColumns: DataColumn<MonthSummary>[] = [
+    {
+      id: 'month',
+      header: 'الشهر',
+      mobile: 'title',
+      sortValue: (m) => m.year_month,
+      cell: (m) => (
+        <span>
+          <strong>{m.label}</strong>
+          {m.is_current ? <span className="muted"> · الحالي</span> : m.has_activity === false ? <span className="muted"> · بلا نشاط</span> : null}
+        </span>
+      ),
+    },
+    { id: 'days', header: 'أيام الإيجار', sortValue: (m) => m.rented_days, cell: (m) => formatNumber(m.rented_days) },
+    { id: 'rent', header: 'فلوس الإيجار', sortValue: (m) => m.revenue, cell: (m) => (m.money_hidden ? '—' : formatMoney(m.revenue)) },
+    { id: 'maint', header: 'الصيانات', sortValue: (m) => m.maintenance, cell: (m) => formatMoney(m.maintenance) },
+    { id: 'exp', header: 'مصاريف العربية', sortValue: (m) => m.expenses, cell: (m) => formatMoney(m.expenses) },
+    { id: 'owner', header: 'فلوس المالك', sortValue: (m) => m.owner_cost ?? 0, cell: (m) => (m.owner_cost == null ? '—' : formatMoney(m.owner_cost)) },
+    {
+      id: 'profit',
+      header: 'صافي الربح',
+      sortValue: (m) => m.profit ?? 0,
+      cell: (m) => (
+        <b className={`tabular-nums${m.money_hidden || m.profit == null ? '' : m.profit >= 0 ? ' is-pos' : ' is-neg'}`}>
+          {m.money_hidden || m.profit == null ? '—' : formatMoney(m.profit)}
+        </b>
+      ),
+    },
+  ]
+
   const monthsHistoryPanel = (
     <section className="vd-panel" key="months-history">
       <div className="vd-panel__head">
         <h2>سجل الشهور</h2>
-        <p>من أكتوبر ٢٠٢٦ وحتى الآن — اضغط أي شهر لتفاصيل كل اللي تم على العربية</p>
+        <p>من أكتوبر ٢٠٢٦ وحتى الآن (الشهر الحالي معاهم) — اضغط أي شهر لتفاصيل كل اللي تم على العربية</p>
       </div>
-      {monthSummaries.length === 0 ? (
-        <Empty>لا شهور بعد</Empty>
-      ) : (
-        <div className="vd-month-summaries">
-          {monthSummaries.map((m) => renderMonthCard(m))}
-        </div>
-      )}
+      <FilterBar
+        search={monthSearch}
+        onSearchChange={setMonthSearch}
+        placeholder="ابحث بالشهر: نوفمبر · 2026-11 · 11"
+        chips={[
+          { id: 'all', label: `كل الشهور (${formatNumber(monthSummaries.length)})` },
+          { id: 'active', label: 'اللي فيها نشاط' },
+        ]}
+        activeChip={monthFilter}
+        onChipChange={(id) => setMonthFilter(id === 'active' ? 'active' : 'all')}
+      />
+      <DataTable
+        label="الشهور"
+        rows={monthRows}
+        columns={monthColumns}
+        rowKey={(m) => m.year_month}
+        rowLabel={(m) => m.label}
+        onRowClick={(m) => setOpenMonth(m)}
+        defaultSort={{ id: 'month', dir: 'desc' }}
+        pageSize={12}
+        emptyTitle="لا شهر مطابق"
+        emptyDescription="جرّب اسم شهر تاني أو امسح البحث."
+      />
     </section>
   )
 
