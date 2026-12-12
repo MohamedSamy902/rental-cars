@@ -168,7 +168,7 @@ class WorkOrderService
                 );
             }
             $created->setAttribute('line_total_override', $total);
-        } elseif ($fromPetty) {
+        } elseif ($fromPetty && (int) $created->petty_cash_amount > 0) {
             $this->spendFromCustody(
                 $pettyEmployeeId,
                 (int) $created->petty_cash_amount,
