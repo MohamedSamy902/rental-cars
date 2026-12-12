@@ -176,4 +176,19 @@ class VehicleMonthlySummaryTest extends TestCase
         $this->assertTrue((bool) ($dec['profit_hidden'] ?? false));
         Carbon::setTestNow();
     }
+
+    public function test_lists_every_month_in_window_and_flags_idle_ones(): void
+    {
+        Carbon::setTestNow(Carbon::parse('2026-12-15 12:00:00', 'Africa/Cairo'));
+
+        $res = $this->getJson('/api/vehicles/'.$this->vehicle->id.'/monthly-summary?months=6')
+            ->assertOk()
+            ->json('data');
+
+        $this->assertCount(6, $res['months']);
+        $this->assertSame('2026-12', $res['months'][0]['year_month']);
+        $this->assertSame('2026-07', $res['months'][5]['year_month']);
+        $this->assertFalse((bool) $res['months'][5]['has_activity']);
+        Carbon::setTestNow();
+    }
 }
