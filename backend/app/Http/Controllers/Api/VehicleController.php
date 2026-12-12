@@ -570,18 +570,22 @@ class VehicleController extends Controller
 
         $months = collect(range(0, 11))->map(fn ($i) => now()->startOfMonth()->subMonths(11 - $i)->format('Y-m'));
 
-        $expensesByMonth = $months->map(function (string $ym) use ($expenses) {
-            $sum = $expenses->filter(fn ($e) => is_string($e['spent_on'] ?? null) && str_starts_with((string) $e['spent_on'], $ym))
-                ->sum('amount');
+        $rangeStart = now()->startOfMonth()->subMonths(11)->toDateString();
+        $rangeEnd = now()->endOfMonth()->toDateString();
+        $expenseSums = $this->monthlySummary->expensesByMonth($vehicle->id, $rangeStart, $rangeEnd);
+        $maintenanceSums = $this->monthlySummary->maintenanceByMonth($vehicle->id, $rangeStart, $rangeEnd);
+        $lifetime = $this->monthlySummary->lifetimeTotals($vehicle->id);
 
-            return ['month' => $ym, 'amount' => (int) $sum];
-        });
+        $expensesByMonth = $months->map(fn (string $ym) => ['month' => $ym, 'amount' => (int) ($expenseSums[$ym] ?? 0)]);
 
-        $maintenanceByMonth = $months->map(function (string $ym) use ($workOrders) {
-            $rows = $workOrders->filter(fn ($w) => is_string($w['opened_on'] ?? null) && str_starts_with((string) $w['opened_on'], $ym));
-            $cost = $rows->sum(fn ($w) => (int) ($w['parts_cost'] ?? 0) + (int) ($w['labor_cost'] ?? 0));
+        $maintenanceByMonth = $months->map(function (string $ym) use ($workOrders, $maintenanceSums) {
+            $count = $workOrders->filter(function ($w) use ($ym) {
+                $on = ($w['closed_on'] ?? null) ?: ($w['opened_on'] ?? null);
 
-            return ['month' => $ym, 'amount' => (int) $cost, 'count' => $rows->count()];
+                return is_string($on) && str_starts_with($on, $ym);
+            })->count();
+
+            return ['month' => $ym, 'amount' => (int) ($maintenanceSums[$ym] ?? 0), 'count' => $count];
         });
 
         $revenueByMonth = $months->map(function (string $ym) use ($contractMoney, $canFinance) {
@@ -639,10 +643,10 @@ class VehicleController extends Controller
                 'totals' => [
                     'contracts' => $contracts->count(),
                     'work_orders' => $workOrders->count(),
-                    'expenses_amount' => $expenses->sum('amount'),
+                    'expenses_amount' => $canExpenses ? $lifetime['expenses'] : 0,
                     'violations' => $violations->count(),
                     'media' => $media->count(),
-                    'maintenance_cost' => $workOrders->sum(fn ($w) => (int) ($w['parts_cost'] ?? 0) + (int) ($w['labor_cost'] ?? 0)),
+                    'maintenance_cost' => $lifetime['maintenance'],
                     'revenue_amount' => $canFinance ? $contractMoney
                         ->filter(fn ($c) => in_array($c['status'], ['active', 'completed', 'approved'], true))
                         ->sum(fn ($c) => (int) ($c['final_total'] ?? $c['period_rent'] ?? 0)) : 0,
