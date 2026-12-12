@@ -343,9 +343,16 @@ function toPhotoItems(media: VehicleMedia[]): MultiImageItem[] {
   }))
 }
 
-type TabId = 'overview' | 'accessories' | 'bookings' | 'maintenance' | 'expenses' | 'docs' | 'owner'
+type TabId = 'overview' | 'months' | 'accessories' | 'bookings' | 'maintenance' | 'expenses' | 'docs' | 'owner'
 
-const VEHICLE_DETAIL_TABS = ['overview', 'accessories', 'bookings', 'maintenance', 'expenses', 'docs', 'owner'] as const satisfies readonly TabId[]
+const MONTH_HISTORY_START = { year: 2026, month: 10 } as const
+
+function monthHistoryCount(now = new Date()) {
+  const n = (now.getFullYear() - MONTH_HISTORY_START.year) * 12 + (now.getMonth() + 1 - MONTH_HISTORY_START.month) + 1
+  return Math.min(36, Math.max(1, n))
+}
+
+const VEHICLE_DETAIL_TABS = ['overview', 'months', 'accessories', 'bookings', 'maintenance', 'expenses', 'docs', 'owner'] as const satisfies readonly TabId[]
 
 const tirePosLabel: Record<string, string> = {
   front_right: 'أمامي يمين',
@@ -593,7 +600,7 @@ export function VehicleDetailPage() {
     try {
       const [res, monthly] = await Promise.all([
         api<{ data: Dossier }>(`/vehicles/${vehicleId}/dossier`),
-        api<{ data: { months: MonthSummary[] } }>(`/vehicles/${vehicleId}/monthly-summary?months=24`).catch(() => null),
+        api<{ data: { months: MonthSummary[] } }>(`/vehicles/${vehicleId}/monthly-summary?months=${monthHistoryCount()}`).catch(() => null),
       ])
       setDossier(res.data)
       setMonthSummaries(monthly?.data?.months || [])
@@ -868,6 +875,7 @@ export function VehicleDetailPage() {
 
   const tabs: Array<{ id: TabId; label: string; count?: number; attention?: AttentionTone | null; attentionLabel?: string }> = [
     { id: 'overview', label: 'التفاصيل' },
+    { id: 'months', label: 'الشهور', count: monthSummaries.length },
     { id: 'accessories', label: 'المستلزمات', count: accessories.length },
     {
       id: 'bookings',
@@ -939,8 +947,7 @@ export function VehicleDetailPage() {
     </section>
   )
 
-  const activeMonthSummaries = monthSummaries.filter((m) => m.is_current || m.has_activity !== false)
-  const idleMonthSummaries = monthSummaries.filter((m) => !m.is_current && m.has_activity === false)
+  const currentMonthSummaries = monthSummaries.filter((m) => m.is_current)
 
   const renderMonthCard = (m: MonthSummary) => {
     const profit = m.profit
@@ -956,7 +963,7 @@ export function VehicleDetailPage() {
       >
         <header className="vd-month-card__head">
           <strong>{m.label}</strong>
-          <span className="muted">{m.is_current ? 'الشهر الحالي' : 'تفاصيل'}</span>
+          <span className="muted">{m.is_current ? 'الشهر الحالي' : m.has_activity === false ? 'بلا نشاط' : 'تفاصيل'}</span>
         </header>
         <div className="vd-month-card__grid">
           <div><span>أيام الإيجار</span><b className="tabular-nums">{formatNumber(m.rented_days)}</b></div>
@@ -981,22 +988,35 @@ export function VehicleDetailPage() {
         <h2>الملخص الشهري</h2>
         <p>صافي الربح = الإيجار − الصيانة − مصاريف العربية − فلوس المالك — اضغط الشهر للتفاصيل</p>
       </div>
-      {monthSummaries.length === 0 ? (
+      {currentMonthSummaries.length === 0 ? (
         <Empty>لا ملخص شهري بعد</Empty>
       ) : (
         <>
           <div className="vd-month-summaries">
-            {activeMonthSummaries.map((m) => renderMonthCard(m))}
+            {currentMonthSummaries.map((m) => renderMonthCard(m))}
           </div>
-          {idleMonthSummaries.length > 0 ? (
-            <details className="vd-month-idle">
-              <summary>أشهر بلا نشاط ({formatNumber(idleMonthSummaries.length)})</summary>
-              <div className="vd-month-summaries">
-                {idleMonthSummaries.map((m) => renderMonthCard(m))}
-              </div>
-            </details>
+          {monthSummaries.length > 1 ? (
+            <Button size="sm" variant="secondary" onClick={() => setTab('months')}>
+              كل الشهور ({formatNumber(monthSummaries.length)})
+            </Button>
           ) : null}
         </>
+      )}
+    </section>
+  )
+
+  const monthsHistoryPanel = (
+    <section className="vd-panel" key="months-history">
+      <div className="vd-panel__head">
+        <h2>سجل الشهور</h2>
+        <p>من أكتوبر ٢٠٢٦ وحتى الآن — اضغط أي شهر لتفاصيل كل اللي تم على العربية</p>
+      </div>
+      {monthSummaries.length === 0 ? (
+        <Empty>لا شهور بعد</Empty>
+      ) : (
+        <div className="vd-month-summaries">
+          {monthSummaries.map((m) => renderMonthCard(m))}
+        </div>
       )}
     </section>
   )
@@ -1855,6 +1875,7 @@ export function VehicleDetailPage() {
 
   const panelByTab: Record<TabId, ReactNode> = {
     overview: overviewCombined,
+    months: monthsHistoryPanel,
     accessories: accessoriesPanel,
     bookings: bookingsPanel,
     maintenance: maintenanceCombined,
