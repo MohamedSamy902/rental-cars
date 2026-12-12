@@ -136,6 +136,7 @@ type MonthSummary = {
   year_month: string
   label: string
   is_current?: boolean
+  has_activity?: boolean
   rented_days: number
   rent_revenue: number
   fees_revenue: number
@@ -592,7 +593,7 @@ export function VehicleDetailPage() {
     try {
       const [res, monthly] = await Promise.all([
         api<{ data: Dossier }>(`/vehicles/${vehicleId}/dossier`),
-        api<{ data: { months: MonthSummary[] } }>(`/vehicles/${vehicleId}/monthly-summary`).catch(() => null),
+        api<{ data: { months: MonthSummary[] } }>(`/vehicles/${vehicleId}/monthly-summary?months=24`).catch(() => null),
       ])
       setDossier(res.data)
       setMonthSummaries(monthly?.data?.months || [])
@@ -938,6 +939,42 @@ export function VehicleDetailPage() {
     </section>
   )
 
+  const activeMonthSummaries = monthSummaries.filter((m) => m.is_current || m.has_activity !== false)
+  const idleMonthSummaries = monthSummaries.filter((m) => !m.is_current && m.has_activity === false)
+
+  const renderMonthCard = (m: MonthSummary) => {
+    const profit = m.profit
+    const profitTone = m.money_hidden || profit == null
+      ? undefined
+      : profit >= 0 ? 'success' as const : 'danger' as const
+    return (
+      <button
+        key={m.year_month}
+        type="button"
+        className={`vd-month-card${m.is_current ? ' is-current' : ''}`}
+        onClick={() => setOpenMonth(m)}
+      >
+        <header className="vd-month-card__head">
+          <strong>{m.label}</strong>
+          <span className="muted">{m.is_current ? 'الشهر الحالي' : 'تفاصيل'}</span>
+        </header>
+        <div className="vd-month-card__grid">
+          <div><span>أيام الإيجار</span><b className="tabular-nums">{formatNumber(m.rented_days)}</b></div>
+          <div><span>فلوس الإيجار</span><b className="tabular-nums">{m.money_hidden ? '—' : formatMoney(m.revenue)}</b></div>
+          <div><span>الصيانات</span><b className="tabular-nums">{formatMoney(m.maintenance)}</b></div>
+          <div><span>مصاريف العربية</span><b className="tabular-nums">{formatMoney(m.expenses)}</b></div>
+          <div><span>فلوس المالك</span><b className="tabular-nums">{m.owner_cost == null ? '—' : formatMoney(m.owner_cost)}</b></div>
+          <div>
+            <span>صافي الربح</span>
+            <b className={`tabular-nums${profitTone === 'danger' ? ' is-neg' : profitTone === 'success' ? ' is-pos' : ''}`}>
+              {m.money_hidden || profit == null ? '—' : formatMoney(profit)}
+            </b>
+          </div>
+        </div>
+      </button>
+    )
+  }
+
   const monthlySummaryPanel = (
     <section className="vd-panel" key="monthly-summary">
       <div className="vd-panel__head">
@@ -947,40 +984,19 @@ export function VehicleDetailPage() {
       {monthSummaries.length === 0 ? (
         <Empty>لا ملخص شهري بعد</Empty>
       ) : (
-        <div className="vd-month-summaries">
-          {monthSummaries.map((m) => {
-            const profit = m.profit
-            const profitTone = m.money_hidden || profit == null
-              ? undefined
-              : profit >= 0 ? 'success' as const : 'danger' as const
-            return (
-              <button
-                key={m.year_month}
-                type="button"
-                className={`vd-month-card${m.is_current ? ' is-current' : ''}`}
-                onClick={() => setOpenMonth(m)}
-              >
-                <header className="vd-month-card__head">
-                  <strong>{m.label}</strong>
-                  <span className="muted">{m.is_current ? 'الشهر الحالي' : 'تفاصيل'}</span>
-                </header>
-                <div className="vd-month-card__grid">
-                  <div><span>أيام الإيجار</span><b className="tabular-nums">{formatNumber(m.rented_days)}</b></div>
-                  <div><span>فلوس الإيجار</span><b className="tabular-nums">{m.money_hidden ? '—' : formatMoney(m.revenue)}</b></div>
-                  <div><span>الصيانات</span><b className="tabular-nums">{formatMoney(m.maintenance)}</b></div>
-                  <div><span>مصاريف العربية</span><b className="tabular-nums">{formatMoney(m.expenses)}</b></div>
-                  <div><span>فلوس المالك</span><b className="tabular-nums">{m.owner_cost == null ? '—' : formatMoney(m.owner_cost)}</b></div>
-                  <div>
-                    <span>صافي الربح</span>
-                    <b className={`tabular-nums${profitTone === 'danger' ? ' is-neg' : profitTone === 'success' ? ' is-pos' : ''}`}>
-                      {m.money_hidden || profit == null ? '—' : formatMoney(profit)}
-                    </b>
-                  </div>
-                </div>
-              </button>
-            )
-          })}
-        </div>
+        <>
+          <div className="vd-month-summaries">
+            {activeMonthSummaries.map((m) => renderMonthCard(m))}
+          </div>
+          {idleMonthSummaries.length > 0 ? (
+            <details className="vd-month-idle">
+              <summary>أشهر بلا نشاط ({formatNumber(idleMonthSummaries.length)})</summary>
+              <div className="vd-month-summaries">
+                {idleMonthSummaries.map((m) => renderMonthCard(m))}
+              </div>
+            </details>
+          ) : null}
+        </>
       )}
     </section>
   )

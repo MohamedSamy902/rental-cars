@@ -303,6 +303,25 @@
   gap: 0.75rem;
 }
 
+.vd-month-idle {
+  margin-block-start: 14px;
+}
+
+.vd-month-idle > summary {
+  cursor: pointer;
+  padding-block: 10px;
+  padding-inline: 14px;
+  border-radius: 14px;
+  background: var(--surface-2, rgba(255, 255, 255, 0.04));
+  color: var(--text-muted, inherit);
+  font-weight: 600;
+  list-style-position: inside;
+}
+
+.vd-month-idle[open] > summary {
+  margin-block-end: 12px;
+}
+
 .vd-month-card {
   display: grid;
   gap: 0.75rem;
