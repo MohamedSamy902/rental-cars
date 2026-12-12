@@ -18,6 +18,7 @@ use App\Models\Violation;
 use App\Models\WorkOrder;
 use App\Services\Fleet\VehicleAssetService;
 use App\Services\Fleet\VehicleAvailabilityService;
+use App\Services\Fleet\VehicleMonthlySummaryService;
 use App\Services\Fleet\VehicleQrVisitorService;
 use App\Services\Fleet\VehicleRecommendationService;
 use App\Services\Fleet\VehicleService;
@@ -39,6 +40,7 @@ class VehicleController extends Controller
         private readonly VehicleAssetService $assets,
         private readonly VehicleService $vehicles,
         private readonly VehicleQrVisitorService $qrVisitor,
+        private readonly VehicleMonthlySummaryService $monthlySummary,
     ) {}
 
     public function catalogs(): JsonResponse
@@ -296,6 +298,98 @@ class VehicleController extends Controller
         }
 
         return response()->json(['data' => $this->present($vehicle->load($with), $request->user())]);
+    }
+
+    /**
+     * ملخص شهري للعربية: أيام إيجار · إيجار · صيانة · مصروفات · ربح + تفاصيل عند الفتح.
+     */
+    public function monthlySummary(Request $request, Vehicle $vehicle): JsonResponse
+    {
+        $this->authorize('view', $vehicle);
+        $viewer = $request->user();
+        $canFinance = (bool) ($viewer?->hasPermission('reports.view') || $viewer?->hasPermission('accounting.view'));
+        $canExpenses = (bool) ($viewer?->hasPermission('expenses.view') || $viewer?->hasPermission('hr.expenses'));
+        $canContracts = (bool) $viewer?->hasPermission('contracts.view');
+        $canMaintenance = (bool) (
+            $viewer?->hasPermission('maintenance.view')
+            || $viewer?->hasPermission('maintenance.create')
+            || $viewer?->hasPermission('vehicles.view')
+        );
+
+        $monthsBack = (int) $request->query('months', 12);
+        $payload = $this->monthlySummary->forVehicle($vehicle, $monthsBack, true);
+
+        if (! $canFinance) {
+            $payload['months'] = array_map(static function (array $row) {
+                $row['rent_revenue'] = 0;
+                $row['fees_revenue'] = 0;
+                $row['revenue'] = 0;
+                $row['profit'] = null;
+                $row['money_hidden'] = true;
+
+                return $row;
+            }, $payload['months']);
+        }
+        if (! $viewer?->hasPermission('owners.view')) {
+            // الربح يخصم مستحق المالك — بلا صلاحية المالك لا نكشفه بالطرح.
+            $payload['months'] = array_map(static function (array $row) {
+                if ((int) ($row['owner_cost'] ?? 0) > 0) {
+                    $row['profit'] = null;
+                    $row['profit_hidden'] = true;
+                }
+                $row['owner_cost'] = null;
+
+                return $row;
+            }, $payload['months']);
+        }
+        if (! $canExpenses) {
+            $payload['months'] = array_map(static function (array $row) {
+                $row['expenses'] = 0;
+                $row['expenses_count'] = 0;
+                if (isset($row['details'])) {
+                    $row['details']['expenses'] = [];
+                }
+
+                return $row;
+            }, $payload['months']);
+        }
+        if (! $canMaintenance) {
+            $payload['months'] = array_map(static function (array $row) {
+                $row['maintenance'] = 0;
+                $row['work_orders_count'] = 0;
+                if (isset($row['details'])) {
+                    $row['details']['work_orders'] = [];
+                }
+
+                return $row;
+            }, $payload['months']);
+        }
+        if (! $canContracts) {
+            $payload['months'] = array_map(static function (array $row) {
+                $row['rented_days'] = 0;
+                $row['contracts_count'] = 0;
+                if (isset($row['details'])) {
+                    $row['details']['contracts'] = [];
+                }
+
+                return $row;
+            }, $payload['months']);
+        } elseif (! $viewer?->hasPermission('customers.view')) {
+            $payload['months'] = array_map(static function (array $row) {
+                if (! isset($row['details']['contracts'])) {
+                    return $row;
+                }
+                $row['details']['contracts'] = array_map(static function (array $c) {
+                    $c['customer'] = null;
+
+                    return $c;
+                }, $row['details']['contracts']);
+
+                return $row;
+            }, $payload['months']);
+        }
+
+        return response()->json(['data' => $payload]);
     }
 
     /** ملف العربية الكامل: حجوزات · صيانة · مصروفات · مرفقات · مالك · QR */

@@ -152,6 +152,7 @@ Route::middleware(['auth:sanctum', 'active'])->group(function () {
         ->middleware('permission:vehicles.view|contracts.view|maintenance.view');
     Route::post('/vehicles', [VehicleController::class, 'store'])->middleware('permission:vehicles.create');
     Route::get('/vehicles/{vehicle}/dossier', [VehicleController::class, 'dossier'])->middleware('permission:vehicles.view');
+    Route::get('/vehicles/{vehicle}/monthly-summary', [VehicleController::class, 'monthlySummary'])->middleware('permission:vehicles.view');
     Route::post('/vehicles/{vehicle}/share', [VehicleShareController::class, 'prepare'])
         ->middleware('permission:vehicles.view,showroom.run');
     Route::get('/vehicles/{vehicle}/owner-agreement/print', [VehicleController::class, 'ownerAgreementPrint'])
