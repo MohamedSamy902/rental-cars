@@ -376,6 +376,33 @@ class AccountingAuditBugfixesTest extends TestCase
         $this->assertSame(1500, (int) collect($dash['revenue_trend']['week'])->sum('value'));
     }
 
+    public function test_dashboard_revenue_trend_survives_debit_only_income_line(): void
+    {
+        $income = Account::query()->where('code', '4000')->firstOrFail();
+        $ar = Account::query()->where('code', '1200')->firstOrFail();
+        $entry = JournalEntry::query()->create([
+            'entry_date' => now()->toDateString(),
+            'narration' => 'عكس إيراد',
+            'source' => 'trend-reversal-'.uniqid(),
+        ]);
+        JournalLine::query()->create([
+            'journal_entry_id' => $entry->id,
+            'account_id' => $income->id,
+            'debit' => 700,
+            'credit' => 0,
+        ]);
+        JournalLine::query()->create([
+            'journal_entry_id' => $entry->id,
+            'account_id' => $ar->id,
+            'debit' => 0,
+            'credit' => 700,
+        ]);
+
+        $series = app(DashboardRevenueTrendService::class)->series(now());
+        $this->assertSame(-700, (int) collect($series['week'])->sum('value'));
+        $this->getJson('/api/dashboard')->assertOk();
+    }
+
     public function test_expenses_enter_month_while_deposit_and_violations_stay_out_of_net(): void
     {
         $today = now()->toDateString();
