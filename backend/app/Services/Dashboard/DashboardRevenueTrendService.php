@@ -120,7 +120,7 @@ class DashboardRevenueTrendService
             ->whereDate('journal_entries.entry_date', '<=', $to->toDateString())
             ->whereNull('journal_lines.deleted_at')
             ->whereNull('journal_entries.deleted_at')
-            ->selectRaw("{$dateExpr} as bucket, SUM(journal_lines.credit - journal_lines.debit) as net")
+            ->selectRaw("{$dateExpr} as bucket, SUM(journal_lines.credit) - SUM(journal_lines.debit) as net")
             ->groupBy('bucket')
             ->pluck('net', 'bucket');
 
