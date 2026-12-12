@@ -1556,6 +1556,7 @@ class AccountingService
             $q->whereDate('journal_entries.entry_date', '<=', $to);
         }
 
-        return (int) $q->selectRaw('COALESCE(SUM(journal_lines.debit - journal_lines.credit), 0) as net')->value('net');
+        // SUM(debit) - SUM(credit): أعمدة unsigned — الطرح صفاً بصف يفشل على MySQL حين credit > debit.
+        return (int) $q->selectRaw('COALESCE(SUM(journal_lines.debit), 0) - COALESCE(SUM(journal_lines.credit), 0) as net')->value('net');
     }
 }

@@ -507,4 +507,34 @@ class AccountingAuditBugfixesTest extends TestCase
             (int) $summary['net_operating'],
         );
     }
+
+    public function test_owner_accrual_net_handles_credit_heavy_lines(): void
+    {
+        $expense = Account::query()->where('code', '5200')->firstOrFail();
+        $payable = Account::query()->where('code', '2100')->firstOrFail();
+        $entry = JournalEntry::query()->create([
+            'entry_date' => now()->toDateString(),
+            'narration' => 'عكس استحقاق',
+            'source' => 'owner_accrual:99:2026-10',
+        ]);
+        JournalLine::query()->create([
+            'journal_entry_id' => $entry->id, 'account_id' => $payable->id, 'debit' => 4000, 'credit' => 0,
+        ]);
+        JournalLine::query()->create([
+            'journal_entry_id' => $entry->id, 'account_id' => $expense->id, 'debit' => 0, 'credit' => 4000,
+        ]);
+        $accrual = JournalEntry::query()->create([
+            'entry_date' => now()->toDateString(),
+            'narration' => 'استحقاق',
+            'source' => 'owner_accrual:99:2026-11',
+        ]);
+        JournalLine::query()->create([
+            'journal_entry_id' => $accrual->id, 'account_id' => $expense->id, 'debit' => 1500, 'credit' => 0,
+        ]);
+        JournalLine::query()->create([
+            'journal_entry_id' => $accrual->id, 'account_id' => $payable->id, 'debit' => 0, 'credit' => 1500,
+        ]);
+
+        $this->assertSame(1500 - 4000, app(AccountingService::class)->ownerAccrualExpenseNet());
+    }
 }
