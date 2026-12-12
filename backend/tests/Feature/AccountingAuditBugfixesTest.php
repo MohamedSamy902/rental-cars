@@ -537,4 +537,34 @@ class AccountingAuditBugfixesTest extends TestCase
 
         $this->assertSame(1500 - 4000, app(AccountingService::class)->ownerAccrualExpenseNet());
     }
+
+    public function test_income_statement_after_accrual_purge_counts_only_cash_payouts(): void
+    {
+        $expense = Account::query()->where('code', '5200')->firstOrFail();
+        $payable = Account::query()->where('code', '2100')->firstOrFail();
+        $cash = Account::query()->where('code', '1000')->firstOrFail();
+        $day = now()->toDateString();
+
+        $mk = function (string $source, int $account, int $debit, int $credit) use ($day) {
+            $entry = JournalEntry::query()->create(['entry_date' => $day, 'narration' => $source, 'source' => $source]);
+            JournalLine::query()->create(['journal_entry_id' => $entry->id, 'account_id' => $account, 'debit' => $debit, 'credit' => $credit]);
+
+            return $entry;
+        };
+
+        // استحقاق قديم 10000 ثم عكسه بأمر التنظيف، ثم صرف نقدي فعلي 4000.
+        $mk('owner_accrual:7:2026-10', $expense->id, 10000, 0);
+        $mk('owner_accrual:7:2026-10:p', $payable->id, 0, 10000);
+        $mk('owner_accrual_purge:1:2026-10', $expense->id, 0, 10000);
+        $mk('owner_accrual_purge:1:2026-10:p', $payable->id, 10000, 0);
+        $mk('owner_payout:1', $expense->id, 4000, 0);
+        $mk('owner_payout:1:c', $cash->id, 0, 4000);
+
+        $res = $this->getJson('/api/reports/income-statement')->assertOk()->json('data');
+
+        $expenseRow = collect($res['expenses'])->firstWhere('code', '5200');
+        $this->assertSame(4000, (int) ($expenseRow['amount'] ?? 0));
+        $this->assertSame(4000, (int) $res['expense_total']);
+        $this->assertSame(0, (int) $res['owner_accrual_total']);
+    }
 }
