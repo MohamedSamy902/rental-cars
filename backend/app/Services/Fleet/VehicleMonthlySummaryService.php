@@ -211,9 +211,34 @@ class VehicleMonthlySummaryService
     }
 
     /**
+     * إجماليات عمر العربية بنفس قواعد الملخص الشهري: الصيانة = تكلفة أوامر الشغل،
+     * والمصروفات = مصروفات العربية بدون مرايا صيانة أوامر الشغل (تفاديًا للعدّ المزدوج).
+     *
+     * @return array{maintenance: int, expenses: int}
+     */
+    public function lifetimeTotals(int $vehicleId): array
+    {
+        $maintenance = (int) WorkOrder::query()
+            ->where('vehicle_id', $vehicleId)
+            ->selectRaw('COALESCE(SUM(parts_cost), 0) + COALESCE(SUM(labor_cost), 0) as total')
+            ->value('total');
+
+        $expenses = (int) Expense::query()
+            ->where('vehicle_id', $vehicleId)
+            ->where(function ($q) {
+                $q->where('category', '!=', 'صيانة')
+                    ->orWhereNull('category')
+                    ->orWhereNull('work_order_id');
+            })
+            ->sum('amount');
+
+        return ['maintenance' => $maintenance, 'expenses' => $expenses];
+    }
+
+    /**
      * @return array<string, int>
      */
-    private function maintenanceByMonth(int $vehicleId, string $rangeStart, string $rangeEnd): array
+    public function maintenanceByMonth(int $vehicleId, string $rangeStart, string $rangeEnd): array
     {
         $orders = WorkOrder::query()
             ->where('vehicle_id', $vehicleId)
@@ -246,7 +271,7 @@ class VehicleMonthlySummaryService
     /**
      * @return array<string, int>
      */
-    private function expensesByMonth(int $vehicleId, string $rangeStart, string $rangeEnd): array
+    public function expensesByMonth(int $vehicleId, string $rangeStart, string $rangeEnd): array
     {
         $rows = Expense::query()
             ->where('vehicle_id', $vehicleId)

@@ -180,4 +180,60 @@ class PettySpendExpenseMirrorTest extends TestCase
         $this->assertSame(175, (int) $expense->amount);
         $this->assertSame('صرف قديم بلا مصروف', $expense->title);
     }
+
+    public function test_dossier_does_not_double_count_work_order_mirror_in_vehicle_expenses(): void
+    {
+        $this->postJson('/api/work-orders', [
+            'vehicle_id' => $this->vehicle->id,
+            'opened_on' => now()->toDateString(),
+            'odometer' => 20100,
+            'puts_in_maintenance' => false,
+            'labor_cost' => 0,
+            'next_service_on' => now()->addMonths(2)->toDateString(),
+            'lines' => [[
+                'description' => 'قطعة من العهدة',
+                'part_source' => 'purchase',
+                'quantity' => 1,
+                'unit_price' => 250,
+                'from_petty_cash' => true,
+                'petty_cash_employee_id' => $this->account->employee_id,
+            ]],
+        ])->assertCreated();
+
+        Expense::query()->create([
+            'title' => 'وقود عادي',
+            'category' => 'وقود',
+            'amount' => 100,
+            'spent_on' => now()->toDateString(),
+            'payment_method' => 'cash',
+            'vehicle_id' => $this->vehicle->id,
+            'from_petty_cash' => false,
+        ]);
+        for ($i = 0; $i < 105; $i++) {
+            Expense::query()->create([
+                'title' => 'مصروف '.$i,
+                'category' => 'تشغيل',
+                'amount' => 1,
+                'spent_on' => now()->toDateString(),
+                'payment_method' => 'cash',
+                'vehicle_id' => $this->vehicle->id,
+                'from_petty_cash' => false,
+            ]);
+        }
+
+        $ym = now()->format('Y-m');
+        $dossier = $this->getJson('/api/vehicles/'.$this->vehicle->id.'/dossier')->assertOk()->json('data');
+
+        $this->assertSame(250, (int) $dossier['totals']['maintenance_cost']);
+        $this->assertSame(205, (int) $dossier['totals']['expenses_amount']);
+        $expMonth = collect($dossier['charts']['expenses_by_month'])->firstWhere('month', $ym);
+        $maintMonth = collect($dossier['charts']['maintenance_by_month'])->firstWhere('month', $ym);
+        $this->assertSame(205, (int) $expMonth['amount']);
+        $this->assertSame(250, (int) $maintMonth['amount']);
+        $this->assertSame(1, (int) $maintMonth['count']);
+
+        $summary = $this->getJson('/api/vehicles/'.$this->vehicle->id.'/monthly-summary')->assertOk()->json('data.months.0');
+        $this->assertSame(250, (int) $summary['maintenance']);
+        $this->assertSame(205, (int) $summary['expenses']);
+    }
 }
