@@ -104,6 +104,11 @@ echo "==> مزامنة إثبات الإيجار rent_recog"
 "$PHP_BIN" artisan accounting:sync-rent-recognition \
   2>/dev/null || echo "تنبيه: accounting:sync-rent-recognition تُخطّي أو غير متاح بعد"
 
+# فحص سلامة الحسابات — قراءة فقط، يطبع النتيجة في اللوج ولا يعدّل بيانات (ك٫١).
+echo "==> فحص سلامة الحسابات (قراءة فقط)"
+"$PHP_BIN" artisan accounting:audit-integrity \
+  2>/dev/null || echo "تنبيه: accounting:audit-integrity تُخطّي أو غير متاح بعد"
+
 "$PHP_BIN" artisan config:cache
 "$PHP_BIN" artisan route:cache
 "$PHP_BIN" artisan view:cache 2>/dev/null || true
