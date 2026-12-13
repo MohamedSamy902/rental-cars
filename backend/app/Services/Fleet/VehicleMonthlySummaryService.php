@@ -70,17 +70,13 @@ class VehicleMonthlySummaryService
             $hasActivity = $days > 0 || $revenue !== 0 || $maintenance !== 0 || $expenses !== 0 || $ownerCost !== 0
                 || ! empty($contractsByYm[$ym]) || ! empty($workOrdersByYm[$ym]) || ! empty($expenseRowsByYm[$ym]);
 
-            // Always show current month; past months only with activity.
-            if ($i > 0 && ! $hasActivity) {
-                continue;
-            }
-
             $row = [
                 'year' => (int) $cursor->format('Y'),
                 'month' => (int) $cursor->format('n'),
                 'year_month' => $ym,
                 'label' => $cursor->locale(app()->getLocale() ?: 'ar')->translatedFormat('F Y'),
                 'is_current' => $i === 0,
+                'has_activity' => $hasActivity,
                 'rented_days' => $days,
                 'rent_revenue' => $rent,
                 'fees_revenue' => $fees,
