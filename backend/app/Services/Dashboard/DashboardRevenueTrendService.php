@@ -2,14 +2,14 @@
 
 namespace App\Services\Dashboard;
 
-use App\Models\JournalLine;
+use App\Models\Payment;
 use Carbon\Carbon;
 
 /**
- * Real recognized revenue series for the home «اتجاه الإيراد» chart
- * (journal net on 4000 + 4100–4400 — same codes as accounts overview).
+ * سلسلة «اتجاه الإيراد» في لوحة اليوم = **المستلم فعلاً** (قبض − مردود من `cashMovement`)
+ * — نفس تعريف «استلمته فعلاً» في بطاقة الشهر. غير المستلم لا يظهر كإيراد.
  *
- * One grouped query over the last 12 months; week/month/year buckets in PHP.
+ * استعلام مجمّع واحد لآخر ١٢ شهراً؛ تجميع أسبوع/شهر/سنة في PHP.
  */
 class DashboardRevenueTrendService
 {
@@ -103,24 +103,16 @@ class DashboardRevenueTrendService
     }
 
     /**
-     * @return array<string, int> Y-m-d => net income
+     * @return array<string, int> Y-m-d => المستلم صافياً (قبض − مردود)
      */
     private function netIncomeByDay(Carbon $from, Carbon $to): array
     {
-        $driver = JournalLine::query()->getConnection()->getDriverName();
-        $dateExpr = $driver === 'sqlite'
-            ? "strftime('%Y-%m-%d', journal_entries.entry_date)"
-            : 'DATE_FORMAT(journal_entries.entry_date, \'%Y-%m-%d\')';
-
-        $rows = JournalLine::query()
-            ->join('accounts', 'accounts.id', '=', 'journal_lines.account_id')
-            ->join('journal_entries', 'journal_entries.id', '=', 'journal_lines.journal_entry_id')
-            ->whereIn('accounts.code', ['4000', '4100', '4200', '4300', '4400'])
-            ->whereDate('journal_entries.entry_date', '>=', $from->toDateString())
-            ->whereDate('journal_entries.entry_date', '<=', $to->toDateString())
-            ->whereNull('journal_lines.deleted_at')
-            ->whereNull('journal_entries.deleted_at')
-            ->selectRaw("{$dateExpr} as bucket, SUM(journal_lines.credit) - SUM(journal_lines.debit) as net")
+        $rows = Payment::query()
+            ->cashMovement()
+            ->whereIn('direction', ['in', 'out'])
+            ->whereDate('paid_at', '>=', $from->toDateString())
+            ->whereDate('paid_at', '<=', $to->toDateString())
+            ->selectRaw("DATE(paid_at) as bucket, SUM(CASE WHEN direction = 'in' THEN amount ELSE 0 END) - SUM(CASE WHEN direction = 'out' THEN amount ELSE 0 END) as net")
             ->groupBy('bucket')
             ->pluck('net', 'bucket');
 

@@ -163,12 +163,16 @@ class PerformancePhase1EquivalenceTest extends TestCase
         $v2 = $this->makeVehicle('P2');
         $customer = $this->makeCustomer();
 
-        $this->makeContract($v1, $customer, [
+        $c1 = $this->makeContract($v1, $customer, [
             'status' => 'completed',
             'period_rent' => 5000,
             'starts_at' => $month->copy()->addDays(1),
             'planned_ends_at' => $month->copy()->addDays(5),
             'actual_ends_at' => $month->copy()->addDays(5),
+        ]);
+        \App\Models\Payment::query()->create([
+            'amount' => 5000, 'paid_at' => $month->copy()->addDays(2), 'method' => 'cash', 'direction' => 'in',
+            'reference' => 'RCV-'.uniqid(), 'link_type' => 'contract', 'link_id' => $c1->id,
         ]);
         WorkOrder::query()->create([
             'vehicle_id' => $v1->id,

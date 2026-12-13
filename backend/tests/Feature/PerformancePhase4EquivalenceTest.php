@@ -99,7 +99,7 @@ class PerformancePhase4EquivalenceTest extends TestCase
         $v = $this->makeVehicle('PS');
         $customer = $this->makeCustomer();
         $month = now()->startOfMonth();
-        Contract::query()->create([
+        $psContract = Contract::query()->create([
             'number' => 'CNT-P4-PS',
             'customer_id' => $customer->id,
             'vehicle_id' => $v->id,
@@ -114,6 +114,11 @@ class PerformancePhase4EquivalenceTest extends TestCase
             'frozen_agreed_deposit' => 1000,
             'discount' => 0,
             'other_fees' => 0,
+        ]);
+
+        \App\Models\Payment::query()->create([
+            'amount' => 1500, 'paid_at' => $month->copy()->addDays(2), 'method' => 'cash', 'direction' => 'in',
+            'reference' => 'RCV-'.uniqid(), 'link_type' => 'contract', 'link_id' => $psContract->id,
         ]);
 
         $snap = app(ProfitabilitySnapshotService::class);

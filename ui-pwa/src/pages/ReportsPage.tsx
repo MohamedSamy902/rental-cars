@@ -35,6 +35,7 @@ type IncomeStatement = {
   expenses: Array<TrialRow & { amount: number }>
   owner_accruals?: Array<TrialRow & { amount: number }>
   income_total: number
+  receivables_outstanding?: number
   expense_total: number
   owner_accrual_total?: number
   net: number
@@ -372,11 +373,15 @@ export function ReportsPage() {
               label="ملخص الفترة"
               mobile="wrap"
               items={[
-                { id: 'inc', label: 'إيرادات', value: income.income_total, format: 'money', tone: 'success' },
+                { id: 'inc', label: 'إيرادات (بالاستحقاق)', value: income.income_total, format: 'money', tone: 'success' },
+                { id: 'ar', label: 'منها غير مستلم', value: income.receivables_outstanding ?? 0, format: 'money', tone: (income.receivables_outstanding ?? 0) > 0 ? 'warning' : 'default', hint: 'مستحق لم يُقبض بعد' },
                 { id: 'exp', label: 'مصروفات تشغيل', value: income.expense_total, format: 'money', tone: 'warning' },
                 { id: 'net', label: 'صافي تشغيلي', value: income.net, format: 'money', tone: 'info' },
               ]}
             />
+            <p className="muted" style={{ marginBlockStart: 0 }}>
+              قائمة الدخل بالاستحقاق: الإيرادات تشمل إيجاراً مستحقاً لم يُستلم بعد، ويظهر مبلغه في «منها غير مستلم». المستلم فعلاً في بطاقة الشهر (الحسابات).
+            </p>
             <p className="muted" style={{ marginBlockStart: 0 }}>
               صرف الملاك الشهري يُسجَّل مصروفاً نقدياً (٥٢٠٠) ضمن مصروفات التشغيل عند التسديد.
             </p>
@@ -560,7 +565,7 @@ function ProfitPanel({ data }: { data: ProfitCompare }) {
         label={`${data.current_month} مقابل ${data.previous_month}`}
         mobile="wrap"
         items={[
-          { id: 'cur', label: 'ربح التشغيل الحالي', value: data.fleet.current.operating_profit, format: 'money', tone: 'success' },
+          { id: 'cur', label: 'ربح التشغيل الحالي (على المستلم)', value: data.fleet.current.operating_profit, format: 'money', tone: 'success' },
           { id: 'prev', label: 'الشهر السابق', value: data.fleet.previous.operating_profit, format: 'money' },
           { id: 'delta', label: 'الفرق', value: data.fleet.delta, format: 'money', tone: data.fleet.delta >= 0 ? 'info' : 'warning' },
           { id: 'pct', label: 'نسبة التغيّر %', value: data.fleet.delta_pct, tone: data.fleet.delta_pct >= 0 ? 'success' : 'danger' },
