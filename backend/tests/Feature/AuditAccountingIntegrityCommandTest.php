@@ -58,4 +58,31 @@ class AuditAccountingIntegrityCommandTest extends TestCase
             ->expectsOutputToContain('لا ملاحظات')
             ->assertSuccessful();
     }
+
+    public function test_petty_mirror_expense_is_not_flagged_but_orphan_expense_is_listed(): void
+    {
+        app(AccountingService::class)->ensureChartOfAccounts();
+        $emp = \App\Models\Employee::query()->create(['name' => 'موظف فحص', 'status' => 'active']);
+        $acc = \App\Models\PettyCashAccount::query()->create([
+            'employee_id' => $emp->id, 'limit_amount' => 1000, 'opening_balance' => 0, 'balance' => 0, 'is_active' => true,
+        ]);
+
+        $mirror = \App\Models\Expense::query()->create([
+            'title' => 'مرآة', 'category' => 'صيانة', 'amount' => 250, 'spent_on' => now()->toDateString(),
+            'payment_method' => 'petty_cash', 'from_petty_cash' => true, 'employee_id' => $emp->id,
+        ]);
+        \App\Models\PettyCashMovement::query()->create([
+            'petty_cash_account_id' => $acc->id, 'type' => 'spend', 'source_type' => 'work_order',
+            'amount' => 250, 'moved_on' => now()->toDateString(), 'expense_id' => $mirror->id,
+        ]);
+        $orphan = \App\Models\Expense::query()->create([
+            'title' => 'يتيم', 'category' => 'تشغيل', 'amount' => 90, 'spent_on' => now()->toDateString(),
+            'payment_method' => 'cash', 'from_petty_cash' => false,
+        ]);
+
+        $this->artisan('accounting:audit-integrity')
+            ->doesntExpectOutputToContain('#'.$mirror->id.' ·')
+            ->expectsOutputToContain('#'.$orphan->id.' ·')
+            ->assertSuccessful();
+    }
 }
