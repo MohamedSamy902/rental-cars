@@ -187,7 +187,7 @@ class CalendarRentalDaysTest extends TestCase
             'delivery_service_fee' => 500,
             'payment_amount' => 9000,
             'payment_method' => 'cash',
-            'balance_due_on' => '2026-12-12',
+            'balance_due_on' => now()->addDays(5)->toDateString(),
         ])->assertStatus(422)->assertJsonValidationErrors(['payment_amount']);
     }
 }
