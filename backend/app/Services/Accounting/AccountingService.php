@@ -1538,7 +1538,9 @@ class AccountingService
     }
 
     /**
-     * Net debit of legacy owner_accrual journals on 5200 (excluded from operating P&L).
+     * Net debit of legacy owner-accrual journals on 5200 (excluded from operating P&L):
+     * owner_accrual:* + owner_accrual_adj:* + owner_accrual_purge:* — الاستحقاق وتعديله وعكس التنظيف معاً،
+     * فيبقى الصافي صفراً بعد التنظيف ولا يُطرح الاستحقاق مرتين.
      */
     public function ownerAccrualExpenseNet(?string $from = null, ?string $to = null): int
     {
@@ -1548,7 +1550,7 @@ class AccountingService
             ->whereNull('journal_lines.deleted_at')
             ->whereNull('journal_entries.deleted_at')
             ->where('accounts.code', '5200')
-            ->where('journal_entries.source', 'like', 'owner_accrual:%');
+            ->where('journal_entries.source', 'like', 'owner_accrual%');
         if ($from) {
             $q->whereDate('journal_entries.entry_date', '>=', $from);
         }
