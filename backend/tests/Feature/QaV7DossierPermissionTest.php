@@ -80,7 +80,20 @@ class QaV7DossierPermissionTest extends TestCase
         $this->assertSame('CNT-V7-1', $dossier['contracts'][0]['number']);
         $this->assertSame('عميل الملف', $dossier['contracts'][0]['customer']['full_name']);
         $this->assertSame(1000, $dossier['totals']['revenue_amount']);
-        $this->assertSame(1000, collect($dossier['charts']['revenue_by_month'])->sum('amount'));
+        // لم يُستلم شيء بعد: يظهر كغير مستلم ولا يدخل الرسم كإيراد.
+        $this->assertSame(0, $dossier['totals']['collected_amount']);
+        $this->assertSame(1000, $dossier['totals']['uncollected_amount']);
+        $this->assertSame(0, collect($dossier['charts']['revenue_by_month'])->sum('amount'));
+
+        \App\Models\Payment::query()->create([
+            'amount' => 400, 'paid_at' => now(), 'method' => 'cash', 'direction' => 'in',
+            'reference' => 'V7-PAY', 'link_type' => 'contract',
+            'link_id' => \App\Models\Contract::query()->where('number', 'CNT-V7-1')->value('id'),
+        ]);
+        $after = $this->getJson('/api/vehicles/'.$vehicle->id.'/dossier')->assertOk()->json('data');
+        $this->assertSame(400, $after['totals']['collected_amount']);
+        $this->assertSame(600, $after['totals']['uncollected_amount']);
+        $this->assertSame(400, collect($after['charts']['revenue_by_month'])->sum('amount'));
     }
 
     /**

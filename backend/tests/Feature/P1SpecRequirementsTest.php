@@ -220,7 +220,7 @@ class P1SpecRequirementsTest extends TestCase
     public function test_profitability_month_over_month_and_report_endpoints(): void
     {
         $thisMonth = now()->startOfMonth();
-        $this->makeContract([
+        $revContract = $this->makeContract([
             'number' => 'C-P1-REV',
             'vehicle_id' => $this->vehicleA->id,
             'status' => 'completed',
@@ -230,6 +230,10 @@ class P1SpecRequirementsTest extends TestCase
             'period_rent' => 5000,
             'final_total' => 5000,
             'approved_days' => 5,
+        ]);
+        \App\Models\Payment::query()->create([
+            'amount' => 5000, 'paid_at' => $thisMonth->copy()->addDays(2), 'method' => 'cash', 'direction' => 'in',
+            'reference' => 'RCV-'.uniqid(), 'link_type' => 'contract', 'link_id' => $revContract->id,
         ]);
         Expense::query()->create([
             'title' => 'مصروف سيارة',

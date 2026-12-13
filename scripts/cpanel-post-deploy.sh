@@ -104,6 +104,11 @@ echo "==> مزامنة إثبات الإيجار rent_recog"
 "$PHP_BIN" artisan accounting:sync-rent-recognition \
   2>/dev/null || echo "تنبيه: accounting:sync-rent-recognition تُخطّي أو غير متاح بعد"
 
+# ملخص الربحية المشتق صار على «المستلم فعلاً» — أعد بناء الشهر الحالي والسابق (جدول مشتق فقط، بلا مساس بصفوف الأعمال).
+echo "==> إعادة بناء ملخص الربحية المشتق"
+"$PHP_BIN" artisan profitability:rebuild-month-summaries --previous \
+  2>/dev/null || echo "تنبيه: profitability:rebuild-month-summaries تُخطّي أو غير متاح بعد"
+
 # فحص سلامة الحسابات — قراءة فقط، يطبع النتيجة في اللوج ولا يعدّل بيانات (ك٫١).
 echo "==> فحص سلامة الحسابات (قراءة فقط)"
 "$PHP_BIN" artisan accounting:audit-integrity \

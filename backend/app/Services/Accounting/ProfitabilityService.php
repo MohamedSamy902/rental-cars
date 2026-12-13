@@ -2,17 +2,17 @@
 
 namespace App\Services\Accounting;
 
-use App\Models\Contract;
 use App\Models\Expense;
-use App\Models\JournalLine;
 use App\Models\Vehicle;
 use App\Models\WorkOrder;
 use Carbon\Carbon;
 
 class ProfitabilityService
 {
+    public function __construct(private readonly VehicleReceiptsService $receipts) {}
+
     /**
-     * ربحية التشغيل = إيراد معترف به − صيانة − مصروفات السيارة
+     * ربحية التشغيل = **المستلم فعلاً** من العملاء − صيانة − مصروفات السيارة (غير المستلم لا يدخل الربح)
      *
      * @return array<string, mixed>
      */
@@ -104,31 +104,16 @@ class ProfitabilityService
     {
         $year = (int) $monthStart->format('Y');
         $month = (int) $monthStart->format('n');
+        $ym = $monthStart->format('Y-m');
         $from = $monthStart->copy()->startOfMonth();
         $to = $monthStart->copy()->endOfMonth();
 
-        // Net recognized income (credit − debit) — same basis as accounts overview rent/fees.
-        $journalIncome = JournalLine::query()
-            ->join('accounts', 'accounts.id', '=', 'journal_lines.account_id')
-            ->join('journal_entries', 'journal_entries.id', '=', 'journal_lines.journal_entry_id')
-            ->whereIn('accounts.code', ['4000', '4100', '4200', '4300', '4400'])
-            ->whereYear('journal_entries.entry_date', $year)
-            ->whereMonth('journal_entries.entry_date', $month)
-            ->whereNull('journal_lines.deleted_at')
-            ->whereNull('journal_entries.deleted_at')
-            ->get(['journal_lines.vehicle_id', 'journal_lines.credit', 'journal_lines.debit']);
-
-        $useJournals = $journalIncome->isNotEmpty();
-        $revenueByVehicle = [];
-        $revenue = 0;
-        if ($useJournals) {
-            foreach ($journalIncome as $line) {
-                $vid = (int) ($line->vehicle_id ?? 0);
-                $net = (int) $line->credit - (int) $line->debit;
-                $revenueByVehicle[$vid] = ($revenueByVehicle[$vid] ?? 0) + $net;
-            }
-            $revenue = (int) array_sum($revenueByVehicle);
+        // الإيراد = المستلم فعلاً (قبض − مردود) من حركات النقد الحقيقية — غير المستلم لا يدخل الربح.
+        $receivedByVehicle = [];
+        foreach ($this->receipts->netByVehicleAndMonth($from->toDateString(), $to->toDateString()) as $vid => $byMonth) {
+            $receivedByVehicle[(int) $vid] = (int) ($byMonth[$ym] ?? 0);
         }
+        $revenue = (int) array_sum($receivedByVehicle);
 
         // Attribute each work order once: closed_on month if closed, else opened_on month.
         $workOrders = WorkOrder::query()
@@ -167,34 +152,10 @@ class ProfitabilityService
             $expensesByVehicle[$vid] = ($expensesByVehicle[$vid] ?? 0) + (int) $e->amount;
         }
 
-        $contractRevByVehicle = [];
-        if (! $useJournals) {
-            $contractRevByVehicle = Contract::query()
-                ->selectRaw('vehicle_id, SUM(period_rent) as aggregate')
-                ->whereIn('status', ['completed', 'active'])
-                ->where(function ($q) use ($from, $to) {
-                    $q->whereBetween('actual_ends_at', [$from, $to])
-                        ->orWhere(function ($qq) use ($from, $to) {
-                            $qq->whereNull('actual_ends_at')
-                                ->where('starts_at', '<=', $to)
-                                ->where('planned_ends_at', '>=', $from);
-                        });
-                })
-                ->groupBy('vehicle_id')
-                ->pluck('aggregate', 'vehicle_id')
-                ->map(fn ($v) => (int) $v)
-                ->all();
-            $revenue = (int) array_sum($contractRevByVehicle);
-        }
-
         $fleetVehicles = $activeVehicles ?? Vehicle::query()->where('is_active', true)->get(['id', 'brand', 'model', 'plate']);
         $vehicles = [];
         foreach ($fleetVehicles as $v) {
-            if ($useJournals) {
-                $vRev = (int) ($revenueByVehicle[$v->id] ?? 0);
-            } else {
-                $vRev = (int) ($contractRevByVehicle[$v->id] ?? 0);
-            }
+            $vRev = (int) ($receivedByVehicle[$v->id] ?? 0);
             $vMaint = (int) ($maintenanceByVehicle[$v->id] ?? 0);
             $vExp = (int) ($expensesByVehicle[$v->id] ?? 0);
             $vehicles[$v->id] = [
@@ -207,20 +168,20 @@ class ProfitabilityService
             ];
         }
 
-        // Fleet revenue = net journal income; orphan (no vehicle_id) kept in a synthetic bucket.
-        if ($useJournals) {
-            if (array_key_exists(0, $revenueByVehicle) && ! isset($vehicles[0])) {
-                $orphan = (int) $revenueByVehicle[0];
-                $vehicles[0] = [
-                    'vehicle_id' => 0,
-                    'label' => 'إيراد غير موزع على عربية',
-                    'revenue' => $orphan,
-                    'maintenance' => 0,
-                    'expenses' => 0,
-                    'operating_profit' => $orphan,
-                ];
+        // مستلم من عربية غير نشطة/مؤرشفة يبقى في إجمالي الأسطول وفي صف مستقل.
+        foreach ($receivedByVehicle as $vid => $amount) {
+            if ($amount === 0 || isset($vehicles[$vid])) {
+                continue;
             }
-            $revenue = (int) array_sum($revenueByVehicle);
+            $other = Vehicle::withTrashed()->find($vid, ['id', 'brand', 'model', 'plate']);
+            $vehicles[$vid] = [
+                'vehicle_id' => $vid,
+                'label' => $other ? trim("{$other->brand} {$other->model} · {$other->plate}") : "#{$vid}",
+                'revenue' => $amount,
+                'maintenance' => (int) ($maintenanceByVehicle[$vid] ?? 0),
+                'expenses' => (int) ($expensesByVehicle[$vid] ?? 0),
+                'operating_profit' => $amount - (int) ($maintenanceByVehicle[$vid] ?? 0) - (int) ($expensesByVehicle[$vid] ?? 0),
+            ];
         }
 
         return [
