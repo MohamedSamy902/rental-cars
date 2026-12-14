@@ -42,9 +42,39 @@ jobs:
           echo "اكتب deploy في خانة confirm قبل التشغيل."
           exit 1
 
+  tests:
+    name: Backend · PHPUnit (شرط النشر)
+    needs: [guard]
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: backend
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: shivammathur/setup-php@v2
+        with:
+          php-version: '8.3'
+          extensions: mbstring, pdo_sqlite, sqlite3, gd, fileinfo, tokenizer, xml, curl
+          coverage: none
+          tools: composer
+
+      - name: Install dependencies
+        run: composer install --no-interaction --prefer-dist --no-progress
+
+      - name: Prepare app
+        run: |
+          cp .env.example .env
+          php artisan key:generate --force
+          mkdir -p storage/framework/{cache,sessions,views} storage/logs bootstrap/cache
+          chmod -R ug+rwx storage bootstrap/cache
+
+      - name: Run PHPUnit
+        run: php artisan test --compact
+
   build:
     name: Build bundle
-    needs: [guard]
+    needs: [guard, tests]
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4

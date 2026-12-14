@@ -58,4 +58,19 @@ class AuditAccountingIntegrityCommandTest extends TestCase
             ->expectsOutputToContain('لا ملاحظات')
             ->assertSuccessful();
     }
+
+    public function test_strict_mode_fails_only_when_problems_exist(): void
+    {
+        app(AccountingService::class)->ensureChartOfAccounts();
+
+        $this->artisan('accounting:audit-integrity', ['--strict' => true])->assertSuccessful();
+
+        Payment::query()->create([
+            'amount' => 300, 'paid_at' => now(), 'method' => 'cash', 'direction' => 'in',
+            'reference' => 'NO-JOURNAL', 'link_type' => 'contract', 'link_id' => 1,
+        ]);
+
+        $this->artisan('accounting:audit-integrity', ['--strict' => true])->assertFailed();
+        $this->artisan('accounting:audit-integrity')->assertSuccessful();
+    }
 }

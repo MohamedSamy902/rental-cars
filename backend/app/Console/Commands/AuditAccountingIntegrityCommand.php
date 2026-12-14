@@ -21,7 +21,8 @@ class AuditAccountingIntegrityCommand extends Command
 {
     protected $signature = 'accounting:audit-integrity
         {--months=3 : عدد الشهور الأخيرة المطبوعة}
-        {--samples=5 : أقصى عدد معرّفات مثال لكل فحص}';
+        {--samples=5 : أقصى عدد معرّفات مثال لكل فحص}
+        {--strict : إرجاع كود فشل عند وجود أي ملاحظة (للنشر/CI)}';
 
     protected $description = 'فحص سلامة الحسابات والأرقام (قراءة فقط · بلا تعديل بيانات)';
 
@@ -85,7 +86,7 @@ class AuditAccountingIntegrityCommand extends Command
         $this->table(['حالة', 'الفحص', 'العدد', 'أمثلة (id)'], $out);
         $this->line($problems === 0 ? 'النتيجة: لا ملاحظات.' : "النتيجة: {$problems} فحص يحتاج مراجعة (القراءة فقط — لم يُعدَّل شيء).");
 
-        return self::SUCCESS;
+        return $problems > 0 && $this->option('strict') ? self::FAILURE : self::SUCCESS;
     }
 
     /**
