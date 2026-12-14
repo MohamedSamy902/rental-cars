@@ -545,6 +545,9 @@ Query:
 | POST | `/petty-cash/{account}/move` | `{ type: topup\|spend\|adjust\|return, amount, notes? }` |
 | CLI | `php artisan petty-cash:repair-expense-links` | `--dry-run` / `--apply` / `--debit-orphans` — توضيح مصروفات يتيمة بلا حركة خصم (ك٫١: إلغاء علم العهدة افتراضياً) |
 | CLI | `php artisan expenses:backfill-from-petty-spends` | `--dry-run` / `--apply` — مرآة صرف العهدة بلا `expense_id` كصفوف في `/expenses` (بلا خصم إضافي؛ يُشغَّل من post-deploy) |
+| CLI | `php artisan accounting:review-report` | `--month=YYYY-MM` `--json` — قراءة فقط: يقيس حجم كل ملاحظة محاسبية ويقارن أرقام الشهر بين الشاشات |
+| CLI | `php artisan accounting:audit-integrity` | `--strict` يرجّع فشلاً عند أي ملاحظة (يُشغَّل من النشر) |
+| CLI | `php artisan payroll:carry-unpaid` | معاينة افتراضياً — `--apply --force` لترحيل رواتب معتمدة غير مصروفة |
 | POST | `/petty-cash/{account}/clearance` | `{ moved_on?, notes?, balance_after? }` — تصفية عهدة وبدء عدّ جديد؛ `balance_after` اختياري (افتراضي = المتبقي الحالي فيبقى معه؛ `0` = استلام الكل للصندوق؛ أكبر من المتبقي = إبقاء + تغذية إضافية)؛ مرفوض إن كان الرصيد سالباً |
 
 `spend` و`return` يرفضان إن المبلغ > الرصيد (`422`). `return` = رد/تسوية نقدية تخصم من الرصيد.
@@ -561,7 +564,7 @@ Query:
 | POST | `/accounting/lock-month` | **ملغى** → 422 |
 | POST | `/accounting/reopen-month` | **ملغى** → 422 |
 | GET | `/accounting/payments` | آخر ١٠٠ |
-| POST | `/accounting/payments` | حركة |
+| POST | `/accounting/payments` | حركة — `credit`/`deposit` و`link_type=vehicle` وتاريخ مستقبلي مرفوضة؛ `out` على عقد ≤ صافي مدفوعه؛ لا مقبوضات على عقد ملغي (ن٫٢٨) |
 
 **POST payment**
 ```json

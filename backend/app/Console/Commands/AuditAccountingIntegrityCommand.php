@@ -8,6 +8,7 @@ use App\Models\OwnerPayout;
 use App\Models\Payment;
 use App\Models\PayrollPayout;
 use App\Models\PettyCashMovement;
+use App\Services\Accounting\AccountingReviewService;
 use App\Services\Accounting\AccountingService;
 use App\Services\Accounting\PaymentMethodNormalizer;
 use Illuminate\Console\Command;
@@ -26,7 +27,7 @@ class AuditAccountingIntegrityCommand extends Command
 
     protected $description = 'فحص سلامة الحسابات والأرقام (قراءة فقط · بلا تعديل بيانات)';
 
-    public function handle(AccountingService $accounting, PaymentMethodNormalizer $methods): int
+    public function handle(AccountingService $accounting, PaymentMethodNormalizer $methods, AccountingReviewService $review): int
     {
         $samples = max(1, (int) $this->option('samples'));
         $months = max(1, (int) $this->option('months'));
@@ -71,6 +72,10 @@ class AuditAccountingIntegrityCommand extends Command
             ),
             'استحقاقات ملاك قديمة متبقية (owner_month_dues)' => $this->count(OwnerMonthDue::query(), $samples),
         ];
+
+        foreach ($review->invariantChecks() as $inv) {
+            $checks[$inv['title']] = [$inv['count'], $inv['samples']];
+        }
 
         $accrualNet = $accounting->ownerAccrualExpenseNet();
         $out = [];
@@ -181,7 +186,8 @@ class AuditAccountingIntegrityCommand extends Command
             ->flip();
 
         $missing = [];
-        foreach (Expense::query()->orderBy('id')->get(['id', 'amount']) as $e) {
+        // مرايا العهدة (أمر شغل/مخزون) قيدها تحت مفتاح آخر (custody_spend:wol أو inventory_receipt) — ليست «بلا قيد».
+        foreach (Expense::query()->withoutPettyMirrors()->orderBy('id')->get(['id', 'amount']) as $e) {
             if ((int) $e->amount > 0 && ! isset($have[(int) $e->id])) {
                 $missing[] = (int) $e->id;
             }

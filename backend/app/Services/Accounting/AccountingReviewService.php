@@ -37,10 +37,34 @@ class AccountingReviewService
     /**
      * @return list<array{group:string,key:string,title:string,count:int,amount:int,samples:list<int>}>
      */
+    /** مفاتيح فحوص «ثوابت» يجب أن تكون صفراً دائماً (تُستخدم في accounting:audit-integrity). */
+    public const INVARIANT_KEYS = [
+        'entries_without_lines',
+        'orphan_payment_entries',
+        'credit_balance_mismatch',
+        'petty_balance_mismatch',
+        'duplicate_payroll_lines',
+        'payroll_payouts_without_journal',
+        'salary_advances_without_journal',
+        'owner_payouts_without_journal',
+    ];
+
+    /**
+     * @return list<array{group:string,key:string,title:string,count:int,amount:int,samples:list<int>}>
+     */
+    public function invariantChecks(): array
+    {
+        return array_values(array_filter(
+            $this->checks(),
+            fn (array $c) => in_array($c['key'], self::INVARIANT_KEYS, true),
+        ));
+    }
+
     public function checks(): array
     {
         return [
             ...$this->journalChecks(),
+            ...$this->journalParityChecks(),
             ...$this->contractChecks(),
             ...$this->paymentChecks(),
             ...$this->depositAndCreditChecks(),
@@ -144,6 +168,38 @@ class AccountingReviewService
             $this->row('قيود اليومية', 'unbalanced_entries', 'قيود غير متوازنة (مدين ≠ دائن)', $unbalanced->count(), (int) $unbalanced->sum('diff'), $unbalanced->pluck('id')->all()),
             $this->row('قيود اليومية', 'entries_without_lines', 'قيود بلا أسطر', $noLines->count(), 0, $noLines->all()),
             $this->row('قيود اليومية', 'orphan_payment_entries', 'قيود payment:* لدفعات محذوفة أو غير موجودة', $orphanPayment->count(), 0, $orphanPayment->all()),
+        ];
+    }
+
+    /**
+     * تكافؤ الصفوف المالية مع قيودها (كل صف فعّال له قيده تحت مفتاحه).
+     *
+     * @return list<array<string,mixed>>
+     */
+    private function journalParityChecks(): array
+    {
+        $sources = fn (string $prefix) => DB::table('journal_entries')
+            ->whereNull('deleted_at')->where('source', 'like', $prefix.'%')
+            ->pluck('source')
+            ->map(fn ($s) => (int) substr((string) $s, strlen($prefix)))
+            ->flip();
+
+        $payrollJ = $sources('payroll_payout:');
+        $payrollMissing = PayrollPayout::query()->orderBy('id')->get(['id', 'amount'])
+            ->filter(fn ($p) => (int) $p->amount > 0 && ! isset($payrollJ[(int) $p->id]));
+
+        $advanceJ = $sources('salary_advance:');
+        $advMissing = SalaryAdvance::query()->orderBy('id')->get(['id', 'amount'])
+            ->filter(fn ($a) => (int) $a->amount > 0 && ! isset($advanceJ[(int) $a->id]));
+
+        $ownerJ = $sources('owner_payout:');
+        $ownerMissing = OwnerPayout::query()->orderBy('id')->get(['id', 'amount'])
+            ->filter(fn ($o) => (int) $o->amount > 0 && ! isset($ownerJ[(int) $o->id]));
+
+        return [
+            $this->row('تكافؤ القيود', 'payroll_payouts_without_journal', 'صرف رواتب بلا قيد payroll_payout:{id}', $payrollMissing->count(), (int) $payrollMissing->sum('amount'), $payrollMissing->pluck('id')->all()),
+            $this->row('تكافؤ القيود', 'salary_advances_without_journal', 'سلف بلا قيد salary_advance:{id}', $advMissing->count(), (int) $advMissing->sum('amount'), $advMissing->pluck('id')->all()),
+            $this->row('تكافؤ القيود', 'owner_payouts_without_journal', 'صرف ملاك بلا قيد owner_payout:{id}', $ownerMissing->count(), (int) $ownerMissing->sum('amount'), $ownerMissing->pluck('id')->all()),
         ];
     }
 
