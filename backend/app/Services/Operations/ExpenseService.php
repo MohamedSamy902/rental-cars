@@ -280,20 +280,29 @@ class ExpenseService
         });
     }
 
+    /**
+     * الفترة المقفولة = ما قبل لحظة آخر تصفية: أي يوم قبل يوم التصفية مرفوض؛
+     * ويوم التصفية نفسه مقبول طالما التسجيل بعد وقت التصفية (ولو بثانية) فيدخل الفترة الجديدة.
+     */
     private function assertNewExpenseNotInLockedPeriod(int $employeeId, string $spentOn, bool $canOverride): void
     {
         $account = PettyCashAccount::query()->where('employee_id', $employeeId)->first();
-        if (! $account) {
+        if (! $account || $canOverride) {
             return;
         }
         $last = $this->periods->lastClearance($account);
-        if (! $last) {
+        $clearedOn = $last?->moved_on?->toDateString();
+        if (! $last || ! $clearedOn) {
             return;
         }
-        $clearedOn = $last->moved_on?->toDateString();
-        if ($clearedOn && $spentOn <= $clearedOn && ! $canOverride) {
+
+        $clearedAt = $last->created_at;
+        $afterClearance = $clearedAt === null || now()->greaterThan($clearedAt);
+        $lockedDay = $spentOn < $clearedOn || ($spentOn === $clearedOn && ! $afterClearance);
+        if ($lockedDay) {
+            $when = $clearedAt ? $clearedAt->timezone(config('app.timezone'))->format('Y-m-d H:i') : $clearedOn;
             throw new DomainException(
-                'لا يمكن تسجيل/تعديل مصروف بتاريخ في فترة تصفية مقفولة (آخر تصفية '.$clearedOn.'). استخدم تاريخاً بعد التصفية أو صلاحية تعديل الفترة المقفولة.'
+                'لا يمكن تسجيل/تعديل مصروف بتاريخ في فترة تصفية مقفولة (آخر تصفية '.$when.'). استخدم تاريخاً بعد التصفية أو صلاحية تعديل الفترة المقفولة.'
             );
         }
     }
