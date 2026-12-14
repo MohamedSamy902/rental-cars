@@ -455,4 +455,22 @@ class MoneyGatesHardeningTest extends TestCase
         $this->assertSame(1, PayrollLine::query()->where('employee_id', $keep->id)->count());
         $this->assertSame(1, PayrollLine::query()->where('employee_id', $dup->id)->count());
     }
+
+    public function test_carry_unpaid_command_is_dry_run_by_default_and_reports_lost_lines(): void
+    {
+        $employee = Employee::query()->create(['name' => 'موظف قديم', 'base_salary' => 8000, 'status' => 'active']);
+        $run = $this->postJson('/api/payroll/draft', ['year' => 2026, 'month' => 6])->assertCreated()->json('data');
+        $this->postJson("/api/payroll/{$run['id']}/approve")->assertOk();
+        $lineId = (int) PayrollLine::query()->where('employee_id', $employee->id)->value('id');
+        // حالة ما قبل الإصلاح: بند معتمد لم يُرحَّل متبقيه.
+        PayrollLine::query()->whereKey($lineId)->update(['carried_over' => 0]);
+
+        $this->artisan('payroll:carry-unpaid')->assertSuccessful();
+        $this->assertSame(0, (int) PayrollLine::query()->find($lineId)->carried_over);
+
+        $this->artisan('payroll:carry-unpaid', ['--apply' => true])->assertFailed();
+
+        $this->artisan('payroll:carry-unpaid', ['--apply' => true, '--force' => true])->assertSuccessful();
+        $this->assertSame(8000, (int) PayrollLine::query()->find($lineId)->carried_over);
+    }
 }

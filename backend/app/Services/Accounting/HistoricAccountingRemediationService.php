@@ -7,6 +7,7 @@ use App\Models\AuditLog;
 use App\Models\Contract;
 use App\Models\Customer;
 use App\Models\CustomerCreditMovement;
+use App\Models\InventoryBatch;
 use App\Models\JournalEntry;
 use App\Models\JournalLine;
 use App\Models\Payment;
@@ -14,6 +15,7 @@ use App\Models\WorkOrder;
 use App\Models\WorkOrderLine;
 use App\Services\Contracts\ContractLedgerMath;
 use App\Services\Customers\CustomerCreditService;
+use Illuminate\Support\Collection;
 use Illuminate\Support\Facades\DB;
 
 /**
@@ -122,8 +124,13 @@ class HistoricAccountingRemediationService
                 continue;
             }
 
+            // فائض سبق تحويله لرصيد دائن (إنهاء مبكر/تصحيح تأخير/…) لا يُعاد ائتمانه.
+            $alreadyCredited = (int) CustomerCreditMovement::query()
+                ->where('contract_id', $contract->id)
+                ->where('direction', 'credit')
+                ->sum('amount');
             $ledger = $this->ledgerMath->forContract($contract);
-            $surplus = (int) $ledger['paid'] - (int) $ledger['total'];
+            $surplus = (int) $ledger['paid'] - (int) $ledger['total'] - $alreadyCredited;
             if ($surplus <= 0) {
                 continue;
             }
@@ -245,8 +252,13 @@ class HistoricAccountingRemediationService
             ->whereNotNull('inventory_item_id')
             ->orderBy('id')
             ->get();
+        $deficitByItem = $this->fifoDeficitByItem($lines);
 
         foreach ($lines as $line) {
+            // لا تصحيح بلا دليل: عجز فعلي بين قيمة المستهلك من الدفعات وما رُحِّل لهذا الصنف.
+            if (($deficitByItem[(int) $line->inventory_item_id] ?? 0) <= 0) {
+                continue;
+            }
             $qty = (int) $line->quantity;
             $unit = (int) $line->unit_price;
             if ($qty < 1 || $unit < 1) {
@@ -286,7 +298,11 @@ class HistoricAccountingRemediationService
                 continue;
             }
 
-            $delta = $exact - $posted;
+            $delta = min($exact - $posted, $deficitByItem[(int) $line->inventory_item_id]);
+            if ($delta < 1) {
+                continue;
+            }
+            $deficitByItem[(int) $line->inventory_item_id] -= $delta;
             $order = WorkOrder::query()->find($line->work_order_id);
             $this->postInventoryUsageForce(
                 $delta,
@@ -306,6 +322,36 @@ class HistoricAccountingRemediationService
         }
 
         return $fixed;
+    }
+
+    /**
+     * عجز تكلفة FIFO لكل صنف = قيمة المستهلك من دفعاته (الكمية − المتبقي) × تكلفة الوحدة − ما رُحِّل فعلاً على أسطر أوامر الشغل.
+     *
+     * @param  Collection<int, WorkOrderLine>  $lines
+     * @return array<int, int>
+     */
+    private function fifoDeficitByItem($lines): array
+    {
+        $deficit = [];
+        foreach ($lines->groupBy('inventory_item_id') as $itemId => $itemLines) {
+            $consumed = 0;
+            foreach (InventoryBatch::query()->where('inventory_item_id', $itemId)->get() as $batch) {
+                $consumed += max(0, (int) $batch->quantity - (int) $batch->remaining) * (int) $batch->unit_cost;
+            }
+            $sources = [];
+            foreach ($itemLines as $line) {
+                $sources[] = 'inventory_usage:wol:'.$line->id;
+                $sources[] = 'inventory_usage:wol:'.$line->id.self::FIFO_TOPUP_SUFFIX;
+            }
+            $posted = 0;
+            foreach (array_chunk($sources, 400) as $chunk) {
+                $entryIds = JournalEntry::query()->whereIn('source', $chunk)->pluck('id');
+                $posted += (int) JournalLine::query()->whereIn('journal_entry_id', $entryIds)->sum('credit');
+            }
+            $deficit[(int) $itemId] = $consumed - $posted;
+        }
+
+        return $deficit;
     }
 
     /**

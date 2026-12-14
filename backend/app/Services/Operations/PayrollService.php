@@ -321,6 +321,62 @@ class PayrollService
     }
 
     /**
+     * تصحيح بند معتمد قبل إصلاح الترحيل: راتب لم يُصرف منه شيء ولم يُرحَّل متبقيه.
+     * - لا يوجد كشف لاحق معتمد: يُضبط carried_over = المتبقي فيُرحَّل في كشف الشهر التالي (يعدّل عمود مشتق فقط).
+     * - يوجد كشف لاحق معتمد: يُبلَّغ كـ«ضائع» ولا يُعدَّل (لا مساس بكشف معتمد) — قرار يدوي.
+     *
+     * @return array{carried: list<array{line_id:int,amount:int}>, lost: list<array{line_id:int,amount:int}>}
+     */
+    public function carryUnpaidApprovedLines(bool $apply): array
+    {
+        $carried = [];
+        $lost = [];
+
+        $lines = PayrollLine::query()
+            ->select('payroll_lines.*')
+            ->join('payroll_runs', 'payroll_runs.id', '=', 'payroll_lines.payroll_run_id')
+            ->where('payroll_runs.status', 'approved')
+            ->where('payroll_lines.net_amount', '>', 0)
+            ->where('payroll_lines.paid_amount', 0)
+            ->where('payroll_lines.carried_over', 0)
+            ->orderBy('payroll_lines.id')
+            ->get();
+
+        foreach ($lines as $line) {
+            $run = $line->run;
+            $row = ['line_id' => (int) $line->id, 'amount' => (int) $line->net_amount];
+            if ($this->laterRuns($run)->where('status', 'approved')->exists()) {
+                $lost[] = $row;
+
+                continue;
+            }
+            $carried[] = $row;
+            if (! $apply) {
+                continue;
+            }
+            DB::transaction(function () use ($line, $run) {
+                $line->update(['carried_over' => (int) $line->net_amount]);
+                foreach ($this->laterRuns($run)->where('status', 'draft')->get() as $draft) {
+                    $next = $draft->lines()->where('employee_id', $line->employee_id)->first();
+                    if ($next) {
+                        $this->recalculateLine($next, $draft);
+                        $this->refreshTotal($draft);
+                    }
+                }
+                AuditLog::query()->create([
+                    'user_id' => null,
+                    'action' => 'payroll_unpaid_carry_corrected',
+                    'record_type' => PayrollLine::class,
+                    'record_id' => $line->id,
+                    'after' => ['carried_over' => (int) $line->net_amount],
+                ]);
+            });
+        }
+
+        return ['carried' => $carried, 'lost' => $lost];
+    }
+
+    /**
      * @return Collection<int, SalaryAdvance>
      */
     public function advancesFor(int $year, int $month): Collection
