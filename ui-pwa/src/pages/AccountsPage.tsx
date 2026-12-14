@@ -6,7 +6,7 @@ import { formatMoney, formatDate, formatDateTime } from '@/shared/lib/format'
 import {
   PageHeader, MetricCardGrid, Button, StatusPill,
   SkeletonBlock, ErrorState, DateField,
-  IconCash, IconLandmark, IconWallet,
+  IconAlert, IconCash, IconLandmark, IconWallet,
 } from '@/shared/ui'
 import './pages.css'
 import './AccountsPage.css'
@@ -73,7 +73,7 @@ export function AccountsPage() {
   const [months, setMonths] = useState<MonthRow[]>([])
   const [accounts, setAccounts] = useState<Account[]>([])
   const [payments, setPayments] = useState<Payment[]>([])
-  const [totals, setTotals] = useState({ payments_in: 0, payments_out: 0 })
+  const [totals, setTotals] = useState({ payments_in: 0, payments_out: 0, receivable: 0, receivable_count: 0 })
   const [cashDate, setCashDate] = useState(todayCivilIso())
   const [daily, setDaily] = useState<DailyCash | null>(null)
   const [dailyLoading, setDailyLoading] = useState(true)
@@ -104,10 +104,15 @@ export function AccountsPage() {
     setLoading(true)
     setError('')
     try {
-      const overview = await api<{ data: { months: MonthRow[]; accounts: Account[]; payments_in: number; payments_out?: number } }>('/accounting/overview')
+      const overview = await api<{ data: { months: MonthRow[]; accounts: Account[]; payments_in: number; payments_out?: number; contracts_receivable?: { total: number; count: number } } }>('/accounting/overview')
       setMonths(overview.data.months)
       setAccounts(overview.data.accounts)
-      setTotals({ payments_in: overview.data.payments_in, payments_out: overview.data.payments_out ?? 0 })
+      setTotals({
+        payments_in: overview.data.payments_in,
+        payments_out: overview.data.payments_out ?? 0,
+        receivable: overview.data.contracts_receivable?.total ?? 0,
+        receivable_count: overview.data.contracts_receivable?.count ?? 0,
+      })
       setAccountsPage(1)
       try {
         await loadPayments(1)
@@ -159,7 +164,8 @@ export function AccountsPage() {
       <MetricCardGrid
         label="ملخص الحسابات"
         items={[
-          { id: 'in', label: 'مقبوضات', value: totals.payments_in ?? 0, format: 'money', tone: 'success', icon: <IconCash size={16} /> },
+          { id: 'receivable', label: `متبقي على العملاء الآن (${totals.receivable_count} عقد)`, value: totals.receivable, format: 'money', tone: totals.receivable > 0 ? 'warning' : 'success', icon: <IconAlert size={16} /> },
+          { id: 'in', label: 'مقبوضات (من أول النظام)', value: totals.payments_in ?? 0, format: 'money', tone: 'success', icon: <IconCash size={16} /> },
           ...((totals.payments_out ?? 0) > 0
             ? [{ id: 'out', label: 'مردودات عملاء', value: totals.payments_out ?? 0, format: 'money' as const, tone: 'warning' as const, icon: <IconWallet size={16} /> }]
             : []),
@@ -301,7 +307,7 @@ export function AccountsPage() {
                     </div>
                   ) : null}
                   <div className="ac-month__metric--warn">
-                    <dt>متأخر</dt>
+                    <dt>متأخر الشهر (فرق شهري)</dt>
                     <dd className="tabular-nums">{formatMoney(uncollected)}</dd>
                   </div>
                   <div>

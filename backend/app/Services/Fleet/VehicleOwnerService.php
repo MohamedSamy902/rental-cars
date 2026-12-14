@@ -236,7 +236,8 @@ class VehicleOwnerService
             }
 
             $amount = (int) $locked->amount;
-            if ($amount > 0) {
+            // عكس بلا قيد أصلي يخلق 2100/5200 وهميين في ميزان المراجعة — نعكس فقط ما رُحِّل فعلاً.
+            if ($amount > 0 && $locked->journal_entry_id) {
                 $payable = Account::query()->where('code', '2100')->firstOrFail();
                 $expense = Account::query()->where('code', '5200')->firstOrFail();
                 $adjSource = sprintf('owner_accrual_adj:%d:%s', $locked->vehicle_id, $locked->year_month);
@@ -689,7 +690,7 @@ class VehicleOwnerService
 
                 foreach ($dues as $due) {
                     $amount = (int) $due->amount;
-                    if ($amount > 0) {
+                    if ($amount > 0 && $due->journal_entry_id) {
                         $source = sprintf('owner_accrual_purge:%d:%s', $due->id, $due->year_month);
                         if (! JournalEntry::query()->where('source', $source)->exists()) {
                             $entry = JournalEntry::query()->create([

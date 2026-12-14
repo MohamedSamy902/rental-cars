@@ -834,8 +834,8 @@ class AccountingService
         if (in_array($canonical, ['credit', 'deposit'], true)) {
             throw new DomainException('طريقتا «تأمين» و«رصيد دائن» لا تُسجَّلان كدفعة — استخدم خصم التأمين أو استخدام الرصيد من مساريهما.');
         }
-        if (($data['link_type'] ?? null) === 'vehicle') {
-            throw new DomainException('لا تُسجَّل حركات فلوس على عربية مباشرة — اربطها بعقد أو عميل.');
+        if (($data['link_type'] ?? null) !== 'contract') {
+            throw new DomainException('الحركات اليدوية تُسجَّل على عقد فقط — رد الرصيد الدائن له مساره من ملف العميل.');
         }
         if (isset($data['paid_at'])) {
             $paidAt = new \DateTimeImmutable((string) $data['paid_at']);
@@ -1103,14 +1103,20 @@ class AccountingService
         return $this->postTransfer($source, $date, 'رد عهدة', '1000', '1500', $amount, $userId);
     }
 
-    public function postInventoryReceipt(string $source, int $amount, string $date, ?int $userId = null, bool $fromCustody = false): JournalEntry
+    public function postInventoryReceipt(string $source, int $amount, string $date, ?int $userId = null, bool $fromCustody = false, ?string $method = null): JournalEntry
     {
+        // طريقة الدفع المسجَّلة على الدفعة تحدد الصندوق/البنك (تحويل·بطاقة ← 1100) بدل الصندوق دائماً.
+        $canonical = $this->methods->canonical((string) ($method ?? 'cash'));
+        $cashCode = in_array($canonical, ['cash', 'transfer', 'card', 'wallet'], true)
+            ? $this->methods->cashAccountCode($canonical)
+            : '1000';
+
         return $this->postTransfer(
             $source,
             $date,
             'استلام مخزون',
             '1400',
-            $fromCustody ? '1500' : '1000',
+            $fromCustody ? '1500' : $cashCode,
             $amount,
             $userId,
         );
@@ -1246,6 +1252,35 @@ class AccountingService
      *
      * @return list<array{0:int,1:int}> year/month pairs ascending
      */
+    /**
+     * المتبقي الفعلي على العملاء الآن = مجموع (إجمالي العقد − صافي المدفوع) لكل عقد غير ملغي (لا يقاصّ فائض عقد بعجز آخر).
+     * هذا هو «المتأجل» الحقيقي؛ بطاقة «متأخر» الشهرية فرق شهري فقط.
+     *
+     * @return array{total:int,count:int}
+     */
+    public function contractsReceivable(): array
+    {
+        $total = 0;
+        $count = 0;
+        Contract::query()->where('status', '!=', 'cancelled')->orderBy('id')->chunkById(500, function ($contracts) use (&$total, &$count) {
+            $nets = Payment::query()
+                ->where('link_type', 'contract')
+                ->whereIn('link_id', $contracts->pluck('id'))
+                ->groupBy('link_id')
+                ->selectRaw("link_id, SUM(CASE WHEN direction = 'in' THEN amount ELSE -amount END) as net")
+                ->pluck('net', 'link_id');
+            foreach ($contracts as $contract) {
+                $balance = max(0, $this->ledgerMath->chargeTotal($contract) - (int) ($nets[$contract->id] ?? 0));
+                if ($balance > 0) {
+                    $total += $balance;
+                    $count++;
+                }
+            }
+        });
+
+        return ['total' => $total, 'count' => $count];
+    }
+
     /**
      * يمدّ نافذة بطاقات الحسابات لتشمل شهوراً مستقبلية فيها سلف/رواتب/صرف ملاك مؤرَّخة (مثل زيادة صرف تحوّلت سلفة)،
      * حتى لا تختفي من أي بطاقة. لا يمسّ نافذة مزامنة الإيجار (overviewMonthKeys).
@@ -1598,6 +1633,7 @@ class AccountingService
             // التأمين النقدي ورصيد الدائن مذكرات تسوية — خارج المقبوضات/المصروف النقدي.
             'payments_in' => (int) Payment::query()->cashMovement()->where('direction', 'in')->sum('amount'),
             'payments_out' => (int) Payment::query()->cashMovement()->where('direction', 'out')->sum('amount'),
+            'contracts_receivable' => $this->contractsReceivable(),
         ];
     }
 

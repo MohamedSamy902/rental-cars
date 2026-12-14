@@ -800,6 +800,8 @@ class ContractController extends Controller
         $data = $request->validate([
             'odometer_in' => ['nullable', 'integer', 'min:0'],
             'excess_km_amount' => ['nullable', 'integer', 'min:0'],
+            'surplus_action' => ['nullable', 'in:credit,refund'],
+            'surplus_payment_method' => ['nullable', 'in:cash,card,transfer'],
             'notes' => ['nullable', 'string', 'max:1000'],
         ], [], [
             'odometer_in' => 'عداد العودة',

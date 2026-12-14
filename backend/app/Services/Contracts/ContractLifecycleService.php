@@ -6,6 +6,7 @@ use App\Models\AuditLog;
 use App\Models\Contract;
 use App\Models\ContractVehicleSwap;
 use App\Models\Customer;
+use App\Models\CustomerCreditMovement;
 use App\Models\Deposit;
 use App\Models\DepositDeduction;
 use App\Models\Inspection;
@@ -1143,7 +1144,7 @@ class ContractLifecycleService
      * تصحيح عداد العودة و/أو رسوم كم الزيادة بعد إقفال العقد (غلط إدخال شائع).
      * يحدّث الصف التشغيلي ويقيد فرقاً محاسبياً على 4100 بلا إعادة كتابة قيد الإقفال.
      *
-     * @param  array{odometer_in?: int, excess_km_amount?: int, notes?: string}  $data
+     * @param  array{odometer_in?: int, excess_km_amount?: int, notes?: string, surplus_action?: string, surplus_payment_method?: string}  $data
      */
     public function correctCompletedReturn(Contract $contract, array $data, ?int $userId = null): Contract
     {
@@ -1247,6 +1248,9 @@ class ContractLifecycleService
                 $userId,
             );
 
+            // فائض ناتج عن تخفيض الإجمالي: يُسوّى صراحةً (رصيد دائن أو رد) إن طُلب، وإلا يُسجَّل غير مُسوّى في الـaudit.
+            $settlement = $this->settleCorrectionSurplus($locked->fresh(), $data, $userId);
+
             AuditLog::query()->create([
                 'user_id' => $userId,
                 'action' => 'return_corrected',
@@ -1268,11 +1272,50 @@ class ContractLifecycleService
                     'calculated_excess_km_amount' => $calculatedExcessAmount,
                     'notes' => $data['notes'] ?? null,
                     'ledger_after' => $this->ledgerMath->forContract($locked->fresh()),
+                    'surplus_settlement' => $settlement,
                 ],
             ]);
 
             return $locked->fresh(['customer', 'vehicle', 'deposit', 'inspections.damages', 'vehicleSwaps']);
         });
+    }
+
+    /**
+     * @param  array<string, mixed>  $data
+     * @return array{unsettled_surplus:int,action:?string,settled:int}
+     */
+    private function settleCorrectionSurplus(Contract $contract, array $data, ?int $userId): array
+    {
+        $ledger = $this->ledgerMath->forContract($contract);
+        $credited = (int) CustomerCreditMovement::query()
+            ->where('contract_id', $contract->id)->where('direction', 'credit')->sum('amount');
+        $refundedFromCredit = (int) CustomerCreditMovement::query()
+            ->where('contract_id', $contract->id)->where('direction', 'debit')->where('reason', 'refund')->sum('amount');
+        $unsettled = max(0, (int) $ledger['surplus'] - max(0, $credited - $refundedFromCredit));
+        $action = $data['surplus_action'] ?? null;
+        if ($unsettled < 1 || $action === null) {
+            return ['unsettled_surplus' => $unsettled, 'action' => null, 'settled' => 0];
+        }
+
+        if ($action === 'refund') {
+            $this->accounting->recordPayment([
+                'amount' => $unsettled,
+                'method' => $data['surplus_payment_method'] ?? 'cash',
+                'direction' => 'out',
+                'link_type' => 'contract',
+                'link_id' => $contract->id,
+                'reference' => 'REF-COR-'.$contract->number,
+                'notes' => 'رد فائض بعد تصحيح استلام العقد '.$contract->number,
+            ], $userId);
+        } else {
+            $this->credits->credit(Customer::query()->findOrFail($contract->customer_id), $unsettled, [
+                'reason' => 'return_correction',
+                'contract_id' => $contract->id,
+                'notes' => 'فائض بعد تصحيح استلام العقد '.$contract->number,
+            ], $userId);
+        }
+
+        return ['unsettled_surplus' => 0, 'action' => (string) $action, 'settled' => $unsettled];
     }
 
     public function cancel(Contract $contract, string $reason, ?int $userId = null): Contract
@@ -1525,6 +1568,14 @@ class ContractLifecycleService
                 $this->syncBalanceDueOn($locked, $extensionDueOn);
             }
 
+            // العقد النشط أثبت إيجاره مسبقاً عند التسليم: يُوازَن فوراً مع التمديد بدل انتظار الكرون اليومي.
+            $afterExtension = $locked->fresh();
+            if ((string) $afterExtension->status === 'active') {
+                $this->accounting->realignContractRentRecognition($afterExtension, $userId);
+            }
+            // اشتقاق سعر الشريحة بالتقريب قد يفرق جنيهات عن إيجار (سابق + تمديد) — يُسجَّل للتدقيق ولا يُخفى.
+            $roundingDrift = $this->ledgerMath->livePeriodRent($afterExtension) - $totalRent;
+
             AuditLog::query()->create([
                 'user_id' => $userId,
                 'action' => 'extended',
@@ -1546,6 +1597,7 @@ class ContractLifecycleService
                     'remaining' => $extensionRemaining,
                     'balance_due_on' => $extensionRemaining > 0 ? ($extensionDueOn ?: null) : null,
                     'allowed_km' => $allowedKm,
+                    'rounding_drift' => $roundingDrift,
                     ...$ratePatch,
                 ],
             ]);

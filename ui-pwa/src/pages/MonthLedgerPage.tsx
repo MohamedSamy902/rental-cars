@@ -197,7 +197,7 @@ export function MonthLedgerPage() {
           ...((s.credit_applied ?? 0) > 0
             ? [{ id: 'credit_applied', label: 'مسدَّد من رصيد دائن (بلا نقد)', value: s.credit_applied ?? 0, format: 'money' as const, tone: 'info' as const, icon: <IconWallet size={16} /> }]
             : []),
-          { id: 'uncollected', label: 'متأخر', value: s.uncollected ?? Math.max(0, s.rent_revenue + s.fees_revenue - (s.net_collected ?? (s.payments_in - s.client_payouts))), format: 'money', tone: 'warning', icon: <IconAlert size={16} /> },
+          { id: 'uncollected', label: 'متأخر الشهر (فرق شهري)', value: s.uncollected ?? Math.max(0, s.rent_revenue + s.fees_revenue - (s.net_collected ?? (s.payments_in - s.client_payouts))), format: 'money', tone: 'warning', icon: <IconAlert size={16} /> },
           { id: 'exp', label: 'المصروفات', value: s.expenses, format: 'money', tone: 'warning', icon: <IconReceipt size={16} /> },
           { id: 'owners', label: 'صرف ملاك', value: s.owners_paid ?? 0, format: 'money', tone: 'warning', icon: <IconReceipt size={16} /> },
           { id: 'pay', label: 'رواتب مصروفة', value: s.payroll_paid, format: 'money', icon: <IconBriefcase size={16} /> },

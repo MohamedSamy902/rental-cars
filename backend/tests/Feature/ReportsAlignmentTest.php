@@ -7,6 +7,8 @@ use App\Models\Customer;
 use App\Models\Employee;
 use App\Models\Expense;
 use App\Models\InventoryItem;
+use App\Models\JournalEntry;
+use App\Models\OwnerMonthDue;
 use App\Models\PayrollLine;
 use App\Models\Permission;
 use App\Models\PettyCashAccount;
@@ -15,14 +17,17 @@ use App\Models\Role;
 use App\Models\TenantSetting;
 use App\Models\User;
 use App\Models\Vehicle;
+use App\Models\VehicleOwner;
 use App\Models\VehicleProfitMonthSummary;
 use App\Services\Accounting\AccountingService;
 use App\Services\Accounting\ProfitabilityService;
 use App\Services\Accounting\ProfitabilitySnapshotService;
 use App\Services\Contracts\ContractLedgerMath;
+use App\Services\Fleet\VehicleOwnerService;
 use App\Support\PermissionCatalog;
 use Carbon\Carbon;
 use Illuminate\Foundation\Testing\RefreshDatabase;
+use Illuminate\Support\Facades\DB;
 use Laravel\Sanctum\Sanctum;
 use Tests\TestCase;
 
@@ -358,5 +363,140 @@ class ReportsAlignmentTest extends TestCase
 
         $eom = $this->getJson('/api/accounting/daily-cash?date=2026-08-31')->assertOk()->json('data');
         $this->assertSame(0, $eom['totals']['out']);
+    }
+
+    private function activeContract(int $days = 4, int $paid = 1000): Contract
+    {
+        $customer = Customer::query()->create([
+            'full_name' => 'عميل '.uniqid(), 'phone' => '010'.random_int(10000000, 99999999), 'birth_date' => '1990-01-01',
+            'license_number' => 'LIC-'.uniqid(), 'license_expires_on' => now()->addYear()->toDateString(), 'status' => 'active',
+        ]);
+        $id = $this->postJson('/api/contracts', [
+            'customer_id' => $customer->id, 'vehicle_id' => $this->vehicle->id,
+            'starts_at' => now()->toIso8601String(), 'duration_days' => $days, 'daily_rate' => 1000, 'deposit' => 0,
+            'payment_amount' => $paid, 'payment_method' => 'cash', 'balance_due_on' => now()->addDays(3)->toDateString(),
+        ])->assertCreated()->json('data.id');
+        $this->postJson("/api/contracts/{$id}/approve")->assertOk();
+        $this->postJson("/api/contracts/{$id}/handover", ['odometer_out' => 20000])->assertOk();
+
+        return Contract::query()->findOrFail($id);
+    }
+
+    public function test_extending_active_contract_realigns_rent_recognition_immediately(): void
+    {
+        $contract = $this->activeContract(4, 1000);
+        $accounting = app(AccountingService::class);
+        $recognized = fn () => (int) DB::table('journal_lines')
+            ->join('journal_entries', 'journal_entries.id', '=', 'journal_lines.journal_entry_id')
+            ->join('accounts', 'accounts.id', '=', 'journal_lines.account_id')
+            ->where('accounts.code', '4000')->where('journal_entries.source', 'like', 'rent_recog%:'.$contract->id.':%')
+            ->whereNull('journal_lines.deleted_at')->whereNull('journal_entries.deleted_at')
+            ->selectRaw('COALESCE(SUM(journal_lines.credit),0) - COALESCE(SUM(journal_lines.debit),0) as v')->value('v');
+        $this->assertSame(4000, $recognized());
+
+        $res = $this->postJson("/api/contracts/{$contract->id}/extend", [
+            'extension_days' => 2, 'period_rent' => 2000, 'payment_amount' => 2000, 'payment_method' => 'cash',
+        ])->assertOk();
+
+        $this->assertSame(6000, $recognized());
+        $this->assertSame(0, $accounting->realignContractRentRecognition($contract->fresh()));
+        $this->assertArrayHasKey('rounding_drift', json_decode((string) DB::table('audit_logs')
+            ->where('action', 'extended')->where('record_id', $contract->id)->value('after'), true));
+        $this->assertSame(6, (int) $res->json('data.approved_days'));
+    }
+
+    public function test_manual_payment_is_contract_only(): void
+    {
+        $contract = $this->activeContract();
+        $this->postJson('/api/accounting/payments', [
+            'amount' => 50, 'method' => 'cash', 'direction' => 'in',
+            'link_type' => 'customer', 'link_id' => $contract->customer_id,
+        ])->assertStatus(422);
+    }
+
+    public function test_correct_return_can_settle_the_surplus_it_creates(): void
+    {
+        $contract = $this->activeContract(2, 2000);
+        $this->postJson("/api/contracts/{$contract->id}/return", [
+            'odometer_in' => 20100, 'returned_at' => now()->addDays(2)->toIso8601String(),
+            'excess_km_amount' => 500, 'remaining_collected' => true, 'remaining_payment_method' => 'cash',
+        ])->assertOk();
+        $customer = Customer::query()->findOrFail($contract->customer_id);
+        $this->assertSame(0, (int) $customer->credit_balance);
+
+        // بلا surplus_action: الفائض لا يُسوّى تلقائياً ويُسجَّل غير مُسوّى.
+        $this->postJson("/api/contracts/{$contract->id}/correct-return", ['excess_km_amount' => 0])->assertOk();
+        $this->assertSame(0, (int) $customer->fresh()->credit_balance);
+        $log = DB::table('audit_logs')->where('action', 'return_corrected')->where('record_id', $contract->id)->first();
+        $this->assertSame(500, json_decode((string) $log->after, true)['surplus_settlement']['unsettled_surplus']);
+
+        $this->postJson("/api/contracts/{$contract->id}/correct-return", ['excess_km_amount' => 0, 'surplus_action' => 'credit'])->assertOk();
+        $this->assertSame(500, (int) $customer->fresh()->credit_balance);
+
+        // مرة ثانية: لا ائتمان مزدوج.
+        $this->postJson("/api/contracts/{$contract->id}/correct-return", ['excess_km_amount' => 0, 'surplus_action' => 'credit'])->assertOk();
+        $this->assertSame(500, (int) $customer->fresh()->credit_balance);
+    }
+
+    public function test_overview_exposes_real_contract_receivable_separately_from_monthly_gap(): void
+    {
+        $this->activeContract(4, 1000);
+
+        $data = $this->getJson('/api/accounting/overview')->assertOk()->json('data');
+
+        $this->assertSame(1, $data['contracts_receivable']['count']);
+        $this->assertSame(3000, $data['contracts_receivable']['total']);
+    }
+
+    public function test_owner_reversal_and_purge_do_not_invent_entries_for_unjournaled_dues(): void
+    {
+        $owner = VehicleOwner::query()->create([
+            'full_name' => 'مالك وهمي', 'phone' => '01099990000', 'national_id' => '29001010101012',
+        ]);
+        OwnerMonthDue::query()->create([
+            'owner_id' => $owner->id, 'vehicle_id' => $this->vehicle->id, 'year_month' => '2026-09', 'amount' => 3000,
+        ]);
+
+        $result = app(VehicleOwnerService::class)->purgeAccrualLedger(null, null);
+
+        $this->assertSame(1, $result['dues_cleared']);
+        $this->assertSame(0, JournalEntry::query()->where('source', 'like', 'owner_accrual_purge:%')->count());
+    }
+
+    public function test_vehicle_tier_rates_follow_tenant_factors_when_not_stored(): void
+    {
+        $tenant = TenantSetting::query()->firstOrFail();
+        $tenant->update(['operational' => [...($tenant->operational ?? []), 'showroom_half_monthly_factor' => 12, 'showroom_monthly_factor' => 20]]);
+
+        $row = $this->getJson("/api/vehicles/{$this->vehicle->id}")->assertOk()->json('data');
+
+        $this->assertSame(12000, (int) $row['half_monthly_rate']);
+        $this->assertSame(20000, (int) $row['monthly_rate']);
+    }
+
+    public function test_inventory_receipt_by_transfer_credits_the_bank_account(): void
+    {
+        $item = InventoryItem::query()->create([
+            'name' => 'زيت', 'code' => 'OIL-BANK', 'category' => 'زيوت', 'unit' => 'لتر', 'reorder_level' => 1,
+        ]);
+        $id = $this->postJson('/api/inventory/batches', [
+            'inventory_item_id' => $item->id, 'quantity' => 2, 'unit_cost' => 150,
+            'received_on' => now()->toDateString(), 'payment_method' => 'transfer',
+        ])->assertCreated()->json('data.id');
+
+        $entry = JournalEntry::query()->where('source', 'inventory_receipt:'.$id)->firstOrFail();
+        $creditCode = DB::table('journal_lines')
+            ->join('accounts', 'accounts.id', '=', 'journal_lines.account_id')
+            ->where('journal_entry_id', $entry->id)->where('credit', '>', 0)->value('accounts.code');
+        $this->assertSame('1100', $creditCode);
+    }
+
+    public function test_vehicle_dossier_revenue_uses_live_total_of_active_contracts(): void
+    {
+        $this->activeContract(4, 1000);
+
+        $totals = $this->getJson("/api/vehicles/{$this->vehicle->id}/dossier")->assertOk()->json('data.totals');
+
+        $this->assertSame(4000, (int) $totals['revenue_amount']);
     }
 }
