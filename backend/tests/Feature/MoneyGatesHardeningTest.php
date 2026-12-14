@@ -216,7 +216,7 @@ class MoneyGatesHardeningTest extends TestCase
             ->join('accounts', 'accounts.id', '=', 'journal_lines.account_id')
             ->whereNull('journal_lines.deleted_at')->whereNull('journal_entries.deleted_at')
             ->where('accounts.code', '4000')
-            ->selectRaw('COALESCE(SUM(journal_lines.credit - journal_lines.debit),0) as v')
+            ->selectRaw('COALESCE(SUM(journal_lines.credit),0) - COALESCE(SUM(journal_lines.debit),0) as v')
             ->value('v');
         $this->assertSame(0, (int) $rent);
     }

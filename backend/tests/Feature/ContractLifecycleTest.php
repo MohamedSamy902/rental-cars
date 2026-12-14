@@ -261,7 +261,7 @@ class ContractLifecycleTest extends TestCase
 
         $income4100 = Account::query()->where('code', '4100')->firstOrFail();
         $net4100 = (int) JournalLine::query()->where('account_id', $income4100->id)
-            ->selectRaw('COALESCE(SUM(credit - debit), 0) as n')
+            ->selectRaw('COALESCE(SUM(credit), 0) - COALESCE(SUM(debit), 0) as n')
             ->value('n');
         $this->assertSame(0, $net4100);
         $this->assertTrue(
@@ -330,7 +330,7 @@ class ContractLifecycleTest extends TestCase
 
         $income4100 = Account::query()->where('code', '4100')->firstOrFail();
         $net4100 = (int) JournalLine::query()->where('account_id', $income4100->id)
-            ->selectRaw('COALESCE(SUM(credit - debit), 0) as n')
+            ->selectRaw('COALESCE(SUM(credit), 0) - COALESCE(SUM(debit), 0) as n')
             ->value('n');
         $this->assertSame(2000, $net4100);
 
@@ -341,7 +341,7 @@ class ContractLifecycleTest extends TestCase
         $this->assertSame(6000, (int) $correctedAgain->json('data.final_total'));
 
         $net4100 = (int) JournalLine::query()->where('account_id', $income4100->id)
-            ->selectRaw('COALESCE(SUM(credit - debit), 0) as n')
+            ->selectRaw('COALESCE(SUM(credit), 0) - COALESCE(SUM(debit), 0) as n')
             ->value('n');
         $this->assertSame(3000, $net4100);
     }

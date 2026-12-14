@@ -97,7 +97,7 @@ class AccountingReviewService
             ->whereNull('journal_entries.deleted_at')
             ->whereIn('accounts.code', $codes)
             ->whereBetween('journal_entries.entry_date', [$start->toDateString(), $end->toDateString()])
-            ->selectRaw('COALESCE(SUM(journal_lines.credit - journal_lines.debit), 0) as v')
+            ->selectRaw('COALESCE(SUM(journal_lines.credit), 0) - COALESCE(SUM(journal_lines.debit), 0) as v')
             ->value('v');
 
         $live = $this->profitability->computeMonthSnapshotLive($start);
