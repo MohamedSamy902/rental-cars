@@ -34,7 +34,12 @@ class AuditAccountingIntegrityCommand extends Command
         $overview = $accounting->overview();
         $rows = [];
         $formulaBroken = 0;
-        foreach (array_slice($overview['months'], 0, $months) as $m) {
+        $currentYm = now(config('app.timezone'))->format('Y-m');
+        $pastOrCurrent = array_values(array_filter(
+            $overview['months'],
+            fn (array $m) => sprintf('%04d-%02d', $m['year'], $m['month']) <= $currentYm,
+        ));
+        foreach (array_slice($pastOrCurrent, 0, $months) as $m) {
             $expected = (int) $m['net_collected'] - (int) $m['expenses'] - (int) $m['payroll_paid']
                 - (int) ($m['salary_advances'] ?? 0) - (int) $m['owners_paid'];
             if ($expected !== (int) $m['net_operating']) {
@@ -83,9 +88,35 @@ class AuditAccountingIntegrityCommand extends Command
         $problems += ($accrualNet !== 0 ? 1 : 0) + ($formulaBroken > 0 ? 1 : 0);
 
         $this->table(['حالة', 'الفحص', 'العدد', 'أمثلة (id)'], $out);
+        $this->printExpenseDetails('مصروفات بلا قيد — تفاصيل', $checks['مصروفات بلا قيد (expense: أو custody_spend:expense:)'][1]);
+        $this->printExpenseDetails('مصروفات عهدة بلا حركة خصم — تفاصيل', $checks['مصروفات عهدة بلا حركة خصم'][1]);
         $this->line($problems === 0 ? 'النتيجة: لا ملاحظات.' : "النتيجة: {$problems} فحص يحتاج مراجعة (القراءة فقط — لم يُعدَّل شيء).");
 
         return self::SUCCESS;
+    }
+
+    /**
+     * @param  list<int>  $ids
+     */
+    private function printExpenseDetails(string $title, array $ids): void
+    {
+        if ($ids === []) {
+            return;
+        }
+        $this->line("-- {$title} (id · تاريخ · مبلغ · تصنيف · عهدة؟ · موظف · عربية · مرتبط بأمر شغل؟)");
+        foreach (Expense::query()->whereIn('id', $ids)->orderBy('id')->get() as $e) {
+            $this->line(sprintf(
+                '#%d · %s · %d · %s · %s · emp=%s · veh=%s · wo=%s',
+                $e->id,
+                $e->spent_on?->toDateString() ?? '—',
+                (int) $e->amount,
+                (string) ($e->category ?: '—'),
+                $e->from_petty_cash ? 'عهدة' : 'نقدي',
+                $e->employee_id ?? '—',
+                $e->vehicle_id ?? '—',
+                $e->work_order_id ?? '—',
+            ));
+        }
     }
 
     /**
@@ -179,9 +210,12 @@ class AuditAccountingIntegrityCommand extends Command
             ->map(fn ($s) => (int) preg_replace('/^(custody_spend:)?expense:/', '', (string) $s))
             ->flip();
 
+        // مرايا العهدة: القيد على حركة العهدة (custody_spend:wol|pcm أو استلام مخزون) لا على expense:{id}.
+        $mirrors = PettyCashMovement::query()->whereNotNull('expense_id')->pluck('expense_id')->flip();
+
         $missing = [];
         foreach (Expense::query()->orderBy('id')->get(['id', 'amount']) as $e) {
-            if ((int) $e->amount > 0 && ! isset($have[(int) $e->id])) {
+            if ((int) $e->amount > 0 && ! isset($have[(int) $e->id]) && ! isset($mirrors[(int) $e->id])) {
                 $missing[] = (int) $e->id;
             }
         }
