@@ -82,7 +82,7 @@ type Customer = {
   notes?: string | null
   blacklist_reason?: string | null
   credit_balance?: number
-  accounts?: CustomerAccounts
+  accounts?: CustomerAccounts | null
   credit_ledger?: CreditLedgerRow[]
   contracts?: ContractRow[]
   violations?: ViolationRow[]
@@ -131,7 +131,7 @@ export function CustomerDetailPage() {
   const [refundMethod, setRefundMethod] = useState('cash')
   const [refundNotes, setRefundNotes] = useState('')
   const [refundSaving, setRefundSaving] = useState(false)
-  const canRefundCredit = can('payments.create') || can('contracts.update')
+  const canRefundCredit = can('payments.create')
 
   function openRefundCredit(balance: number) {
     setRefundAmount(String(balance))
@@ -263,6 +263,7 @@ export function CustomerDetailPage() {
     />
   )
 
+  const hasAccounts = customer.accounts != null
   const accounts: CustomerAccounts = customer.accounts ?? {
     contracts_total: 0,
     payments_in: 0,
@@ -289,7 +290,7 @@ export function CustomerDetailPage() {
         }
       />
 
-      <MetricCardGrid
+      {hasAccounts ? <MetricCardGrid
         label="حسابات العميل"
         mobile="wrap"
         items={[
@@ -325,7 +326,7 @@ export function CustomerDetailPage() {
             icon: <IconKey size={16} />,
           },
         ]}
-      />
+      /> : null}
 
       <DetailList
         rows={[

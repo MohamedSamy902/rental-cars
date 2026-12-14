@@ -74,6 +74,23 @@ class User extends Authenticatable
         );
     }
 
+    /** بصمة الصلاحيات الفعلية (الدور + المباشرة) — لمفاتيح الكاش التي تعتمد على ما يراه المستخدم. */
+    public function permissionFingerprint(): string
+    {
+        $keys = $this->allPermissionKeys();
+        sort($keys);
+
+        return md5(($this->role?->name ?? '').'|'.implode(',', $keys));
+    }
+
+    /** تفاصيل رواتب الأفراد (أسماء + مبالغ لكل موظف) — حساسة بصلاحيات الموارد البشرية لا المحاسبة وحدها. */
+    public function canSeeSalaryDetails(): bool
+    {
+        return $this->hasPermission('hr.salaries')
+            || $this->hasPermission('sensitive.view_salaries')
+            || $this->hasPermission('hr.payroll_approve');
+    }
+
     /**
      * Person-facing name for «من سجّل» / audit / attribution.
      * Never returns a bare role/permission title when a person identity exists.

@@ -46,12 +46,23 @@ class AccountingController extends Controller
         return response()->json(['data' => $cash]);
     }
 
-    public function month(int $year, int $month): JsonResponse
+    public function month(Request $request, int $year, int $month): JsonResponse
     {
         try {
             $data = $this->ledger->build($year, $month);
         } catch (DomainException $e) {
             return response()->json(['message' => $e->getMessage()], 422);
+        }
+
+        // المحاسب يرى الإجماليات والمبالغ؛ أسماء الموظفين في الرواتب والسلف لمن يملك صلاحية الرواتب فقط.
+        if (! ($request->user()?->canSeeSalaryDetails() ?? false)) {
+            foreach (['payroll', 'salary_advances'] as $key) {
+                $data[$key] = collect($data[$key] ?? [])->map(function ($row) {
+                    $row['employee'] = 'موظف';
+
+                    return $row;
+                })->values();
+            }
         }
 
         return response()->json(['data' => $data]);

@@ -12,6 +12,7 @@ use App\Models\Violation;
 use App\Models\WorkOrder;
 use App\Services\Accounting\ProfitabilityService;
 use App\Services\Accounting\ReportQueryService;
+use App\Services\Contracts\ContractLedgerMath;
 use App\Services\Fleet\OccupancyService;
 use App\Services\Fleet\VehicleAvailabilityService;
 use App\Services\Operations\EmployeeExpenseReportService;
@@ -28,6 +29,7 @@ class ReportController extends Controller
         private readonly ReportQueryService $reports,
         private readonly VehicleAvailabilityService $availability,
         private readonly EmployeeExpenseReportService $employeeExpenses,
+        private readonly ContractLedgerMath $ledgerMath,
     ) {}
 
     public function summary(): JsonResponse
@@ -39,12 +41,15 @@ class ReportController extends Controller
             ->whereHas('account', fn ($q) => $q->where('code', '1200'))
             ->sum('credit');
 
+        // صافي الإيجار المعترف به (دائن − مدين: خصومات وعكوس) للشهور حتى الشهر الحالي فقط.
+        $currentYm = now()->format('Y-m');
         $rentByMonth = JournalLine::query()
             ->whereHas('account', fn ($q) => $q->where('code', '4000'))
             ->with('entry:id,entry_date')
             ->get()
             ->groupBy(fn ($line) => optional($line->entry?->entry_date)->format('Y-m') ?: 'unknown')
-            ->map(fn ($group, $ym) => ['ym' => $ym, 'total' => (int) $group->sum('credit')])
+            ->map(fn ($group, $ym) => ['ym' => $ym, 'total' => (int) $group->sum('credit') - (int) $group->sum('debit')])
+            ->filter(fn (array $row, $ym) => $ym !== 'unknown' && $ym <= $currentYm)
             ->sortKeysDesc()
             ->take(6)
             ->values();
@@ -67,14 +72,9 @@ class ReportController extends Controller
                 'fleet' => $fleet,
                 'rent_by_month' => $rentByMonth,
                 'occupancy_pct' => $this->occupancy->percent($from, $to),
-                'expected_revenue_active' => (int) Contract::query()
-                    ->where('status', 'active')
-                    ->get()
-                    ->sum(function (Contract $c) {
-                        $days = max(1, (int) ($c->approved_days ?: 1));
-
-                        return $days * (int) $c->frozen_daily_rate;
-                    }),
+                'expected_revenue_active' => $this->ledgerMath->expectedRevenue(
+                    Contract::query()->where('status', 'active')->get()
+                ),
             ],
         ]);
     }

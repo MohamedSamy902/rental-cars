@@ -146,7 +146,7 @@ export function ContractDetailPage() {
     && (row.status === 'pending' || row.status === 'approved')
   const canCorrectReturn = isIntegrator && row.status === 'completed'
   const canCorrectAutoLate = isIntegrator && row.status === 'completed'
-  const canRefundCredit = can('payments.create') || can('contracts.update')
+  const canRefundCredit = can('payments.create')
 
   async function openAutoLateCorrection() {
     if (!row) return

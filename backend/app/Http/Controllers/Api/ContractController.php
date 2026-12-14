@@ -13,6 +13,7 @@ use App\Models\DocumentTemplate;
 use App\Models\Payment;
 use App\Models\TenantSetting;
 use App\Models\Violation;
+use App\Services\Contracts\ContractAutoLateCloseCorrectionService;
 use App\Services\Contracts\ContractDossierService;
 use App\Services\Contracts\ContractLedgerMath;
 use App\Services\Contracts\ContractLifecycleService;
@@ -22,11 +23,14 @@ use App\Services\Documents\DocumentTemplateService;
 use App\Support\NestedCustomerRedactor;
 use App\Support\PaginationInput;
 use App\Support\PerfReadCache;
+use App\Support\SmartSearch;
 use App\Support\VehicleOwnerVisibility;
 use App\Support\VehiclePrimaryPhoto;
 use DomainException;
+use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
+use Illuminate\Support\Collection;
 
 class ContractController extends Controller
 {
@@ -100,12 +104,12 @@ class ContractController extends Controller
         if ($search = $request->string('search')->toString()) {
             // بحث ذكي على كل العقود (قبل الترقيم) — رقم · عميل · هاتف · لوحة/كود العربية.
             $q->where(function ($qq) use ($search) {
-                \App\Support\SmartSearch::constrain($qq, ['number'], $search);
+                SmartSearch::constrain($qq, ['number'], $search);
                 $qq->orWhereHas('customer', function ($c) use ($search) {
-                    \App\Support\SmartSearch::constrain($c, ['full_name', 'phone'], $search);
+                    SmartSearch::constrain($c, ['full_name', 'phone'], $search);
                 })
                     ->orWhereHas('vehicle', function ($v) use ($search) {
-                        \App\Support\SmartSearch::constrain($v, ['plate', 'code', 'brand', 'model'], $search);
+                        SmartSearch::constrain($v, ['plate', 'code', 'brand', 'model'], $search);
                     });
             });
         }
@@ -420,9 +424,9 @@ class ContractController extends Controller
 
     /**
      * @param  list<int|string>  $contractIds
-     * @return \Illuminate\Support\Collection<int, int>
+     * @return Collection<int, int>
      */
-    private function paymentNetsFor(array $contractIds): \Illuminate\Support\Collection
+    private function paymentNetsFor(array $contractIds): Collection
     {
         if ($contractIds === []) {
             return collect();
@@ -440,7 +444,7 @@ class ContractController extends Controller
     /**
      * Approximate outstanding rent balance using stored totals (same floor as notifications).
      *
-     * @param  \Illuminate\Database\Eloquent\Builder<\App\Models\Contract>  $q
+     * @param  Builder<Contract>  $q
      */
     private function scopeWithOutstandingBalance($q): void
     {
@@ -454,20 +458,32 @@ class ContractController extends Controller
             + COALESCE(frozen_operating_insurance_fee, 0)
             - COALESCE(discount, 0)';
 
-        $q->whereIn('status', ['pending', 'approved', 'active', 'completed'])
-            ->whereRaw(
-                "(CASE
-                    WHEN COALESCE(final_total, 0) > 0 THEN final_total
-                    WHEN ({$periodCharge}) > 0 THEN ({$periodCharge})
-                    ELSE 0
-                END) > COALESCE((
-                    SELECT SUM(CASE WHEN direction = 'in' THEN amount ELSE -amount END)
-                    FROM payments
-                    WHERE payments.link_type = 'contract'
-                      AND payments.link_id = contracts.id
-                      AND payments.deleted_at IS NULL
-                ), 0)"
-            );
+        // مفتوحة (معلّق/معتمد/نشط): الإجمالي حيّ من الأسعار المجمّدة فلا يُحسب بـSQL — نحدّد المتبقي منها بنفس صيغة دفتر العقد.
+        $open = Contract::query()->whereIn('status', ['pending', 'approved', 'active'])->get();
+        $nets = $this->paymentNetsFor($open->pluck('id')->all());
+        $openWithBalanceIds = $open
+            ->filter(fn (Contract $c) => $this->ledgerMath->chargeTotal($c) > (int) ($nets[(int) $c->id] ?? 0))
+            ->pluck('id')
+            ->all();
+
+        $q->where(function ($w) use ($periodCharge, $openWithBalanceIds) {
+            $w->where(function ($completed) use ($periodCharge) {
+                $completed->where('status', 'completed')
+                    ->whereRaw(
+                        "(CASE
+                            WHEN COALESCE(final_total, 0) > 0 THEN final_total
+                            WHEN ({$periodCharge}) > 0 THEN ({$periodCharge})
+                            ELSE 0
+                        END) > COALESCE((
+                            SELECT SUM(CASE WHEN direction = 'in' THEN amount ELSE -amount END)
+                            FROM payments
+                            WHERE payments.link_type = 'contract'
+                              AND payments.link_id = contracts.id
+                              AND payments.deleted_at IS NULL
+                        ), 0)"
+                    );
+            })->orWhereIn('id', $openWithBalanceIds);
+        });
     }
 
     private function countWithOutstandingBalance(): int
@@ -675,7 +691,7 @@ class ContractController extends Controller
             'surplus_action' => 'تسوية الفائض',
         ]);
 
-        $service = app(\App\Services\Contracts\ContractAutoLateCloseCorrectionService::class);
+        $service = app(ContractAutoLateCloseCorrectionService::class);
         try {
             if ($request->boolean('dry_run')) {
                 $preview = $service->preview($contract);
@@ -713,7 +729,7 @@ class ContractController extends Controller
      */
     public function autoLateCorrectionCandidates(): JsonResponse
     {
-        $service = app(\App\Services\Contracts\ContractAutoLateCloseCorrectionService::class);
+        $service = app(ContractAutoLateCloseCorrectionService::class);
         $rows = $service->candidates()
             ->map(fn ($c) => $service->preview($c))
             ->filter()
@@ -743,7 +759,7 @@ class ContractController extends Controller
             'confirm' => 'تأكيد التنفيذ',
         ]);
 
-        $service = app(\App\Services\Contracts\ContractAutoLateCloseCorrectionService::class);
+        $service = app(ContractAutoLateCloseCorrectionService::class);
         $surplus = $data['surplus_action'] ?? 'credit';
         $candidates = $service->candidates();
         if (! empty($data['contract_ids'])) {

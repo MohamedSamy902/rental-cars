@@ -1246,6 +1246,48 @@ class AccountingService
      *
      * @return list<array{0:int,1:int}> year/month pairs ascending
      */
+    /**
+     * يمدّ نافذة بطاقات الحسابات لتشمل شهوراً مستقبلية فيها سلف/رواتب/صرف ملاك مؤرَّخة (مثل زيادة صرف تحوّلت سلفة)،
+     * حتى لا تختفي من أي بطاقة. لا يمسّ نافذة مزامنة الإيجار (overviewMonthKeys).
+     *
+     * @param  list<array{0:int,1:int}>  $keys
+     * @return list<array{0:int,1:int}>
+     */
+    private function extendKeysForFutureCash(array $keys): array
+    {
+        $tz = config('app.timezone');
+        $today = CarbonImmutable::now($tz)->startOfMonth();
+        $cap = $today->addMonths(24);
+        $latest = null;
+        foreach ([
+            SalaryAdvance::query()->max('advanced_on'),
+            OwnerPayout::query()->max('for_month') ? OwnerPayout::query()->max('for_month').'-01' : null,
+            PayrollPayout::query()->max('for_month') ? PayrollPayout::query()->max('for_month').'-01' : null,
+        ] as $candidate) {
+            if (! $candidate) {
+                continue;
+            }
+            $d = CarbonImmutable::parse((string) $candidate, $tz)->startOfMonth();
+            if ($latest === null || $d->greaterThan($latest)) {
+                $latest = $d;
+            }
+        }
+        if ($latest === null || $keys === []) {
+            return $keys;
+        }
+        if ($latest->greaterThan($cap)) {
+            $latest = $cap;
+        }
+        [$y, $m] = $keys[array_key_last($keys)];
+        $cursor = CarbonImmutable::create($y, $m, 1, 0, 0, 0, $tz)->addMonth();
+        while ($cursor->lessThanOrEqualTo($latest)) {
+            $keys[] = [(int) $cursor->format('Y'), (int) $cursor->format('n')];
+            $cursor = $cursor->addMonth();
+        }
+
+        return $keys;
+    }
+
     public function overviewMonthKeys(?CarbonInterface $now = null): array
     {
         $tz = config('app.timezone');
@@ -1317,7 +1359,7 @@ class AccountingService
     {
         $this->ensureChartOfAccounts();
 
-        $keysAsc = $this->overviewMonthKeys();
+        $keysAsc = $this->extendKeysForFutureCash($this->overviewMonthKeys());
         if ($keysAsc === []) {
             return [
                 'months' => [],
@@ -1363,6 +1405,7 @@ class AccountingService
         $expensesByYm = [];
         foreach (
             Expense::query()
+                ->withoutInventoryMirror()
                 ->whereBetween('spent_on', [$rangeStart, $rangeEnd])
                 ->get(['spent_on', 'amount']) as $expense
         ) {
@@ -1522,7 +1565,9 @@ class AccountingService
             if (! $isCurrent && ! $hasActivity) {
                 continue;
             }
-            if ($isFuture && $rentCredit === 0 && $feesCredit === 0 && $paymentsIn === 0 && $clientPayouts === 0 && ! $locked) {
+            // شهر مستقبلي فيه سلف/رواتب/صرف ملاك/مصروف (مثل زيادة صرف تحوّلت سلفة) يظهر ولا يُخفى.
+            if ($isFuture && $rentCredit === 0 && $feesCredit === 0 && $paymentsIn === 0 && $clientPayouts === 0
+                && $salaryAdvances === 0 && $payrollPaid === 0 && $ownersPaid === 0 && $expensesTotal === 0 && ! $locked) {
                 continue;
             }
 

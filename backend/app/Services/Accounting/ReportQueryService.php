@@ -221,15 +221,12 @@ class ReportQueryService
             ->limit(50)
             ->get();
 
-        $contractDebt = 0;
-        $paidTotal = 0;
+        $totals = $this->ledgerMath->customerTotals((int) $customer->id);
         $rows = [];
         foreach ($contracts as $c) {
             $ledger = $this->ledgerMath->forContract($c);
             $total = $ledger['total'];
             $netPaid = max(0, $ledger['paid']);
-            $contractDebt += $total;
-            $paidTotal += $netPaid;
             $rows[] = [
                 'id' => $c->id,
                 'number' => $c->number,
@@ -259,9 +256,9 @@ class ReportQueryService
                 'phone' => $customer->phone,
                 'credit_balance' => (int) $customer->credit_balance,
             ],
-            'contracts_total' => $contractDebt,
-            'payments_in' => $paidTotal,
-            'open_receivable' => max(0, $contractDebt - $paidTotal),
+            'contracts_total' => $totals['contracts_total'],
+            'payments_in' => $totals['payments_in'],
+            'open_receivable' => $totals['open_receivable'],
             'credit_balance' => (int) $customer->credit_balance,
             'credit_ledger' => $this->credit->ledger($customer),
             'contracts' => $rows,

@@ -11,6 +11,8 @@ use App\Models\TenantSetting;
  */
 class ContractLedgerMath
 {
+    private ?int $fractionThreshold = null;
+
     public function __construct(private readonly ContractPricingService $pricing) {}
 
     /**
@@ -29,7 +31,8 @@ class ContractLedgerMath
             ->where('direction', 'out')
             ->sum('amount');
         $paid = $paidIn - $paidOut;
-        $total = $this->chargeTotal($contract);
+        // عقد ملغي لا يُستحق عليه شيء — لا يُسعَّر حياً (كان يظهر له متبقي وهمي بعد رد المدفوع).
+        $total = (string) $contract->status === 'cancelled' ? 0 : $this->chargeTotal($contract);
 
         return [
             'total' => $total,
@@ -103,8 +106,7 @@ class ContractLedgerMath
     {
         $days = max(0, (int) ($contract->approved_days ?? 0));
         if ($days <= 0 && $contract->starts_at && $contract->planned_ends_at) {
-            $ops = TenantSetting::query()->first()?->operational ?? [];
-            $threshold = (int) ($ops['rental_fraction_extra_day_hours'] ?? 0);
+            $threshold = $this->fractionDayThreshold();
             $days = $this->pricing->countRentalDays(
                 $contract->starts_at,
                 $contract->planned_ends_at,
@@ -121,6 +123,56 @@ class ContractLedgerMath
             $contract->frozen_half_monthly_rate !== null ? (int) $contract->frozen_half_monthly_rate : null,
             $contract->frozen_monthly_rate !== null ? (int) $contract->frozen_monthly_rate : null,
         );
+    }
+
+    /**
+     * إجماليات عميل على كل عقوده غير الملغاة (بلا حد عدد): الإجمالي · المدفوع الصافي · المتبقي الفعلي
+     * (مجموع متبقي كل عقد — فائض عقد لا يقاصّ عجز عقد آخر).
+     *
+     * @return array{contracts_total:int,payments_in:int,open_receivable:int}
+     */
+    public function customerTotals(int $customerId): array
+    {
+        $total = 0;
+        $paid = 0;
+        $open = 0;
+        Contract::query()
+            ->where('customer_id', $customerId)
+            ->where('status', '!=', 'cancelled')
+            ->orderBy('id')
+            ->chunkById(200, function ($contracts) use (&$total, &$paid, &$open) {
+                foreach ($contracts as $contract) {
+                    $ledger = $this->forContract($contract);
+                    $total += $ledger['total'];
+                    $paid += max(0, $ledger['paid']);
+                    $open += $ledger['balance'];
+                }
+            });
+
+        return ['contracts_total' => $total, 'payments_in' => $paid, 'open_receivable' => $open];
+    }
+
+    /**
+     * إيراد متوقع = مجموع إجمالي العقود (نفس صيغة المتبقي/التحصيل) لقائمة عقود — مصدر واحد للهوم والتقارير.
+     *
+     * @param  iterable<Contract>  $contracts
+     */
+    public function expectedRevenue(iterable $contracts): int
+    {
+        $sum = 0;
+        foreach ($contracts as $contract) {
+            $sum += $this->chargeTotal($contract);
+        }
+
+        return $sum;
+    }
+
+    /** عتبة ساعات الكسر مرة واحدة لكل طلب بدل استعلام لكل عقد في القوائم. */
+    private function fractionDayThreshold(): int
+    {
+        $this->fractionThreshold ??= (int) ((TenantSetting::query()->first()?->operational ?? [])['rental_fraction_extra_day_hours'] ?? 0);
+
+        return $this->fractionThreshold;
     }
 
     public function remainingCollectible(Contract $contract): int

@@ -44,6 +44,7 @@ class HomeDailyCashService
         $canContracts = $this->can($user, 'contracts.view');
         $canPayroll = $this->can($user, 'hr.salaries') || $this->can($user, 'hr.payroll_approve') || $this->can($user, 'accounting.view');
         $canAdvances = $this->can($user, 'hr.advances') || $canPayroll;
+        $canSalaryNames = $user->canSeeSalaryDetails();
         $canOwners = $this->can($user, 'owners.view') || $this->can($user, 'owners.payout') || $this->can($user, 'accounting.view');
         if (! $canPayments && ! $canExpenses && ! $canPayroll && ! $canAdvances && ! $canOwners) {
             return null;
@@ -107,7 +108,11 @@ class HomeDailyCashService
         if ($canPayroll) {
             $payouts = PayrollPayout::query()
                 ->with('line.employee:id,name')
-                ->whereDate('paid_on', $dateKey)
+                ->where(function ($q) use ($dateKey) {
+                    // تاريخ الصرف الفعلي إن وُجد (سجلات جديدة) وإلا تاريخ شهر التسوية (سجلات قديمة).
+                    $q->whereDate('actual_paid_on', $dateKey)
+                        ->orWhere(fn ($legacy) => $legacy->whereNull('actual_paid_on')->whereDate('paid_on', $dateKey));
+                })
                 ->orderByDesc('id')
                 ->limit($fetchCap)
                 ->get();
@@ -118,14 +123,13 @@ class HomeDailyCashService
                     'direction' => 'out',
                     'amount' => (int) $p->amount,
                     'title' => 'صرف راتب',
-                    'subtitle' => trim(($p->line?->employee?->name ?: 'موظف').($p->method ? ' · '.$p->method : '')),
+                    'subtitle' => trim(($canSalaryNames ? ($p->line?->employee?->name ?: 'موظف') : 'موظف').($p->method ? ' · '.$p->method : '')),
                     'method' => $p->method,
-                    'at' => $p->paid_on?->startOfDay()->toIso8601String(),
+                    'at' => ($p->actual_paid_on ?? $p->paid_on)?->startOfDay()->toIso8601String(),
                     'href' => '/hr',
                 ];
             }
         }
-
 
         if ($canAdvances) {
             $advances = SalaryAdvance::query()
@@ -141,7 +145,7 @@ class HomeDailyCashService
                     'direction' => 'out',
                     'amount' => (int) $a->amount,
                     'title' => 'سلفة راتب',
-                    'subtitle' => trim(($a->employee?->name ?: 'موظف').($a->method ? ' · '.$a->method : '')),
+                    'subtitle' => trim(($canSalaryNames ? ($a->employee?->name ?: 'موظف') : 'موظف').($a->method ? ' · '.$a->method : '')),
                     'method' => $a->method,
                     'at' => $a->advanced_on?->startOfDay()->toIso8601String(),
                     'href' => '/hr',
@@ -152,7 +156,11 @@ class HomeDailyCashService
         if ($canOwners) {
             $ownerPays = OwnerPayout::query()
                 ->with(['owner:id,full_name', 'vehicle:id,plate,brand,model'])
-                ->whereDate('paid_on', $dateKey)
+                ->where(function ($q) use ($dateKey) {
+                    // تاريخ الصرف الفعلي إن وُجد (سجلات جديدة) وإلا تاريخ شهر التسوية (سجلات قديمة).
+                    $q->whereDate('actual_paid_on', $dateKey)
+                        ->orWhere(fn ($legacy) => $legacy->whereNull('actual_paid_on')->whereDate('paid_on', $dateKey));
+                })
                 ->orderByDesc('id')
                 ->limit($fetchCap)
                 ->get();
@@ -166,7 +174,7 @@ class HomeDailyCashService
                     'title' => 'صرف لمالك',
                     'subtitle' => trim(($p->owner?->full_name ?: 'مالك').($plate !== '' ? ' · '.$plate : '').($p->payment_method ? ' · '.$p->payment_method : '')),
                     'method' => $p->payment_method,
-                    'at' => $p->paid_on?->startOfDay()->toIso8601String(),
+                    'at' => ($p->actual_paid_on ?? $p->paid_on)?->startOfDay()->toIso8601String(),
                     'href' => $p->owner_id ? '/owners/'.$p->owner_id : '/owners',
                 ];
             }

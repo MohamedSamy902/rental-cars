@@ -56,4 +56,38 @@ class MonthAllocationServiceTest extends TestCase
         $this->assertLessThan($periodRent, $rows[0]['amount']);
         $this->assertGreaterThan(0, $rows[1]['amount']);
     }
+
+    public function test_short_tail_slice_never_produces_negative_bucket_and_sum_matches(): void
+    {
+        $svc = new MonthAllocationService(new ContractPricingService);
+        $rows = $svc->allocateRentByMonth(
+            new DateTimeImmutable('2026-01-31 10:00:00'),
+            new DateTimeImmutable('2026-03-01 02:00:00'),
+            2800,
+        );
+
+        foreach ($rows as $row) {
+            $this->assertGreaterThanOrEqual(0, $row['amount']);
+        }
+        $this->assertSame(2800, array_sum(array_column($rows, 'amount')));
+    }
+
+    public function test_random_ranges_always_sum_to_rent_with_no_negative_bucket(): void
+    {
+        $svc = new MonthAllocationService(new ContractPricingService);
+        mt_srand(20261214);
+        for ($i = 0; $i < 400; $i++) {
+            $start = (new DateTimeImmutable('2026-01-01 00:00:00'))
+                ->modify('+'.mt_rand(0, 330).' days +'.mt_rand(0, 23).' hours +'.mt_rand(0, 59).' minutes');
+            $end = $start->modify('+'.mt_rand(1, 75).' days +'.mt_rand(0, 23).' hours');
+            $rent = mt_rand(1, 50000);
+
+            $rows = $svc->allocateRentByMonth($start, $end, $rent);
+
+            $this->assertSame($rent, array_sum(array_column($rows, 'amount')), $start->format('c').' → '.$end->format('c'));
+            foreach ($rows as $row) {
+                $this->assertGreaterThanOrEqual(0, $row['amount'], $start->format('c').' → '.$end->format('c'));
+            }
+        }
+    }
 }

@@ -53,6 +53,7 @@ class MonthLedgerService
         $fees = $this->journalRows(array_keys(self::FEE_ACCOUNTS), $dateRange);
 
         $expenses = Expense::query()
+            ->withoutInventoryMirror()
             ->with('vehicle:id,brand,model,plate')
             ->whereDate('spent_on', '>=', $dateRange[0])
             ->whereDate('spent_on', '<=', $dateRange[1])
@@ -228,6 +229,11 @@ class MonthLedgerService
                 'owners_paid' => $ownersTotal,
                 'salary_advances' => $advancesTotal,
                 'net_operating' => $cash['net_operating'],
+                // مذكرات تسوية بلا نقد (خارج المقبوض): خصم تأمين نقدي ورصيد دائن مُطبَّق على عقود.
+                'deposit_applied' => (int) Payment::query()->whereBetween('paid_at', $range)
+                    ->where('method', 'deposit')->where('direction', 'in')->sum('amount'),
+                'credit_applied' => (int) Payment::query()->whereBetween('paid_at', $range)
+                    ->where('method', 'credit')->where('direction', 'in')->sum('amount'),
                 'violations_tracked' => (int) $violations->sum('amount'),
                 'completed_contracts' => Contract::query()
                     ->where('status', 'completed')

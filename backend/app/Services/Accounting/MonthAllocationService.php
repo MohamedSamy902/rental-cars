@@ -67,6 +67,46 @@ class MonthAllocationService
         }
         unset($row);
 
+        // تقريب شرائح < ٢٤ ساعة قد يعطي دلواً أخيراً سالباً (فيُصفَّر لاحقاً ويزيد الإيراد المعترف به عن إيجار العقد).
+        // نعيد التوزيع بأكبر باقٍ على أيام الدلاء غير السالبة فيبقى المجموع = إيجار العقد وكل دلو ≥ 0.
+        if (array_filter($buckets, static fn (array $row): bool => $row['amount'] < 0) !== []) {
+            $this->redistributeNonNegative($buckets, $periodRent);
+        }
+
         return array_values($buckets);
+    }
+
+    /**
+     * @param  array<string, array{year:int,month:int,days:int,amount:int}>  $buckets
+     */
+    private function redistributeNonNegative(array &$buckets, int $periodRent): void
+    {
+        $weights = array_map(static fn (array $row): int => max(0, (int) $row['days']), $buckets);
+        $weightSum = array_sum($weights);
+        if ($weightSum <= 0) {
+            $weights = array_map(static fn (array $row): int => 1, $buckets);
+            $weightSum = count($buckets);
+        }
+
+        $floors = [];
+        $remainders = [];
+        foreach ($weights as $key => $weight) {
+            $exact = $periodRent * $weight / $weightSum;
+            $floors[$key] = (int) floor($exact);
+            $remainders[$key] = $exact - $floors[$key];
+        }
+        $left = $periodRent - array_sum($floors);
+        arsort($remainders);
+        foreach (array_keys($remainders) as $key) {
+            if ($left <= 0) {
+                break;
+            }
+            $floors[$key]++;
+            $left--;
+        }
+        foreach ($buckets as $key => &$row) {
+            $row['amount'] = $floors[$key];
+        }
+        unset($row);
     }
 }

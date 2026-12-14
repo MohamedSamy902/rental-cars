@@ -11,6 +11,7 @@ use App\Models\Violation;
 use App\Services\Contracts\ContractLedgerMath;
 use App\Services\Customers\CustomerCreditService;
 use App\Support\PaginationInput;
+use App\Support\SmartSearch;
 use DomainException;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
@@ -26,7 +27,7 @@ class CustomerController extends Controller
     {
         $q = Customer::query()->latest('id');
         if ($search = $request->string('search')->toString()) {
-            \App\Support\SmartSearch::constrain($q, ['full_name', 'phone', 'national_id'], $search);
+            SmartSearch::constrain($q, ['full_name', 'phone', 'national_id'], $search);
         }
         if ($status = $request->string('status')->toString()) {
             $q->where('status', $status);
@@ -92,15 +93,17 @@ class CustomerController extends Controller
 
         $payload = $this->presentCustomer($customer, $canViewNid);
 
-        $contractsTotal = 0;
-        $paymentsIn = 0;
-        $payload['contracts'] = $customer->contracts->map(function ($c) use (&$contractsTotal, &$paymentsIn) {
-            $ledger = $this->ledgerMath->forContract($c);
-            $total = (int) $ledger['total'];
-            $paid = max(0, (int) $ledger['paid']);
-            $remaining = (int) $ledger['balance'];
-            $contractsTotal += $total;
-            $paymentsIn += $paid;
+        // أرقام الفلوس لا تُكشف بصلاحية customers.view وحدها.
+        $user = $request->user();
+        $canMoney = $user !== null && ($user->hasPermission('payments.view')
+            || $user->hasPermission('accounting.view')
+            || $user->hasPermission('contracts.view'));
+
+        $payload['contracts'] = $customer->contracts->map(function ($c) use ($canMoney) {
+            $ledger = $canMoney ? $this->ledgerMath->forContract($c) : null;
+            $total = $ledger ? (int) $ledger['total'] : null;
+            $paid = $ledger ? max(0, (int) $ledger['paid']) : null;
+            $remaining = $ledger ? (int) $ledger['balance'] : null;
 
             return [
                 'id' => $c->id,
@@ -110,19 +113,19 @@ class CustomerController extends Controller
                 'starts_at' => optional($c->starts_at)?->toDateString(),
                 'planned_ends_at' => optional($c->planned_ends_at)?->toDateString(),
                 'actual_ends_at' => optional($c->actual_ends_at)?->toDateString(),
-                'daily_rate' => $c->frozen_daily_rate,
-                'deposit' => $c->frozen_agreed_deposit,
-                'period_rent' => (int) ($c->period_rent ?: 0),
-                'final_total' => (int) ($c->final_total ?: 0),
+                'daily_rate' => $canMoney ? $c->frozen_daily_rate : null,
+                'deposit' => $canMoney ? $c->frozen_agreed_deposit : null,
+                'period_rent' => $canMoney ? (int) ($c->period_rent ?: 0) : null,
+                'final_total' => $canMoney ? (int) ($c->final_total ?: 0) : null,
                 'total' => $total,
                 'paid' => $paid,
                 'remaining' => $remaining,
-                'balance_due_on' => optional($c->balance_due_on)?->toDateString(),
+                'balance_due_on' => $canMoney ? optional($c->balance_due_on)?->toDateString() : null,
                 'vehicle' => $c->vehicle,
             ];
         })->values();
 
-        $creditLedger = collect($this->credits->ledger($customer))->map(function (CustomerCreditMovement $m) {
+        $creditLedger = collect($canMoney ? $this->credits->ledger($customer) : [])->map(function (CustomerCreditMovement $m) {
             return [
                 'id' => $m->id,
                 'direction' => $m->direction,
@@ -134,12 +137,13 @@ class CustomerController extends Controller
             ];
         })->values();
 
-        $payload['accounts'] = [
-            'contracts_total' => $contractsTotal,
-            'payments_in' => $paymentsIn,
-            'open_receivable' => max(0, $contractsTotal - $paymentsIn),
+        $payload['accounts'] = $canMoney ? [
+            ...$this->ledgerMath->customerTotals((int) $customer->id),
             'credit_balance' => (int) $customer->credit_balance,
-        ];
+        ] : null;
+        if (! $canMoney) {
+            unset($payload['credit_balance']);
+        }
         $payload['credit_ledger'] = $creditLedger;
         $payload['violations'] = $violations;
 

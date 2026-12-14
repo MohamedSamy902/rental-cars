@@ -12,6 +12,7 @@ use App\Models\Vehicle;
 use App\Models\Violation;
 use App\Models\WorkOrder;
 use App\Services\Accounting\ProfitabilityService;
+use App\Services\Contracts\ContractLedgerMath;
 use App\Services\Contracts\RentalProgressService;
 use App\Services\Dashboard\DashboardRevenueTrendService;
 use App\Services\Dashboard\HomeDailyCashService;
@@ -34,6 +35,7 @@ class DashboardController extends Controller
         private readonly HomeImportantTasksService $importantTasks,
         private readonly HomeDailyCashService $dailyCash,
         private readonly DashboardRevenueTrendService $revenueTrend,
+        private readonly ContractLedgerMath $ledgerMath,
     ) {}
 
     public function __invoke(Request $request): JsonResponse
@@ -41,7 +43,8 @@ class DashboardController extends Controller
         $user = $request->user();
         $userId = (int) ($user?->id ?? 0);
 
-        $payload = PerfReadCache::remember("dashboard:{$userId}", function () use ($request, $user) {
+        $fingerprint = $user?->permissionFingerprint() ?? 'guest';
+        $payload = PerfReadCache::remember("dashboard:{$userId}:{$fingerprint}", function () use ($request, $user) {
             return $this->buildPayload($request, $user);
         });
 
@@ -107,12 +110,9 @@ class DashboardController extends Controller
 
         $active = $activeIds->count();
         $expectedRevenue = $canFinance
-            ? (int) Contract::query()
-                ->whereIn('status', ['approved', 'active'])
-                ->get(['frozen_daily_rate', 'starts_at', 'planned_ends_at'])
-                ->sum(function (Contract $c) {
-                    return (int) $c->frozen_daily_rate * max(1, $c->starts_at->diffInDays($c->planned_ends_at));
-                })
+            ? $this->ledgerMath->expectedRevenue(
+                Contract::query()->whereIn('status', ['approved', 'active'])->get()
+            )
             : null;
 
         // مخزون: عدّاد KPI + ٦ أصناف فقط للمهام — بلا تحميل الكتالوج كامل.
