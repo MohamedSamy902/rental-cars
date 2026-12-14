@@ -15,10 +15,12 @@ use App\Models\User;
 use App\Models\Vehicle;
 use App\Models\Violation;
 use App\Services\Accounting\AccountingService;
+use App\Services\Accounting\PaymentMethodNormalizer;
 use App\Services\Customers\CustomerCreditService;
 use App\Services\Fleet\VehicleAvailabilityService;
 use App\Services\Maintenance\WorkOrderService;
 use App\Services\Notifications\NotificationDispatchService;
+use App\Support\DepositCurrency;
 use Carbon\Carbon;
 use DomainException;
 use Illuminate\Support\Facades\DB;
@@ -129,7 +131,7 @@ class ContractLifecycleService
             $deposit = array_key_exists('deposit', $data) && $data['deposit'] !== null
                 ? (int) $data['deposit']
                 : (int) $vehicle->default_deposit;
-            $depositCurrency = \App\Support\DepositCurrency::normalize(
+            $depositCurrency = DepositCurrency::normalize(
                 array_key_exists('deposit_currency', $data) ? ($data['deposit_currency'] ?? null) : null
             );
             $ops = TenantSetting::query()->first()?->operational ?? [];
@@ -481,8 +483,8 @@ class ContractLifecycleService
                 ? (int) $data['deposit']
                 : (int) $locked->frozen_agreed_deposit;
             $depositCurrency = array_key_exists('deposit_currency', $data)
-                ? \App\Support\DepositCurrency::normalize($data['deposit_currency'] ?? null)
-                : \App\Support\DepositCurrency::normalize($locked->frozen_deposit_currency ?? null);
+                ? DepositCurrency::normalize($data['deposit_currency'] ?? null)
+                : DepositCurrency::normalize($locked->frozen_deposit_currency ?? null);
             $kmAllowance = array_key_exists('daily_km_allowance', $data) && $data['daily_km_allowance'] !== null
                 ? (int) $data['daily_km_allowance']
                 : (int) ($locked->frozen_daily_km_allowance ?? 200);
@@ -920,6 +922,9 @@ class ContractLifecycleService
             $threshold = $this->fractionDayThreshold();
             $dayBasis = $this->dayBasisFor($locked);
             $end = $returnedAt ?? now();
+            if ($locked->starts_at && $end < $locked->starts_at) {
+                throw new DomainException('تاريخ ووقت الاستلام لا يمكن أن يسبق بداية العقد.');
+            }
             $plannedEnd = $locked->planned_ends_at;
             $minDays = (int) ($locked->frozen_min_days ?? $locked->min_days ?? 0);
             $lateFeeAmount = 0;
@@ -960,6 +965,7 @@ class ContractLifecycleService
                 $locked->frozen_half_monthly_rate !== null ? (int) $locked->frozen_half_monthly_rate : null,
                 $locked->frozen_monthly_rate !== null ? (int) $locked->frozen_monthly_rate : null,
             );
+            $calculatedPeriodRent = $periodRent;
             // «إيجار المدة النهائي» يدوي عند الإرسال لأي أساس عدّ — وإلا يبقى المحسوب من أيام الحجز/الاستخدام بلا أيام تأخير.
             if ($periodRentAmountOverride !== null) {
                 $periodRent = max(0, $periodRentAmountOverride);
@@ -1019,6 +1025,7 @@ class ContractLifecycleService
                 'period_rent' => $periodRent,
                 'damage_fee' => $damageFee,
                 'final_total' => $finalInt,
+                'total_locked_at' => now(),
             ])->save();
 
             Vehicle::query()->whereKey($locked->vehicle_id)->update(['odometer' => $odometerIn]);
@@ -1085,7 +1092,7 @@ class ContractLifecycleService
                     ], $userId);
                 } elseif (! empty($balanceDueOn)) {
                     Contract::query()->whereKey($locked->id)->update([
-                        'balance_due_on' => \Carbon\Carbon::parse((string) $balanceDueOn)->toDateString(),
+                        'balance_due_on' => Carbon::parse((string) $balanceDueOn)->toDateString(),
                     ]);
                 }
             }
@@ -1111,6 +1118,13 @@ class ContractLifecycleService
                     'remaining_collected' => $remainingCollected,
                     'surplus' => $surplus,
                     'surplus_action' => $appliedSurplusAction,
+                    'manual_overrides' => array_filter([
+                        'period_rent' => $periodRentAmountOverride !== null && $periodRent !== $calculatedPeriodRent
+                            ? ['calculated' => $calculatedPeriodRent, 'applied' => $periodRent] : null,
+                        'excess_km_total' => $hasManualExcessTotal && $excessAmount !== $calculatedExcessAmount + $prepaidAmount
+                            ? ['calculated' => $calculatedExcessAmount + $prepaidAmount, 'applied' => $excessAmount] : null,
+                        'late_fee' => $lateFeeAmount > 0 ? ['calculated' => 0, 'applied' => $lateFeeAmount] : null,
+                    ]),
                 ],
             ]);
 
@@ -1177,7 +1191,13 @@ class ContractLifecycleService
                 'other_fees' => (int) $locked->other_fees,
                 'delivery_service_fee' => (int) ($locked->delivery_service_fee ?? 0),
             ]);
-            $previousExcessRevenue = (int) round($priorManualTotalFinal) === $oldFinal
+            $priorWasManualTotal = (int) round($priorManualTotalFinal) === $oldFinal;
+            if ($priorWasManualTotal && $prepaidAmount > 0 && ! $hasManualExcessTotal) {
+                throw new DomainException(
+                    'أُقفل هذا العقد بإجمالي كيلومترات زيادة يدوي — أدخل المبلغ الجديد صراحةً (excess_km_amount) حتى لا تُضاف الباقة المدفوعة مقدماً مرة ثانية.'
+                );
+            }
+            $previousExcessRevenue = $priorWasManualTotal
                 ? $oldExcessAmount
                 : $prepaidAmount + $oldExcessAmount;
             $newExcessRevenue = $hasManualExcessTotal
@@ -1247,6 +1267,7 @@ class ContractLifecycleService
                     'final_total' => $finalInt,
                     'calculated_excess_km_amount' => $calculatedExcessAmount,
                     'notes' => $data['notes'] ?? null,
+                    'ledger_after' => $this->ledgerMath->forContract($locked->fresh()),
                 ],
             ]);
 
@@ -1289,7 +1310,7 @@ class ContractLifecycleService
                 ->where('link_id', $contract->id)
                 ->where('direction', 'in')
                 ->get()
-                ->each(function (Payment $payment) use ($userId) {
+                ->each(function (Payment $payment) use ($userId, $contract) {
                     $refundRef = 'REFUND-'.$payment->id;
                     $already = Payment::query()
                         ->where('reference', $refundRef)
@@ -1307,6 +1328,21 @@ class ContractLifecycleService
                         'link_id' => $payment->link_id,
                         'notes' => 'رد عند إلغاء العقد قبل التسليم',
                     ], $userId);
+
+                    // رصيد دائن طُبِّق على العقد (مذكرة بلا نقد) يعود لرصيد العميل عند الإلغاء.
+                    if (app(PaymentMethodNormalizer::class)->canonical((string) $payment->method) === 'credit') {
+                        $this->credits->credit(
+                            Customer::query()->findOrFail($contract->customer_id),
+                            (int) $payment->amount,
+                            [
+                                'reason' => 'cancel_credit_restore',
+                                'contract_id' => $contract->id,
+                                'payment_id' => $payment->id,
+                                'notes' => 'استرجاع رصيد دائن مُطبَّق على عقد ملغي '.$contract->number,
+                            ],
+                            $userId,
+                        );
+                    }
                 });
 
             $this->notifyLifecycle(
@@ -1515,7 +1551,7 @@ class ContractLifecycleService
             ]);
 
             $extensionMoney = $extensionPayment > 0
-                ? " · محصّل {$extensionPayment}" . ($extensionRemaining > 0 ? " ومتبقٍ {$extensionRemaining}" : '')
+                ? " · محصّل {$extensionPayment}".($extensionRemaining > 0 ? " ومتبقٍ {$extensionRemaining}" : '')
                 : ($extensionRemaining > 0 ? " · لم يُحصَّل من مبلغ التمديد {$extensionRent}" : '');
             $this->notifyLifecycle(
                 'تم تمديد العقد',
@@ -1713,7 +1749,7 @@ class ContractLifecycleService
      */
     public function receiveDeposit(Contract $contract, array $data, ?int $userId = null): Deposit
     {
-        return DB::transaction(function () use ($contract, $data, $userId) {
+        return DB::transaction(function () use ($contract, $data) {
             Contract::query()->whereKey($contract->id)->lockForUpdate()->firstOrFail();
             if (Deposit::query()->where('contract_id', $contract->id)->lockForUpdate()->exists()) {
                 throw new DomainException('يوجد تأمين نقدي مسجّل لهذا العقد.');
@@ -1768,8 +1804,13 @@ class ContractLifecycleService
      */
     private function writeDepositDeduction(Deposit $deposit, array $data, int $amount, int $userId): Deposit
     {
-        $contract = Contract::query()->find($deposit->contract_id);
+        $contract = Contract::query()->whereKey($deposit->contract_id)->lockForUpdate()->first();
         if ($contract) {
+            if (! DepositCurrency::isEgyptianPound($contract->frozen_deposit_currency)) {
+                throw new DomainException(
+                    'التأمين مكتوب بعملة غير الجنيه ('.$contract->frozen_deposit_currency.') ولا يُخصم من متبقي العقد بالجنيه — حصّل المتبقي نقداً ثم رُدّ التأمين.'
+                );
+            }
             $remaining = $this->ledgerMath->remainingCollectible($contract);
             if ($amount > $remaining) {
                 throw new DomainException(

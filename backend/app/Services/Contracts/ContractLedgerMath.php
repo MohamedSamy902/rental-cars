@@ -43,6 +43,11 @@ class ContractLedgerMath
 
     public function chargeTotal(Contract $contract): int
     {
+        // إقفال مُختوم (total_locked_at): الإجمالي المخزّن نهائي حتى لو صفراً — لا يُعاد تسعيره حياً.
+        if ($contract->total_locked_at !== null && $contract->final_total !== null) {
+            return (int) $contract->final_total;
+        }
+
         $total = (int) ($contract->final_total ?? 0);
         if ($total > 0) {
             return $total;
@@ -82,6 +87,10 @@ class ContractLedgerMath
     {
         if ((string) $contract->status !== 'completed') {
             return false;
+        }
+
+        if ($contract->total_locked_at !== null) {
+            return $contract->period_rent !== null;
         }
 
         return $contract->period_rent !== null && (int) $contract->period_rent > 0;

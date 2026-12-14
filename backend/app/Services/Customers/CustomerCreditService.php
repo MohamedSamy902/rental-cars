@@ -6,13 +6,18 @@ use App\Models\AuditLog;
 use App\Models\Contract;
 use App\Models\Customer;
 use App\Models\CustomerCreditMovement;
+use App\Models\Payment;
 use App\Services\Accounting\AccountingService;
+use App\Services\Contracts\ContractLedgerMath;
 use DomainException;
 use Illuminate\Support\Facades\DB;
 
 class CustomerCreditService
 {
-    public function __construct(private readonly AccountingService $accounting) {}
+    public function __construct(
+        private readonly AccountingService $accounting,
+        private readonly ContractLedgerMath $ledgerMath,
+    ) {}
 
     /**
      * @param  array{reason: string, contract_id?: int|null, payment_id?: int|null, notes?: string|null}  $meta
@@ -100,7 +105,7 @@ class CustomerCreditService
      * Refund part or all of a customer's credit balance in cash/card/transfer.
      * Records an outbound cash payment (so daily/monthly cash & AR balance) and debits credit_balance.
      *
-     * @return array{customer: Customer, movement: CustomerCreditMovement, payment: \App\Models\Payment}
+     * @return array{customer: Customer, movement: CustomerCreditMovement, payment: Payment}
      */
     public function refund(
         Customer $customer,
@@ -123,6 +128,13 @@ class CustomerCreditService
                 $contract = Contract::query()->findOrFail($contractId);
                 if ((int) $contract->customer_id !== (int) $customer->id) {
                     throw new DomainException('العقد لا يخص هذا العميل.');
+                }
+                Contract::query()->whereKey($contract->id)->lockForUpdate()->firstOrFail();
+                $surplus = $this->ledgerMath->forContract($contract)['surplus'];
+                if ($amount > $surplus) {
+                    throw new DomainException(
+                        sprintf('الرد على هذا العقد لا يتجاوز فائض مدفوعه (%d ج.م) — للرصيد القادم من عقد آخر استخدم رد الرصيد من ملف العميل.', $surplus)
+                    );
                 }
             }
 

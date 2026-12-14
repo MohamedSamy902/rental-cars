@@ -146,7 +146,7 @@ class AccountingController extends Controller
         ]);
 
         try {
-            $payment = $this->accounting->recordPayment($data, $request->user()?->id);
+            $payment = $this->accounting->recordManualPayment($data, $request->user()?->id);
         } catch (DomainException $e) {
             return response()->json(['message' => $e->getMessage()], 422);
         }

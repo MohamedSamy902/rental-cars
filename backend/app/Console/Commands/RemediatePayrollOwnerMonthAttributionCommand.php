@@ -8,8 +8,10 @@ use App\Models\PayrollPayout;
 use App\Models\VehicleOwner;
 use App\Services\Accounting\AccountingService;
 use App\Services\Accounting\MonthSettlement;
+use App\Services\Accounting\PaymentMethodNormalizer;
 use App\Services\Fleet\VehicleOwnerService;
 use Illuminate\Console\Command;
+use Illuminate\Support\Collection;
 use Illuminate\Support\Facades\DB;
 
 /**
@@ -109,7 +111,11 @@ class RemediatePayrollOwnerMonthAttributionCommand extends Command
                 foreach ($snapshots as $snap) {
                     $created = $owners->payout($owner, [
                         'amount' => $snap['amount'],
-                        'payment_method' => $snap['payment_method'],
+                        'payment_method' => in_array(
+                            app(PaymentMethodNormalizer::class)->canonical((string) $snap['payment_method']),
+                            ['cash', 'transfer', 'card', 'wallet'],
+                            true,
+                        ) ? $snap['payment_method'] : 'cash',
                         'vehicle_id' => $snap['vehicle_id'],
                         'notes' => 'تسوية نسب شهر · '.($snap['notes'] ?? ''),
                     ], null);
@@ -124,7 +130,7 @@ class RemediatePayrollOwnerMonthAttributionCommand extends Command
     /**
      * True when current for_month chunks would differ from FIFO allocate() on earned completed months.
      *
-     * @param  \Illuminate\Support\Collection<int, OwnerPayout>  $payouts
+     * @param  Collection<int, OwnerPayout>  $payouts
      * @param  array<string, int>  $earnedByMonth
      */
     private function ownerAttributionIncoherent($payouts, array $earnedByMonth): bool

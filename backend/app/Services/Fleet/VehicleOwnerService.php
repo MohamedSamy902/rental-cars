@@ -14,6 +14,8 @@ use App\Models\Vehicle;
 use App\Models\VehicleOwner;
 use App\Services\Accounting\AccountingService;
 use App\Services\Accounting\MonthSettlement;
+use App\Services\Accounting\PaymentMethodNormalizer;
+use Carbon\CarbonImmutable;
 use DomainException;
 use Illuminate\Support\Facades\DB;
 
@@ -440,6 +442,14 @@ class VehicleOwnerService
         }
 
         $method = (string) ($data['payment_method'] ?? 'cash');
+        $methods = app(PaymentMethodNormalizer::class);
+        if (! in_array($methods->canonical($method), ['cash', 'transfer', 'card', 'wallet'], true)) {
+            throw new DomainException('طريقة صرف المالك: نقدي أو تحويل أو بطاقة أو محفظة فقط.');
+        }
+        $cashCode = $methods->cashAccountCode($method);
+        $actualPaidOn = ! empty($data['paid_on'])
+            ? CarbonImmutable::parse((string) $data['paid_on'])->toDateString()
+            : now()->toDateString();
         $extraNotes = trim((string) ($data['notes'] ?? ''));
         $this->accounting->ensureChartOfAccounts();
         $this->ensureOwnerAccounts();
@@ -447,7 +457,7 @@ class VehicleOwnerService
         $tz = config('app.timezone', 'Africa/Cairo');
         $currentYm = MonthSettlement::currentYearMonth($tz);
 
-        return DB::transaction(function () use ($owner, $amount, $method, $vehicleId, $extraNotes, $userId, $currentYm, $tz) {
+        return DB::transaction(function () use ($owner, $amount, $method, $cashCode, $actualPaidOn, $vehicleId, $extraNotes, $userId, $currentYm, $tz) {
             OwnerPayout::query()->where('owner_id', $owner->id)->lockForUpdate()->get();
 
             $openByMonth = $this->openDuesByMonth($owner);
@@ -457,7 +467,6 @@ class VehicleOwnerService
             }
 
             $expense = Account::query()->where('code', '5200')->firstOrFail();
-            $cashCode = $method === 'transfer' || $method === 'bank' ? '1100' : '1000';
             $cash = Account::query()->where('code', $cashCode)->firstOrFail();
 
             $created = [];
@@ -476,6 +485,7 @@ class VehicleOwnerService
                     'vehicle_id' => $vehicleId,
                     'amount' => $chunkAmount,
                     'paid_on' => $paidOn,
+                    'actual_paid_on' => $actualPaidOn,
                     'for_month' => $forMonth,
                     'kind' => $kind,
                     'payment_method' => $method,

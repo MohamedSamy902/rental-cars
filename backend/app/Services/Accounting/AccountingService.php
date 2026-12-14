@@ -214,6 +214,9 @@ class AccountingService
         int $dailyRate,
     ): int {
         if ((string) $contract->status === 'completed') {
+            if ($contract->total_locked_at !== null && $contract->period_rent !== null) {
+                return (int) $contract->period_rent;
+            }
             $stored = (int) ($contract->period_rent ?? 0);
             if ($stored > 0) {
                 return $stored;
@@ -357,12 +360,17 @@ class AccountingService
             $end,
             (int) $contract->frozen_daily_rate,
         );
-        if ($periodRent <= 0) {
+        $closedAtZero = (string) $contract->status === 'completed'
+            && $contract->total_locked_at !== null
+            && $contract->period_rent !== null
+            && (int) $contract->period_rent === 0;
+        if ($periodRent <= 0 && ! $closedAtZero) {
             return 0;
         }
 
         $neededByMonth = [];
-        foreach ($this->allocation->allocateRentByMonth($start, $end, $periodRent) as $slice) {
+        $slices = $periodRent > 0 ? $this->allocation->allocateRentByMonth($start, $end, $periodRent) : [];
+        foreach ($slices as $slice) {
             $key = sprintf('%04d-%02d', (int) $slice['year'], (int) $slice['month']);
             $neededByMonth[$key] = (int) $slice['amount'];
         }
@@ -815,6 +823,37 @@ class AccountingService
     }
 
     /**
+     * مسار التسجيل اليدوي من الـAPI (POST /accounting/payments): مذكرات التأمين/الرصيد الدائن
+     * لها مساراتها المخصصة، والحركات لا تُربط بعربية، ولا تاريخ تحصيل مستقبلياً.
+     *
+     * @param  array<string, mixed>  $data
+     */
+    public function recordManualPayment(array $data, ?int $userId = null): Payment
+    {
+        $canonical = $this->methods->canonical((string) ($data['method'] ?? ''));
+        if (in_array($canonical, ['credit', 'deposit'], true)) {
+            throw new DomainException('طريقتا «تأمين» و«رصيد دائن» لا تُسجَّلان كدفعة — استخدم خصم التأمين أو استخدام الرصيد من مساريهما.');
+        }
+        if (($data['link_type'] ?? null) === 'vehicle') {
+            throw new DomainException('لا تُسجَّل حركات فلوس على عربية مباشرة — اربطها بعقد أو عميل.');
+        }
+        if (isset($data['paid_at'])) {
+            $paidAt = new \DateTimeImmutable((string) $data['paid_at']);
+            if ($paidAt > now()->endOfDay()->toDateTimeImmutable()) {
+                throw new DomainException('تاريخ الحركة لا يمكن أن يكون في المستقبل.');
+            }
+            if (($data['link_type'] ?? null) === 'contract' && ! empty($data['link_id'])) {
+                $created = Contract::query()->whereKey((int) $data['link_id'])->value('created_at');
+                if ($created && $paidAt->format('Y-m-d') < \Illuminate\Support\Carbon::parse($created)->toDateString()) {
+                    throw new DomainException('تاريخ الحركة لا يمكن أن يسبق تاريخ إنشاء العقد.');
+                }
+            }
+        }
+
+        return $this->recordPayment($data, $userId);
+    }
+
+    /**
      * @param  array<string, mixed>  $data
      */
     public function recordPayment(array $data, ?int $userId = null): Payment
@@ -855,10 +894,26 @@ class AccountingService
                 throw new DomainException('الربط غير موجود.');
             }
 
+            if ($linkType === 'contract' && $linkId && $data['direction'] === 'out') {
+                $contract = Contract::query()->whereKey($linkId)->lockForUpdate()->first();
+                if (! $contract) {
+                    throw new DomainException('العقد غير موجود.');
+                }
+                $netPaid = max(0, $this->ledgerMath->forContract($contract)['paid']);
+                if ($amount > $netPaid) {
+                    throw new DomainException(
+                        sprintf('المبلغ المردود يتجاوز صافي المدفوع على العقد (%d ج.م).', $netPaid)
+                    );
+                }
+            }
+
             if ($linkType === 'contract' && $linkId && $data['direction'] === 'in') {
                 $contract = Contract::query()->whereKey($linkId)->lockForUpdate()->first();
                 if (! $contract) {
                     throw new DomainException('العقد غير موجود.');
+                }
+                if ((string) $contract->status === 'cancelled') {
+                    throw new DomainException('لا يمكن تسجيل مقبوضات على عقد ملغي.');
                 }
                 // Lock existing receipt rows so concurrent posts cannot exceed remaining.
                 Payment::query()
@@ -978,7 +1033,7 @@ class AccountingService
 
         return $this->postTransfer(
             'salary_advance_void:'.$advance->id,
-            now()->toDateString(),
+            $advance->advanced_on?->toDateString() ?? now()->toDateString(),
             'إلغاء سلفة موظف',
             $cash,
             '1600',
