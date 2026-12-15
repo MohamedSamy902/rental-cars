@@ -84,7 +84,7 @@ class UpdatePendingContractRequest extends FormRequest
             'odometer' => ['nullable', 'integer', 'min:0'],
             'accessory_ids' => ['nullable', 'array'],
             'accessory_ids.*' => ['integer', 'exists:vehicle_accessories,id'],
-            'balance_due_on' => ['nullable', 'date', 'after_or_equal:today'],
+            'balance_due_on' => ['nullable', 'date'],
         ];
     }
 
