@@ -200,6 +200,8 @@ type Dossier = {
     actual_ends_at?: string | null
     final_total?: number | null
     period_rent?: number | null
+    display_period_rent?: number | null
+    charge_total?: number | null
     frozen_daily_rate?: number | null
     frozen_agreed_deposit?: number | null
     approved_days?: number | null
@@ -672,7 +674,7 @@ export function VehicleDetailPage() {
       frozen_daily_rate: Number(c.frozen_daily_rate ?? 0),
       approved_days: c.approved_days ?? undefined,
       final_total: c.final_total ?? undefined,
-      period_rent: c.period_rent ?? undefined,
+      period_rent: c.display_period_rent ?? c.period_rent ?? undefined,
       customer: c.customer
         ? { id: c.customer.id, full_name: c.customer.full_name, phone: c.customer.phone || undefined }
         : undefined,
@@ -1223,8 +1225,8 @@ export function VehicleDetailPage() {
                 </div>
                 <p className="tabular-nums">
                   {c.frozen_daily_rate != null ? `${formatMoney(c.frozen_daily_rate)}/يوم` : null}
-                  {c.frozen_daily_rate != null && (c.final_total != null || c.period_rent != null) ? ' · ' : null}
-                  {c.final_total != null ? formatMoney(c.final_total) : (c.period_rent != null ? formatMoney(c.period_rent) : (c.frozen_daily_rate == null ? '—' : null))}
+                  {c.frozen_daily_rate != null && (c.charge_total != null || c.final_total != null || c.display_period_rent != null || c.period_rent != null) ? ' · ' : null}
+                  {c.charge_total != null ? formatMoney(c.charge_total) : (c.final_total != null ? formatMoney(c.final_total) : (c.display_period_rent != null ? formatMoney(c.display_period_rent) : (c.period_rent != null ? formatMoney(c.period_rent) : (c.frozen_daily_rate == null ? '—' : null))))}
                 </p>
                 <div className="vd-no-print">
                   <ContractActionsBar

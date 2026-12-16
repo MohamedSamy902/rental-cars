@@ -157,7 +157,7 @@ export function useContractLifecycle(onMutated?: () => void) {
       // المتبقي بعد الإجمالي النهائي (نفس معادلة الباك): إن لم يُستلم يلزم تاريخ تحصيل.
       const paid = Number(selected.ledger?.paid || 0)
       const bookedDays = Math.max(1, Math.floor(Number(selected.approved_days || selected.booked_days || 1)))
-      const frozenTotal = Math.max(0, Math.round(Number(selected.period_rent || 0))) || estimatePeriodRentWithBasis(
+      const frozenTotal = Math.max(0, Math.round(Number(selected.display_period_rent || selected.period_rent || 0))) || estimatePeriodRentWithBasis(
         bookedDays,
         selected.rent_basis === 'half_monthly' || selected.rent_basis === 'monthly'
           ? selected.rent_basis

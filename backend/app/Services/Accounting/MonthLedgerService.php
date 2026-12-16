@@ -205,11 +205,17 @@ class MonthLedgerService
         );
 
         $lock = MonthLock::query()->where(compact('year', 'month'))->first();
+        $tz = config('app.timezone', 'Africa/Cairo');
+        $ym = sprintf('%04d-%02d', $year, $month);
+        $currentYm = now($tz)->format('Y-m');
+        $isFuture = $ym > $currentYm;
 
         return [
             'year' => $year,
             'month' => $month,
             'label' => $start->translatedFormat('F Y'),
+            'is_future' => $isFuture,
+            'customers_outstanding' => $this->accounting->customersOutstandingTotal(),
             'lock' => [
                 'locked' => $lock?->isLocked() ?? false,
                 'locked_at' => $lock?->locked_at?->toIso8601String(),
@@ -222,7 +228,9 @@ class MonthLedgerService
                 'payments_in' => $paymentsInTotal,
                 'client_payouts' => $clientPayoutsTotal,
                 'net_collected' => $cash['net_collected'],
-                'uncollected' => $cash['uncollected'],
+                'month_gap' => $cash['uncollected'],
+                'uncollected' => $isFuture ? 0 : $cash['uncollected'],
+                'customers_outstanding' => $this->accounting->customersOutstandingTotal(),
                 'expenses' => $expensesTotal,
                 'payroll_paid' => $payrollTotal,
                 'owners_paid' => $ownersTotal,
