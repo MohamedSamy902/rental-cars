@@ -209,10 +209,11 @@ export function MonthLedgerPage() {
       <section className="rpm-panel">
         <div className="rpm-panel__head">
           <h3>إيرادات الإيجار</h3>
+          <p className="muted" style={{ margin: 0 }}>كل عقد مرة واحدة بصافي حصته في الشهر، بعد أي تعديل عند الاستلام أو تصحيح قيد.</p>
         </div>
         <MoneyRows rows={data.rents} empty="لا إيرادات إيجار لهذا الشهر" render={(r) => ({
           title: r.contract ? `${r.contract} · ${r.customer || ''}` : (r.narration || 'قيد إيجار'),
-          sub: `${when(r.date)} · ${r.vehicle || ''}`.trim(),
+          sub: `${when(r.date)} · ${r.vehicle || ''} · صافي الشهر`.trim(),
         })} />
       </section>
 

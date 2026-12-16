@@ -49,8 +49,11 @@ class MonthLedgerService
         $range = [$start, $end];
         $dateRange = [$start->toDateString(), $end->toDateString()];
 
-        $rents = $this->journalRows(['4000'], $dateRange);
-        $fees = $this->journalRows(array_keys(self::FEE_ACCOUNTS), $dateRange);
+        $rentLines = $this->journalRows(['4000'], $dateRange);
+        $feeLines = $this->journalRows(array_keys(self::FEE_ACCOUNTS), $dateRange);
+        // العرض صافٍ لكل عقد: سطور الزيادة والتصحيح تبقى في القيود ولا تظهر كصفوف مكررة.
+        $rents = $this->netJournalRows($rentLines, false);
+        $fees = $this->netJournalRows($feeLines, true);
 
         $expenses = Expense::query()
             ->with('vehicle:id,brand,model,plate')
@@ -185,8 +188,8 @@ class MonthLedgerService
                 'amount' => (int) $v->amount,
             ])->values();
 
-        $rentTotal = (int) $rents->sum('amount');
-        $feesTotal = (int) $fees->sum('amount');
+        $rentTotal = (int) $rentLines->sum('amount');
+        $feesTotal = (int) $feeLines->sum('amount');
         $expensesTotal = (int) $expenses->sum('amount');
         $payrollTotal = (int) $payroll->sum('amount');
         $ownersTotal = (int) $ownerPayouts->sum('amount');
@@ -306,6 +309,36 @@ class MonthLedgerService
             })
             ->filter(fn (array $row) => $row['amount'] !== 0)
             ->sortBy('date')
+            ->values();
+    }
+
+    /**
+     * صف واحد لكل عقد (ولكل نوع رسم) بصافي دائن − مدين. الصفر يختفي بعد التصحيح.
+     *
+     * @param  Collection<int, array<string, mixed>>  $rows
+     * @return Collection<int, array<string, mixed>>
+     */
+    private function netJournalRows(Collection $rows, bool $splitByAccount): Collection
+    {
+        return $rows
+            ->groupBy(function (array $row) use ($splitByAccount) {
+                $contractId = $row['contract_id'] ?? null;
+                $base = $contractId ? 'contract:'.$contractId : 'line:'.$row['id'];
+
+                return $splitByAccount ? $base.':'.($row['account_code'] ?? '') : $base;
+            })
+            ->map(function (Collection $group) {
+                $first = $group->sortBy('date')->first();
+                $first['amount'] = (int) $group->sum('amount');
+                $first['date'] = $group->max('date');
+
+                return $first;
+            })
+            ->filter(fn (array $row) => (int) $row['amount'] !== 0)
+            ->sortBy([
+                ['date', 'asc'],
+                ['contract', 'asc'],
+            ])
             ->values();
     }
 
