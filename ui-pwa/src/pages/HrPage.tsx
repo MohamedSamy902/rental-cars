@@ -97,6 +97,13 @@ function periodLabel(year: number, month: number) {
   return `${monthNames[month - 1] ?? month} ${year}`
 }
 
+function payrollMonthEnded(year: number, month: number) {
+  const today = todayCivilIso()
+  const current = `${today.slice(0, 4)}-${today.slice(5, 7)}`
+  const target = `${year}-${String(month).padStart(2, '0')}`
+  return target < current
+}
+
 const HrPageTabs = ['all', 'advances', 'payroll', 'custody'] as const
 
 export function HrPage() {
@@ -532,10 +539,13 @@ export function HrPage() {
                   )
                 })}
               </ul>
-              {p.status !== 'approved' ? (
+              {p.status !== 'approved' && payrollMonthEnded(p.year, p.month) ? (
                 <div className="rpm-card__actions">
                   <Button size="sm" onClick={() => void approve(p.id)}>اعتماد كشف الرواتب</Button>
                 </div>
+              ) : null}
+              {p.status !== 'approved' && !payrollMonthEnded(p.year, p.month) ? (
+                <p className="muted">الشهر لم ينتهِ — الاعتماد بعد انتهائه، والسلف تُسجَّل خلاله.</p>
               ) : null}
             </article>
           ))}

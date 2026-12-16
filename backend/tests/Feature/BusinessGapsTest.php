@@ -135,9 +135,10 @@ class BusinessGapsTest extends TestCase
             'vehicle_id' => $vehicle->id,
         ])->assertCreated();
 
+        $settled = now()->subMonthNoOverflow();
         $runId = $this->postJson('/api/payroll/draft', [
-            'year' => (int) now()->format('Y'),
-            'month' => (int) now()->format('n'),
+            'year' => (int) $settled->format('Y'),
+            'month' => (int) $settled->format('n'),
         ])->assertCreated()->json('data.id');
 
         $this->postJson("/api/payroll/{$runId}/approve")->assertOk()
