@@ -46,8 +46,32 @@ type ProfitCompare = {
   current_month: string
   previous_month: string
   fleet: {
-    current: { revenue: number; maintenance: number; expenses: number; operating_profit: number }
-    previous: { revenue: number; maintenance: number; expenses: number; operating_profit: number }
+    current: {
+      revenue: number
+      maintenance: number
+      expenses: number
+      expenses_unallocated?: number
+      operating_profit: number
+      owners_paid?: number
+      payroll_paid?: number
+      salary_advances?: number
+      cash_net?: number
+      month_card_net?: number | null
+      cash_net_vs_month_card?: number | null
+    }
+    previous: {
+      revenue: number
+      maintenance: number
+      expenses: number
+      expenses_unallocated?: number
+      operating_profit: number
+      owners_paid?: number
+      payroll_paid?: number
+      salary_advances?: number
+      cash_net?: number
+      month_card_net?: number | null
+      cash_net_vs_month_card?: number | null
+    }
     delta: number
     delta_pct: number
   }
@@ -569,8 +593,21 @@ function ProfitPanel({ data }: { data: ProfitCompare }) {
           { id: 'prev', label: 'الشهر السابق', value: data.fleet.previous.operating_profit, format: 'money' },
           { id: 'delta', label: 'الفرق', value: data.fleet.delta, format: 'money', tone: data.fleet.delta >= 0 ? 'info' : 'warning' },
           { id: 'pct', label: 'نسبة التغيّر %', value: data.fleet.delta_pct, tone: data.fleet.delta_pct >= 0 ? 'success' : 'danger' },
+          { id: 'owners', label: 'صرف الملاك', value: data.fleet.current.owners_paid ?? 0, format: 'money', tone: 'warning' },
+          { id: 'payroll', label: 'رواتب مصروفة', value: data.fleet.current.payroll_paid ?? 0, format: 'money', tone: 'warning' },
+          { id: 'adv', label: 'سلف رواتب', value: data.fleet.current.salary_advances ?? 0, format: 'money', tone: 'warning' },
+          { id: 'unalloc', label: 'مصروف غير مربوط بعربية', value: data.fleet.current.expenses_unallocated ?? 0, format: 'money', tone: 'warning' },
+          { id: 'cash', label: 'صافٍ نقدي بعد الملاك والرواتب', value: data.fleet.current.cash_net ?? 0, format: 'money', tone: (data.fleet.current.cash_net ?? 0) >= 0 ? 'success' : 'danger' },
         ]}
       />
+      {data.fleet.current.cash_net_vs_month_card != null && data.fleet.current.cash_net_vs_month_card !== 0 ? (
+        <p className="muted">
+          فرق الصافي النقدي عن بطاقة الشهر: {formatMoney(data.fleet.current.cash_net_vs_month_card)}
+          {' '}— ربح التقارير على المستلم يستبعد مرايا صيانة أوامر الشغل، وبطاقة الشهر تخصم صفوف المصروف كما سُجّلت.
+        </p>
+      ) : (
+        <p className="muted">الصافي النقدي يطابق بطاقة الشهر عندما تتساوى معادلتا المصروف لهذا الشهر.</p>
+      )}
       <section className="rpm-panel">
         <div className="rpm-panel__head"><h3>حسب العربية</h3></div>
         <div className="rpm-card-list" style={{ marginBlockStart: '12px' }}>

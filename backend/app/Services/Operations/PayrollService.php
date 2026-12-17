@@ -26,11 +26,36 @@ class PayrollService
 
     public function draft(int $year, int $month, ?int $userId = null, ?string $notes = null): PayrollRun
     {
-        $this->assertMonthEnded($year, $month);
-
         if (PayrollRun::query()->where(compact('year', 'month'))->where('status', 'approved')->exists()) {
             throw new DomainException('كشف رواتب هذا الشهر معتمد مسبقاً.');
         }
+
+        return $this->writeDraft($year, $month, $userId, $notes);
+    }
+
+    /**
+     * إعادة مسير غير مصروف إلى مسودة واستكمال الموظفين النشطين — بلا صرف وبلا قيد راتب.
+     */
+    public function reopenUnpaidToDraft(int $year, int $month, ?int $userId = null, ?string $notes = null): PayrollRun
+    {
+        $run = PayrollRun::query()->with('lines')->where(compact('year', 'month'))->first();
+        if ($run) {
+            $paid = (int) $run->lines->sum('paid_amount');
+            if ($paid > 0) {
+                throw new DomainException('المسير عليه صرف — لا يُعاد إلى مسودة.');
+            }
+            $run->fill([
+                'status' => 'draft',
+                'approved_by' => null,
+                'approved_at' => null,
+            ])->save();
+        }
+
+        return $this->writeDraft($year, $month, $userId, $notes);
+    }
+
+    private function writeDraft(int $year, int $month, ?int $userId, ?string $notes): PayrollRun
+    {
 
         return DB::transaction(function () use ($year, $month, $userId, $notes) {
             $run = PayrollRun::query()->updateOrCreate(

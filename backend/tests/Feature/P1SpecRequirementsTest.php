@@ -25,6 +25,7 @@ use App\Services\Fleet\VehicleAssetService;
 use App\Services\Fleet\VehicleRecommendationService;
 use App\Services\Operations\EmployeeAssignmentService;
 use App\Support\PermissionCatalog;
+use Carbon\Carbon;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Laravel\Sanctum\Sanctum;
 use Tests\TestCase;
@@ -175,6 +176,7 @@ class P1SpecRequirementsTest extends TestCase
 
         $runId = (int) \App\Models\PayrollRun::query()->value('id');
         $lineId = (int) \App\Models\PayrollLine::query()->value('id');
+        Carbon::setTestNow(now()->copy()->addMonth()->startOfMonth()->addDay());
         $this->postJson("/api/payroll/{$runId}/approve")->assertOk();
 
         $this->postJson("/api/payroll/lines/{$lineId}/payout", [

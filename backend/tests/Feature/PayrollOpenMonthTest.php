@@ -40,28 +40,14 @@ class PayrollOpenMonthTest extends TestCase
         ]);
     }
 
-    public function test_current_month_payroll_cannot_be_drafted_or_approved(): void
+    public function test_current_month_payroll_can_be_drafted_but_not_approved(): void
     {
-        $this->postJson('/api/payroll/draft', ['year' => 2026, 'month' => 12])
-            ->assertStatus(422)
-            ->assertJsonPath('message', 'كشف رواتب الشهر يُعدّ ويُعتمد بعد انتهاء الشهر — في بداية الشهر التالي.');
+        $runId = $this->postJson('/api/payroll/draft', ['year' => 2026, 'month' => 12])
+            ->assertCreated()
+            ->json('data.id');
 
-        $run = PayrollRun::query()->create([
-            'year' => 2026,
-            'month' => 12,
-            'status' => 'draft',
-            'total_amount' => 8000,
-        ]);
-        $run->lines()->create([
-            'employee_id' => $this->employee->id,
-            'base_salary' => 8000,
-            'allowances' => 0,
-            'deductions' => 0,
-            'net_amount' => 8000,
-        ]);
-
-        $this->postJson("/api/payroll/{$run->id}/approve")->assertStatus(422);
-        $this->assertSame('draft', $run->fresh()->status);
+        $this->postJson("/api/payroll/{$runId}/approve")->assertStatus(422);
+        $this->assertSame('draft', PayrollRun::query()->find($runId)?->status);
     }
 
     public function test_advance_in_open_month_is_accepted_even_if_that_month_was_approved_early(): void

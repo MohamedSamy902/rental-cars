@@ -33,6 +33,8 @@ type MonthRow = {
   client_payouts?: number
   net_collected?: number
   uncollected?: number
+  month_gap?: number
+  is_future?: boolean
   expenses?: number
   payroll_paid?: number
   owners_paid?: number
@@ -73,7 +75,7 @@ export function AccountsPage() {
   const [months, setMonths] = useState<MonthRow[]>([])
   const [accounts, setAccounts] = useState<Account[]>([])
   const [payments, setPayments] = useState<Payment[]>([])
-  const [totals, setTotals] = useState({ payments_in: 0, payments_out: 0 })
+  const [totals, setTotals] = useState({ payments_in: 0, payments_out: 0, customers_outstanding: 0 })
   const [cashDate, setCashDate] = useState(todayCivilIso())
   const [daily, setDaily] = useState<DailyCash | null>(null)
   const [dailyLoading, setDailyLoading] = useState(true)
@@ -104,10 +106,14 @@ export function AccountsPage() {
     setLoading(true)
     setError('')
     try {
-      const overview = await api<{ data: { months: MonthRow[]; accounts: Account[]; payments_in: number; payments_out?: number } }>('/accounting/overview')
+      const overview = await api<{ data: { months: MonthRow[]; accounts: Account[]; payments_in: number; payments_out?: number; customers_outstanding?: number } }>('/accounting/overview')
       setMonths(overview.data.months)
       setAccounts(overview.data.accounts)
-      setTotals({ payments_in: overview.data.payments_in, payments_out: overview.data.payments_out ?? 0 })
+      setTotals({
+        payments_in: overview.data.payments_in,
+        payments_out: overview.data.payments_out ?? 0,
+        customers_outstanding: overview.data.customers_outstanding ?? 0,
+      })
       setAccountsPage(1)
       await loadPayments(1)
     } catch (e) {
@@ -155,6 +161,7 @@ export function AccountsPage() {
         label="ملخص الحسابات"
         items={[
           { id: 'in', label: 'مقبوضات', value: totals.payments_in ?? 0, format: 'money', tone: 'success', icon: <IconCash size={16} /> },
+          { id: 'owed', label: 'متبقي على العملاء الآن', value: totals.customers_outstanding ?? 0, format: 'money', tone: 'warning', icon: <IconWallet size={16} /> },
           ...((totals.payments_out ?? 0) > 0
             ? [{ id: 'out', label: 'مردودات عملاء', value: totals.payments_out ?? 0, format: 'money' as const, tone: 'warning' as const, icon: <IconWallet size={16} /> }]
             : []),
@@ -263,7 +270,8 @@ export function AccountsPage() {
               const incomeTotal = m.rent_revenue + fees
               const collected = m.payments_in ?? 0
               const netCollected = m.net_collected ?? (collected - clientPayouts)
-              const uncollected = m.uncollected ?? Math.max(0, incomeTotal - netCollected)
+              const monthGap = m.month_gap ?? m.uncollected ?? Math.max(0, incomeTotal - netCollected)
+              const futureMonth = Boolean(m.is_future)
               const outflowTotal = expenses + payroll + owners + advances
               const net = m.net_operating ?? (netCollected - outflowTotal)
               return (
@@ -296,8 +304,8 @@ export function AccountsPage() {
                     </div>
                   ) : null}
                   <div className="ac-month__metric--warn">
-                    <dt>متأخر</dt>
-                    <dd className="tabular-nums">{formatMoney(uncollected)}</dd>
+                    <dt>{futureMonth ? 'فرق الشهر (لم يبدأ)' : 'فرق الشهر'}</dt>
+                    <dd className="tabular-nums">{formatMoney(futureMonth ? 0 : monthGap)}</dd>
                   </div>
                   <div>
                     <dt>مصروفات تشغيل</dt>
@@ -333,8 +341,8 @@ export function AccountsPage() {
                   </div>
                 </dl>
                 <p className="ac-month__formula muted">
-                  صافي نقدي = (استلمته فعلاً − مردودات عملاء) − (تشغيل + ملاك + رواتب + سلف) · المتأخر = المستحق − صافي التحصيل ·
-                  المتأخر لا يُخصم من الصافي · التأمين خارج المعادلة · صرف الملاك والسلف يخفضان الصافي مباشرة
+                  صافي نقدي = (استلمته فعلاً − مردودات عملاء) − (تشغيل + ملاك + رواتب + سلف) · فرق الشهر = المستحق − صافي التحصيل ·
+                  فرق الشهر ليس المتبقي الحالي على العملاء · الشهور المستقبلية لا تُوسم ديناً · إن قُبض لاحقاً يبقى الفرق تاريخياً · التأمين خارج المعادلة · صرف الملاك والسلف يخفضان الصافي مباشرة
                 </p>
                 <div className="ac-month__actions">
                   <Button size="sm" variant="primary" onClick={() => navigate(`/accounts/months/${monthKey(m)}`)}>

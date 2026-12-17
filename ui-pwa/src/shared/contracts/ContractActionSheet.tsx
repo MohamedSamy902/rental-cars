@@ -74,6 +74,7 @@ export function ContractActionSheet({ action, selected, vehicles, saving, form, 
     ? Math.max(
         0,
         selected.final_total
+          ?? selected.display_period_rent
           ?? selected.period_rent
           ?? (selected.frozen_daily_rate || 0) * Math.max(1, selected.approved_days || 1),
       )

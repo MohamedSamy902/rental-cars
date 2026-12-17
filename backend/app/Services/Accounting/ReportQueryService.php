@@ -238,7 +238,7 @@ class ReportQueryService
                 'planned_ends_at' => $c->planned_ends_at?->toDateString(),
                 'actual_ends_at' => $c->actual_ends_at?->toDateString(),
                 'final_total' => (int) ($c->final_total ?: 0),
-                'period_rent' => (int) ($c->period_rent ?: 0),
+                'period_rent' => $this->ledgerMath->displayPeriodRent($c),
                 'total' => $total,
                 'paid' => $netPaid,
                 'remaining' => $ledger['balance'],

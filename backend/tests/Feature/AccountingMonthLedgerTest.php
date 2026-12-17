@@ -2,14 +2,17 @@
 
 namespace Tests\Feature;
 
+use App\Models\Contract;
 use App\Models\Customer;
 use App\Models\Role;
 use App\Models\TenantSetting;
 use App\Models\User;
 use App\Models\Vehicle;
 use App\Services\Accounting\AccountingService;
+use App\Services\Contracts\ContractLedgerMath;
 use App\Support\PermissionCatalog;
 use Illuminate\Foundation\Testing\RefreshDatabase;
+use Illuminate\Support\Carbon;
 use Laravel\Sanctum\Sanctum;
 use Tests\TestCase;
 
@@ -115,5 +118,103 @@ class AccountingMonthLedgerTest extends TestCase
     public function test_invalid_month_is_rejected(): void
     {
         $this->getJson('/api/accounting/months/2026/13')->assertStatus(422);
+    }
+
+    public function test_month_ledger_shows_one_net_rent_row_after_top_up_and_reversal(): void
+    {
+        Carbon::setTestNow('2026-12-02 10:00:00');
+        $customer = Customer::query()->create([
+            'full_name' => 'عميل الصافي', 'phone' => '01000000021', 'birth_date' => '1990-01-01',
+            'license_number' => 'L-21', 'license_expires_on' => now()->addYear()->toDateString(), 'status' => 'active',
+        ]);
+        $vehicle = Vehicle::query()->create([
+            'code' => 'M-21', 'plate' => 'NET 21', 'brand' => 'كيا', 'model' => 'سبورتاج', 'year' => 2024,
+            'category' => 'اقتصادي', 'fuel_type' => 'بنزين', 'odometer' => 1000, 'daily_rate' => 1000,
+            'default_deposit' => 0, 'is_active' => true,
+        ]);
+        $id = $this->postJson('/api/contracts', [
+            'payment_amount' => 1000,
+            'payment_method' => 'cash',
+            'customer_id' => $customer->id,
+            'vehicle_id' => $vehicle->id,
+            'starts_at' => '2026-12-02',
+            'duration_days' => 2,
+            'daily_rate' => 1000,
+            'deposit_amount' => 0,
+        ])->assertCreated()->json('data.id');
+        $this->postJson("/api/contracts/{$id}/approve")->assertOk();
+        $this->postJson("/api/contracts/{$id}/handover", ['odometer_out' => 1000])->assertOk();
+
+        $contract = Contract::query()->findOrFail($id);
+        $accounting = app(AccountingService::class);
+        $recognized = $accounting->rentRecognizedNet($id, 2026, 12);
+        $this->assertGreaterThan(0, $recognized);
+        $accounting->postRentRecognition($contract, 2026, 12, $recognized + 800);
+        $accounting->postRentRecognition($contract->fresh(), 2026, 12, $recognized);
+
+        $ledger = $this->getJson('/api/accounting/months/2026/12')->assertOk()->json('data');
+        $rows = collect($ledger['rents'])->where('contract_id', $id)->values();
+        $this->assertCount(1, $rows);
+        $this->assertSame($recognized, (int) $rows[0]['amount']);
+        $this->assertGreaterThan(0, (int) $rows[0]['amount']);
+        $this->assertSame(
+            (int) collect($ledger['rents'])->sum('amount'),
+            (int) $ledger['summary']['rent_revenue'],
+        );
+        Carbon::setTestNow();
+    }
+
+    public function test_return_override_becomes_the_amount_used_for_balance_and_month_rent(): void
+    {
+        Carbon::setTestNow('2026-12-01 09:00:00');
+        $customer = Customer::query()->create([
+            'full_name' => 'عميل التعديل', 'phone' => '01000000022', 'birth_date' => '1990-01-01',
+            'license_number' => 'L-22', 'license_expires_on' => now()->addYear()->toDateString(), 'status' => 'active',
+        ]);
+        $vehicle = Vehicle::query()->create([
+            'code' => 'M-22', 'plate' => 'NET 22', 'brand' => 'تويوتا', 'model' => 'كورولا', 'year' => 2023,
+            'category' => 'اقتصادي', 'fuel_type' => 'بنزين', 'odometer' => 2000, 'daily_rate' => 2500,
+            'default_deposit' => 0, 'is_active' => true,
+        ]);
+        $id = $this->postJson('/api/contracts', [
+            'payment_amount' => 20000,
+            'payment_method' => 'cash',
+            'customer_id' => $customer->id,
+            'vehicle_id' => $vehicle->id,
+            'starts_at' => '2026-12-01',
+            'duration_days' => 8,
+            'daily_rate' => 2500,
+            'deposit_amount' => 0,
+        ])->assertCreated()->json('data.id');
+        $this->postJson("/api/contracts/{$id}/approve")->assertOk();
+        Carbon::setTestNow('2026-12-01 10:00:00');
+        $this->postJson("/api/contracts/{$id}/handover", ['odometer_out' => 2000])->assertOk();
+
+        Carbon::setTestNow('2026-12-09 10:00:00');
+        $this->postJson("/api/contracts/{$id}/return", [
+            'odometer_in' => 2400,
+            'period_rent_amount' => 15000,
+            'late_fee_amount' => 0,
+            'excess_km_amount' => 0,
+            'surplus_action' => 'credit',
+        ])->assertOk();
+
+        $contract = Contract::query()->findOrFail($id);
+        $this->assertSame(15000, (int) $contract->period_rent);
+        $this->assertSame(15000, (int) $contract->final_total);
+        $this->assertSame(15000, app(ContractLedgerMath::class)->displayPeriodRent($contract));
+        $this->assertSame(15000, app(AccountingService::class)->rentRecognizedNet($id, 2026, 12));
+        $this->assertSame(0, app(ContractLedgerMath::class)->forContract($contract)['balance']);
+
+        $ledger = $this->getJson('/api/accounting/months/2026/12')->assertOk()->json('data');
+        $rows = collect($ledger['rents'])->where('contract_id', $id)->values();
+        $this->assertCount(1, $rows);
+        $this->assertSame(15000, (int) $rows[0]['amount']);
+
+        $this->getJson("/api/contracts/{$id}")
+            ->assertOk()
+            ->assertJsonPath('data.display_period_rent', 15000)
+            ->assertJsonPath('data.ledger.contract_total', 15000);
+        Carbon::setTestNow();
     }
 }

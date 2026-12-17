@@ -3,13 +3,19 @@
 namespace App\Services\Accounting;
 
 use App\Models\Expense;
+use App\Models\OwnerPayout;
+use App\Models\PayrollPayout;
+use App\Models\SalaryAdvance;
 use App\Models\Vehicle;
 use App\Models\WorkOrder;
 use Carbon\Carbon;
 
 class ProfitabilityService
 {
-    public function __construct(private readonly VehicleReceiptsService $receipts) {}
+    public function __construct(
+        private readonly VehicleReceiptsService $receipts,
+        private readonly AccountingService $accounting,
+    ) {}
 
     /**
      * ربحية التشغيل = **المستلم فعلاً** من العملاء − صيانة − مصروفات السيارة (غير المستلم لا يدخل الربح)
@@ -19,12 +25,12 @@ class ProfitabilityService
     /**
      * @param  \Illuminate\Support\Collection<int, Vehicle>|null  $activeVehicles
      */
-    public function monthOverMonth(?Carbon $anchor = null, $activeVehicles = null): array
+    public function monthOverMonth(?Carbon $anchor = null, $activeVehicles = null, bool $withCashBridge = true): array
     {
         $anchor = ($anchor ?? now())->copy()->startOfMonth();
         $activeVehicles = $activeVehicles ?? Vehicle::query()->where('is_active', true)->get(['id', 'brand', 'model', 'plate']);
-        $current = $this->monthSnapshot($anchor, $activeVehicles);
-        $previous = $this->monthSnapshot($anchor->copy()->subMonth(), $activeVehicles);
+        $current = $this->monthSnapshot($anchor, $activeVehicles, $withCashBridge);
+        $previous = $this->monthSnapshot($anchor->copy()->subMonth(), $activeVehicles, $withCashBridge);
 
         $delta = $current['operating_profit'] - $previous['operating_profit'];
         $deltaPct = $previous['operating_profit'] == 0
@@ -58,18 +64,8 @@ class ProfitabilityService
             'current_month' => $current['label'],
             'previous_month' => $previous['label'],
             'fleet' => [
-                'current' => [
-                    'revenue' => $current['revenue'],
-                    'maintenance' => $current['maintenance'],
-                    'expenses' => $current['expenses'],
-                    'operating_profit' => $current['operating_profit'],
-                ],
-                'previous' => [
-                    'revenue' => $previous['revenue'],
-                    'maintenance' => $previous['maintenance'],
-                    'expenses' => $previous['expenses'],
-                    'operating_profit' => $previous['operating_profit'],
-                ],
+                'current' => $this->fleetCashView($current),
+                'previous' => $this->fleetCashView($previous),
                 'delta' => $delta,
                 'delta_pct' => $deltaPct,
             ],
@@ -81,17 +77,16 @@ class ProfitabilityService
      * @param  \Illuminate\Support\Collection<int, Vehicle>|null  $activeVehicles
      * @return array{label:string,revenue:int,maintenance:int,expenses:int,operating_profit:int,vehicles:array<int,array<string,mixed>>}
      */
-    public function monthSnapshot(Carbon $monthStart, $activeVehicles = null): array
+    public function monthSnapshot(Carbon $monthStart, $activeVehicles = null, bool $withCashBridge = true): array
     {
         // BE-8: استخدم الملخص المشتق إن وُجد (يُبطل عند الكتابة · يُعاد بناؤه عبر Cron/أمر).
+        $snap = null;
         if ((bool) config('rpm.use_profit_month_summaries', true)) {
-            $fromSnap = app(ProfitabilitySnapshotService::class)->tryMonthSnapshot($monthStart);
-            if ($fromSnap !== null) {
-                return $fromSnap;
-            }
+            $snap = app(ProfitabilitySnapshotService::class)->tryMonthSnapshot($monthStart);
         }
+        $snap ??= $this->computeMonthSnapshotLive($monthStart, $activeVehicles);
 
-        return $this->computeMonthSnapshotLive($monthStart, $activeVehicles);
+        return $withCashBridge ? $this->withCashBridge($snap, $monthStart) : $snap;
     }
 
     /**
@@ -141,15 +136,23 @@ class ProfitabilityService
 
         $expenseRows = Expense::query()
             ->whereBetween('spent_on', [$from->toDateString(), $to->toDateString()])
-            ->get(['vehicle_id', 'amount']);
-        $expenses = (int) $expenseRows->sum(fn ($e) => (int) $e->amount);
+            ->get(['vehicle_id', 'amount', 'category', 'work_order_id']);
+        $expenses = 0;
+        $unallocated = 0;
         $expensesByVehicle = [];
         foreach ($expenseRows as $e) {
+            // مصروف صيانة مربوط بأمر شغل يُحسب مرة عبر تكلفة الأمر.
+            if ((string) $e->category === 'صيانة' && $e->work_order_id) {
+                continue;
+            }
+            $amount = (int) $e->amount;
+            $expenses += $amount;
             if ($e->vehicle_id === null) {
+                $unallocated += $amount;
                 continue;
             }
             $vid = (int) $e->vehicle_id;
-            $expensesByVehicle[$vid] = ($expensesByVehicle[$vid] ?? 0) + (int) $e->amount;
+            $expensesByVehicle[$vid] = ($expensesByVehicle[$vid] ?? 0) + $amount;
         }
 
         $fleetVehicles = $activeVehicles ?? Vehicle::query()->where('is_active', true)->get(['id', 'brand', 'model', 'plate']);
@@ -191,8 +194,82 @@ class ProfitabilityService
             'revenue' => $revenue,
             'maintenance' => $maintenance,
             'expenses' => $expenses,
+            'expenses_unallocated' => $unallocated,
             'operating_profit' => $revenue - $maintenance - $expenses,
             'vehicles' => $vehicles,
+        ];
+    }
+
+    /**
+     * @param  array<string, mixed>  $snap
+     * @return array<string, mixed>
+     */
+    private function withCashBridge(array $snap, Carbon $monthStart): array
+    {
+        $from = $monthStart->copy()->startOfMonth()->toDateString();
+        $to = $monthStart->copy()->endOfMonth()->toDateString();
+        $ym = $monthStart->format('Y-m');
+
+        if (! array_key_exists('expenses_unallocated', $snap)) {
+            $unallocated = 0;
+            $vehicleExpenses = 0;
+            foreach (
+                Expense::query()
+                    ->whereBetween('spent_on', [$from, $to])
+                    ->get(['vehicle_id', 'amount', 'category', 'work_order_id']) as $e
+            ) {
+                if ((string) $e->category === 'صيانة' && $e->work_order_id) {
+                    continue;
+                }
+                if ($e->vehicle_id === null) {
+                    $unallocated += (int) $e->amount;
+                } else {
+                    $vehicleExpenses += (int) $e->amount;
+                }
+            }
+            $snap['expenses_unallocated'] = $unallocated;
+            $snap['expenses'] = $vehicleExpenses + $unallocated;
+            $snap['operating_profit'] = (int) $snap['revenue'] - (int) $snap['maintenance'] - (int) $snap['expenses'];
+        }
+
+        $owners = (int) OwnerPayout::query()->where('for_month', $ym)->sum('amount');
+        $payroll = (int) PayrollPayout::query()->where('for_month', $ym)->sum('amount');
+        $advances = (int) SalaryAdvance::query()->whereBetween('advanced_on', [$from, $to])->sum('amount');
+        $cashNet = (int) $snap['operating_profit'] - $owners - $payroll - $advances;
+
+        $monthCardNet = $this->accounting->monthCardNetOperating(
+            (int) $monthStart->format('Y'),
+            (int) $monthStart->format('n'),
+        );
+
+        $snap['owners_paid'] = $owners;
+        $snap['payroll_paid'] = $payroll;
+        $snap['salary_advances'] = $advances;
+        $snap['cash_net'] = $cashNet;
+        $snap['month_card_net'] = $monthCardNet;
+        $snap['cash_net_vs_month_card'] = $monthCardNet === null ? null : $cashNet - $monthCardNet;
+
+        return $snap;
+    }
+
+    /**
+     * @param  array<string, mixed>  $snap
+     * @return array<string, mixed>
+     */
+    private function fleetCashView(array $snap): array
+    {
+        return [
+            'revenue' => (int) $snap['revenue'],
+            'maintenance' => (int) $snap['maintenance'],
+            'expenses' => (int) $snap['expenses'],
+            'expenses_unallocated' => (int) ($snap['expenses_unallocated'] ?? 0),
+            'operating_profit' => (int) $snap['operating_profit'],
+            'owners_paid' => (int) ($snap['owners_paid'] ?? 0),
+            'payroll_paid' => (int) ($snap['payroll_paid'] ?? 0),
+            'salary_advances' => (int) ($snap['salary_advances'] ?? 0),
+            'cash_net' => (int) ($snap['cash_net'] ?? 0),
+            'month_card_net' => $snap['month_card_net'] ?? null,
+            'cash_net_vs_month_card' => $snap['cash_net_vs_month_card'] ?? null,
         ];
     }
 

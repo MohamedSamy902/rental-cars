@@ -202,6 +202,7 @@ class ContractDossierService
             'return_km_basis' => $this->returnKmBasis($contract),
             'credit_movements' => $creditMovementsPayload,
             'settlement' => $settlement,
+            'display_period_rent' => $this->ledgerMath->displayPeriodRent($contract),
             'ledger' => [
                 'contract_total' => $total,
                 'paid' => $in,

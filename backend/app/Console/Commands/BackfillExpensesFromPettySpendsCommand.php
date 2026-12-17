@@ -5,6 +5,7 @@ namespace App\Console\Commands;
 use App\Models\PettyCashAccount;
 use App\Models\PettyCashMovement;
 use App\Services\Operations\ExpenseService;
+use App\Services\Operations\PettyExpenseMirrorDeduper;
 use Illuminate\Console\Command;
 use Illuminate\Support\Facades\DB;
 
@@ -24,7 +25,7 @@ class BackfillExpensesFromPettySpendsCommand extends Command
 
     protected $description = 'مرآة حركات صرف العهدة اليتيمة كصفوف مصروفات ظاهرة في /expenses';
 
-    public function handle(ExpenseService $expenses): int
+    public function handle(ExpenseService $expenses, PettyExpenseMirrorDeduper $deduper): int
     {
         $apply = (bool) $this->option('apply');
         $dryRun = (bool) $this->option('dry-run') || ! $apply;
@@ -73,7 +74,7 @@ class BackfillExpensesFromPettySpendsCommand extends Command
         }
 
         $created = 0;
-        DB::transaction(function () use ($orphans, $expenses, &$created) {
+        DB::transaction(function () use ($orphans, $expenses, $deduper, &$created) {
             foreach ($orphans as $m) {
                 $employeeId = (int) ($m->account?->employee_id
                     ?? PettyCashAccount::query()->whereKey($m->petty_cash_account_id)->value('employee_id'));
@@ -84,6 +85,21 @@ class BackfillExpensesFromPettySpendsCommand extends Command
                 }
 
                 $source = (string) ($m->source_type ?: '');
+                $existingTitle = trim((string) ($m->notes ?? ''));
+                if (str_starts_with($existingTitle, 'مصروف: ')) {
+                    $existingTitle = trim(mb_substr($existingTitle, mb_strlen('مصروف: ')));
+                }
+                $spentOn = $m->moved_on?->toDateString() ?? now()->toDateString();
+                $original = $existingTitle !== ''
+                    ? $deduper->findUnlinkedOriginal($employeeId, (int) $m->amount, $spentOn, $existingTitle)
+                    : null;
+                if ($original) {
+                    $m->expense_id = $original->id;
+                    $m->save();
+
+                    continue;
+                }
+
                 $category = match ($source) {
                     'work_order' => 'صيانة',
                     'inventory_batch' => 'مخزون',

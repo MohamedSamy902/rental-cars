@@ -33,10 +33,14 @@ type PrintContract = Record<string, unknown> & {
   planned_ends_at: string
   actual_ends_at?: string | null
   frozen_daily_rate: number
+  frozen_monthly_rate?: number | null
+  frozen_half_monthly_rate?: number | null
+  rent_basis?: string | null
   frozen_agreed_deposit?: number
   frozen_deposit_currency?: string | null
   approved_days?: number | null
   period_rent?: number | null
+  display_period_rent?: number | null
   excess_km?: number | null
   excess_km_amount?: number | null
   damage_fee?: number | null

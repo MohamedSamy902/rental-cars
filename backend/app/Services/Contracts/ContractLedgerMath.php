@@ -11,6 +11,10 @@ use App\Models\TenantSetting;
  */
 class ContractLedgerMath
 {
+    private ?array $operational = null;
+
+    private bool $operationalLoaded = false;
+
     public function __construct(private readonly ContractPricingService $pricing) {}
 
     /**
@@ -94,7 +98,7 @@ class ContractLedgerMath
     {
         $days = max(0, (int) ($contract->approved_days ?? 0));
         if ($days <= 0 && $contract->starts_at && $contract->planned_ends_at) {
-            $ops = TenantSetting::query()->first()?->operational ?? [];
+            $ops = $this->operationalSettings();
             $threshold = (int) ($ops['rental_fraction_extra_day_hours'] ?? 0);
             $days = $this->pricing->countRentalDays(
                 $contract->starts_at,
@@ -117,5 +121,99 @@ class ContractLedgerMath
     public function remainingCollectible(Contract $contract): int
     {
         return $this->forContract($contract)['balance'];
+    }
+
+    /**
+     * إيجار المدة المعروض: المخزّن بعد الإقفال فقط، والحيّ قبل ذلك.
+     */
+    public function displayPeriodRent(Contract $contract): int
+    {
+        if ($this->trustStoredPeriodRent($contract)) {
+            return (int) $contract->period_rent;
+        }
+
+        return $this->livePeriodRent($contract);
+    }
+
+    /**
+     * عقود عليها متبقٍ حسب الدفتر الحي — لا يعتمد period_rent المخزّن على العقود المفتوحة.
+     *
+     * @param  \Illuminate\Database\Eloquent\Builder<\App\Models\Contract>|null  $query
+     * @return list<int>
+     */
+    public function outstandingContractIds($query = null): array
+    {
+        $base = $query ? clone $query : Contract::query();
+        $contracts = $base
+            ->whereIn('status', ['pending', 'approved', 'active', 'completed'])
+            ->get();
+
+        if ($contracts->isEmpty()) {
+            return [];
+        }
+
+        $nets = $this->paymentNetsFor($contracts->pluck('id')->all());
+        $ids = [];
+        foreach ($contracts as $contract) {
+            $paid = (int) ($nets[(int) $contract->id] ?? 0);
+            if ($this->chargeTotal($contract) > $paid) {
+                $ids[] = (int) $contract->id;
+            }
+        }
+
+        return $ids;
+    }
+
+    /** مجموع المتبقي على العملاء من دفتر العقود (نشط + مكتمل + معلّق/معتمد). */
+    public function customersOutstandingTotal(): int
+    {
+        $contracts = Contract::query()
+            ->whereIn('status', ['pending', 'approved', 'active', 'completed'])
+            ->get();
+        if ($contracts->isEmpty()) {
+            return 0;
+        }
+
+        $nets = $this->paymentNetsFor($contracts->pluck('id')->all());
+        $total = 0;
+        foreach ($contracts as $contract) {
+            $paid = (int) ($nets[(int) $contract->id] ?? 0);
+            $total += max(0, $this->chargeTotal($contract) - $paid);
+        }
+
+        return $total;
+    }
+
+    /**
+     * @return array<string, mixed>
+     */
+    private function operationalSettings(): array
+    {
+        if (! $this->operationalLoaded) {
+            $this->operational = TenantSetting::query()->first()?->operational ?? [];
+            $this->operationalLoaded = true;
+        }
+
+        return is_array($this->operational) ? $this->operational : [];
+    }
+
+    /**
+     * @param  list<int|string>  $contractIds
+     * @return array<int, int>
+     */
+    public function paymentNetsFor(array $contractIds): array
+    {
+        if ($contractIds === []) {
+            return [];
+        }
+
+        return Payment::query()
+            ->where('link_type', 'contract')
+            ->whereIn('link_id', $contractIds)
+            ->groupBy('link_id')
+            ->selectRaw("link_id, SUM(CASE WHEN direction = 'in' THEN amount ELSE -amount END) as net")
+            ->pluck('net', 'link_id')
+            ->mapWithKeys(fn ($net, $id) => [(int) $id => (int) $net])
+            ->all();
     }
 }

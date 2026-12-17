@@ -89,6 +89,11 @@ echo "==> تصحيح رسوم/أيام التأخير التلقائية (إن �
 "$PHP_BIN" artisan contracts:correct-auto-late-closes --apply --force --surplus=credit \
   2>/dev/null || echo "تنبيه: contracts:correct-auto-late-closes تُخطّي أو غير متاح بعد"
 
+# مرآة مكررة فوق مصروف أصلي: أعد ربط حركة العهدة واحذف المرآة ناعماً — بلا قيد ولا خصم جديد (ك٫١).
+echo "==> إزالة مرايا مصروف العهدة المكررة"
+"$PHP_BIN" artisan expenses:dedupe-petty-mirrors --apply --force \
+  2>/dev/null || echo "تنبيه: expenses:dedupe-petty-mirrors تُخطّي أو غير متاح بعد"
+
 # مرآة صرف العهدة اليتيم كمصروفات ظاهرة — بلا خصم إضافي (ك٫١).
 echo "==> مرآة صرف العهدة بلا مصروف → /expenses"
 "$PHP_BIN" artisan expenses:backfill-from-petty-spends --apply --force \

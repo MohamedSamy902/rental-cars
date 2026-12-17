@@ -1225,8 +1225,8 @@ class AccountingService
     }
 
     /**
-     * ملخص تشغيل شهري: الإيراد للاستحقاق، والمتأخر = فرق الإيراد عن المحصّل نقداً،
-     * والصافي = المحصّل نقداً − المصروف (فلوس دخلت فعلاً).
+     * ملخص تشغيل شهري: الإيراد للاستحقاق، وفرق الشهر = المستحق − صافي التحصيل
+     * (ليس ديناً حالياً على العملاء)، والصافي = المحصّل نقداً − المصروف.
      *
      * @return array{uncollected: int, net_operating: int, net_collected: int}
      */
@@ -1252,6 +1252,65 @@ class AccountingService
         ];
     }
 
+    public function customersOutstandingTotal(): int
+    {
+        return $this->ledgerMath->customersOutstandingTotal();
+    }
+
+    /** صافي بطاقة شهر واحد بنفس معادلة overview — بلا بناء كل الشهور. */
+    public function monthCardNetOperating(int $year, int $month): int
+    {
+        $tz = config('app.timezone', 'Africa/Cairo');
+        $start = CarbonImmutable::create($year, $month, 1, 0, 0, 0, $tz);
+        $from = $start->toDateString();
+        $to = $start->endOfMonth()->toDateString();
+        $ym = sprintf('%04d-%02d', $year, $month);
+
+        $rent = 0;
+        $fees = 0;
+        $feeCodes = ['4100', '4200', '4300', '4400'];
+        $journalRows = JournalLine::query()
+            ->join('journal_entries', 'journal_entries.id', '=', 'journal_lines.journal_entry_id')
+            ->join('accounts', 'accounts.id', '=', 'journal_lines.account_id')
+            ->whereNull('journal_lines.deleted_at')
+            ->whereNull('journal_entries.deleted_at')
+            ->whereIn('accounts.code', array_merge(['4000'], $feeCodes))
+            ->whereBetween('journal_entries.entry_date', [$from, $to])
+            ->get(['accounts.code as account_code', 'journal_lines.debit as debit', 'journal_lines.credit as credit']);
+        foreach ($journalRows as $row) {
+            $net = (int) $row->credit - (int) $row->debit;
+            if ((string) $row->account_code === '4000') {
+                $rent += $net;
+            } else {
+                $fees += $net;
+            }
+        }
+
+        $expenses = (int) Expense::query()->whereBetween('spent_on', [$from, $to])->sum('amount');
+        $expenses += (int) array_sum($this->maintenanceSpendOutsideExpensesByYm($from, $to, $tz));
+        $advances = (int) SalaryAdvance::query()->whereBetween('advanced_on', [$from, $to])->sum('amount');
+        $payroll = (int) PayrollPayout::query()
+            ->where(function ($q) use ($ym, $from, $to) {
+                $q->where('for_month', $ym)
+                    ->orWhere(function ($qq) use ($from, $to) {
+                        $qq->whereNull('for_month')->whereBetween('paid_on', [$from, $to]);
+                    });
+            })
+            ->sum('amount');
+        $owners = (int) OwnerPayout::query()
+            ->where(function ($q) use ($ym, $from, $to) {
+                $q->where('for_month', $ym)
+                    ->orWhere(function ($qq) use ($from, $to) {
+                        $qq->whereNull('for_month')->whereBetween('paid_on', [$from, $to]);
+                    });
+            })
+            ->sum('amount');
+        $paymentsIn = (int) Payment::query()->cashMovement()->where('direction', 'in')->whereBetween('paid_at', [$from.' 00:00:00', $to.' 23:59:59'])->sum('amount');
+        $paymentsOut = (int) Payment::query()->cashMovement()->where('direction', 'out')->whereBetween('paid_at', [$from.' 00:00:00', $to.' 23:59:59'])->sum('amount');
+
+        return $this->monthCashOperatingNet($rent, $fees, $paymentsIn, $expenses, $payroll, $owners, $paymentsOut, $advances)['net_operating'];
+    }
+
     /**
      * Read-only overview. Rent recognition is written on handover/return/close + cron
      * (`accounting:sync-rent-recognition`) — never on GET (ك٫١ / ي٫٢).
@@ -1269,6 +1328,7 @@ class AccountingService
                 'accounts' => Account::query()->orderBy('code')->get(),
                 'payments_in' => (int) Payment::query()->cashMovement()->where('direction', 'in')->sum('amount'),
                 'payments_out' => (int) Payment::query()->cashMovement()->where('direction', 'out')->sum('amount'),
+                'customers_outstanding' => $this->ledgerMath->customersOutstandingTotal(),
             ];
         }
 
@@ -1476,12 +1536,15 @@ class AccountingService
                 'month' => $month,
                 'label' => $dt->locale(app()->getLocale())->translatedFormat('F Y'),
                 'locked' => $locked,
+                'is_future' => $isFuture,
                 'rent_revenue' => $rentCredit,
                 'fees_revenue' => $feesCredit,
                 'payments_in' => $paymentsIn,
                 'client_payouts' => $clientPayouts,
                 'net_collected' => $cash['net_collected'],
-                'uncollected' => $cash['uncollected'],
+                // فرق الشهر يبقى محسوباً؛ الشهور المستقبلية لا تُوسم متأخرة.
+                'month_gap' => $cash['uncollected'],
+                'uncollected' => $isFuture ? 0 : $cash['uncollected'],
                 'expenses' => $expensesTotal,
                 'payroll_paid' => $payrollPaid,
                 'owners_paid' => $ownersPaid,
@@ -1498,6 +1561,7 @@ class AccountingService
             // التأمين النقدي ورصيد الدائن مذكرات تسوية — خارج المقبوضات/المصروف النقدي.
             'payments_in' => (int) Payment::query()->cashMovement()->where('direction', 'in')->sum('amount'),
             'payments_out' => (int) Payment::query()->cashMovement()->where('direction', 'out')->sum('amount'),
+            'customers_outstanding' => $this->ledgerMath->customersOutstandingTotal(),
         ];
     }
 
