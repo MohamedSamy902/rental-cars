@@ -189,6 +189,14 @@ class InventoryService
                         null,
                         'رصيد العهدة غير كافٍ لشراء المخزون.',
                     );
+                    $this->pettyCash->notifyEmployeeCustodySpend(
+                        $userId,
+                        $employeeId,
+                        $total,
+                        'صرف عهدة لشراء مخزون',
+                        'دفعة مخزون #'.$batch->id.($batch->supplier ? ' · مورد: '.$batch->supplier : ''),
+                        $day,
+                    );
                 }
                 $this->accounting->postInventoryReceipt(
                     'inventory_receipt:'.$batch->id,
