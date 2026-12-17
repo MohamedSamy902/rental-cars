@@ -205,7 +205,7 @@ export function ContractDetailPage() {
   const canCorrectReturn = isIntegrator && row.status === 'completed'
   const canCorrectAutoLate = isIntegrator && row.status === 'completed'
   const canRefundCredit = can('payments.create')
-  const canEditPricing = isIntegrator && ['pending', 'approved', 'active', 'completed'].includes(row?.status || '')
+  const canEditPricing = isIntegrator && row?.status !== 'cancelled'
 
   async function openAutoLateCorrection() {
     if (!row) return
@@ -460,6 +460,20 @@ export function ContractDetailPage() {
           onAction={(kind) => void life.openAction(kind, row)}
           onPrint={(kind = 'contract') => openPrint(row.id, kind)}
           onShareInvoice={() => void shareInvoice(row)}
+          onEdit={canEditPricing ? () => {
+            setPriceForm({
+              daily_rate: String(row.frozen_daily_rate ?? ''),
+              half_monthly_rate: String(row.frozen_half_monthly_rate ?? ''),
+              monthly_rate: String(row.frozen_monthly_rate ?? ''),
+              period_rent_amount: String(row.display_period_rent ?? row.period_rent ?? ''),
+              daily_km_allowance: String(row.frozen_daily_km_allowance ?? ''),
+              excess_km_rate: String(row.frozen_excess_km_rate ?? ''),
+              deposit: String(row.frozen_agreed_deposit ?? ''),
+              discount: String(row.discount ?? 0),
+              other_fees: String(row.other_fees ?? 0),
+            })
+            setPriceOpen(true)
+          } : undefined}
         />
       </header>
       {printSheet}
@@ -771,27 +785,6 @@ export function ContractDetailPage() {
               تصحيح تأخير تلقائي
             </Button>
           ) : null}
-          {canEditPricing ? (
-            <Button
-              variant="secondary"
-              onClick={() => {
-                setPriceForm({
-                  daily_rate: String(row.frozen_daily_rate ?? ''),
-                  half_monthly_rate: String(row.frozen_half_monthly_rate ?? ''),
-                  monthly_rate: String(row.frozen_monthly_rate ?? ''),
-                  period_rent_amount: String(row.display_period_rent ?? row.period_rent ?? ''),
-                  daily_km_allowance: String(row.frozen_daily_km_allowance ?? ''),
-                  excess_km_rate: String(row.frozen_excess_km_rate ?? ''),
-                  deposit: String(row.frozen_agreed_deposit ?? ''),
-                  discount: String(row.discount ?? 0),
-                  other_fees: String(row.other_fees ?? 0),
-                })
-                setPriceOpen(true)
-              }}
-            >
-              تعديل أسعار العقد
-            </Button>
-          ) : null}
           {canEditVehicleValue ? (
             <Button
               variant="secondary"
@@ -811,7 +804,7 @@ export function ContractDetailPage() {
       <Sheet
         open={priceOpen}
         onClose={() => !priceSaving && setPriceOpen(false)}
-        title="تعديل أسعار العقد"
+        title="تعديل العقد"
         footer={(
           <div className="rpm-actions-row">
             <Button variant="secondary" disabled={priceSaving} onClick={() => setPriceOpen(false)}>إلغاء</Button>

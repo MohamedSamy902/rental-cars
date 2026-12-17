@@ -615,18 +615,14 @@ class ContractLifecycleService
      */
     public function updateFrozenPricing(Contract $contract, array $data, ?int $userId = null): Contract
     {
-        if ($contract->status === 'pending') {
-            return $this->updatePending($contract, $data, $userId, true);
-        }
-
-        if (! in_array($contract->status, ['approved', 'active', 'completed'], true)) {
+        if (! in_array($contract->status, ['pending', 'approved', 'active', 'completed'], true)) {
             throw new DomainException('لا يمكن تعديل أسعار عقد ملغي.');
         }
 
         return DB::transaction(function () use ($contract, $data, $userId) {
             /** @var Contract $locked */
             $locked = Contract::query()->whereKey($contract->id)->lockForUpdate()->firstOrFail();
-            if (! in_array($locked->status, ['approved', 'active', 'completed'], true)) {
+            if (! in_array($locked->status, ['pending', 'approved', 'active', 'completed'], true)) {
                 throw new DomainException('لا يمكن تعديل أسعار عقد ملغي.');
             }
 
