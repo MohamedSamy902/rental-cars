@@ -212,6 +212,49 @@ class SuperAdminContractPricingTest extends TestCase
         $this->assertSame(9000, (int) $fresh->frozen_half_monthly_rate);
     }
 
+    public function test_pending_contract_price_edit_does_not_recheck_unrelated_overlap(): void
+    {
+        $this->contract->forceFill([
+            'status' => 'pending',
+            'actual_ends_at' => null,
+            'final_total' => null,
+            'total_locked_at' => null,
+        ])->save();
+
+        $this->postJson('/api/contracts/'.$this->contract->id.'/pricing', [
+            'daily_rate' => 650,
+            'period_rent_amount' => 2600,
+            'daily_km_allowance' => 200,
+            'excess_km_rate' => 5,
+            'deposit' => 1000,
+            'discount' => 0,
+            'other_fees' => 100,
+        ])->assertOk();
+
+        $fresh = $this->contract->fresh();
+        $this->assertSame('pending', $fresh->status);
+        $this->assertSame(650, (int) $fresh->frozen_daily_rate);
+        $this->assertSame(2600, (int) $fresh->period_rent);
+    }
+
+    public function test_price_edit_without_discount_keeps_the_stored_discount(): void
+    {
+        $this->contract->forceFill(['discount' => 150, 'final_total' => 1950])->save();
+
+        $this->postJson('/api/contracts/'.$this->contract->id.'/pricing', [
+            'daily_rate' => 500,
+            'period_rent_amount' => 2000,
+            'daily_km_allowance' => 200,
+            'excess_km_rate' => 5,
+            'deposit' => 1000,
+            'prepaid_excess_km' => 0,
+        ])->assertOk();
+
+        $fresh = $this->contract->fresh();
+        $this->assertSame(150, (int) $fresh->discount);
+        $this->assertSame(100, (int) $fresh->other_fees);
+    }
+
     public function test_non_super_admin_cannot_change_price_after_approval(): void
     {
         $role = Role::query()->create(['name' => 'desk', 'label' => 'مكتب']);

@@ -615,18 +615,14 @@ class ContractLifecycleService
      */
     public function updateFrozenPricing(Contract $contract, array $data, ?int $userId = null): Contract
     {
-        if ($contract->status === 'pending') {
-            return $this->updatePending($contract, $data, $userId, true);
-        }
-
-        if (! in_array($contract->status, ['approved', 'active', 'completed'], true)) {
+        if (! in_array($contract->status, ['pending', 'approved', 'active', 'completed'], true)) {
             throw new DomainException('لا يمكن تعديل أسعار عقد ملغي.');
         }
 
         return DB::transaction(function () use ($contract, $data, $userId) {
             /** @var Contract $locked */
             $locked = Contract::query()->whereKey($contract->id)->lockForUpdate()->firstOrFail();
-            if (! in_array($locked->status, ['approved', 'active', 'completed'], true)) {
+            if (! in_array($locked->status, ['pending', 'approved', 'active', 'completed'], true)) {
                 throw new DomainException('لا يمكن تعديل أسعار عقد ملغي.');
             }
 
@@ -706,10 +702,13 @@ class ContractLifecycleService
             }
 
             $allowedKm = $this->pricing->allowedKilometers($kmAllowance, $days);
-            $prepaidKm = (int) ($locked->prepaid_excess_km ?? 0);
+            $prepaidKm = array_key_exists('prepaid_excess_km', $data) && $data['prepaid_excess_km'] !== null
+                ? max(0, (int) $data['prepaid_excess_km'])
+                : (int) ($locked->prepaid_excess_km ?? 0);
             $prepaidAmount = (int) ($locked->prepaid_excess_km_amount ?? 0);
             $oldExcessRate = (int) ($before['frozen_excess_km_rate']);
-            if ($prepaidKm > 0 && $prepaidAmount === $prepaidKm * max(0, $oldExcessRate) && $excessRate !== $oldExcessRate) {
+            $oldPrepaidKm = (int) ($locked->prepaid_excess_km ?? 0);
+            if ($prepaidKm !== $oldPrepaidKm || ($prepaidKm > 0 && $prepaidAmount === $oldPrepaidKm * max(0, $oldExcessRate) && $excessRate !== $oldExcessRate)) {
                 $prepaidAmount = $this->pricing->prepaidExcessAmount($prepaidKm, $excessRate);
             }
 
@@ -743,7 +742,12 @@ class ContractLifecycleService
                 'frozen_daily_km_allowance' => $kmAllowance,
                 'frozen_excess_km_rate' => $excessRate,
                 'frozen_agreed_deposit' => $deposit,
+                'frozen_deposit_currency' => array_key_exists('deposit_currency', $data)
+                    ? DepositCurrency::normalize($data['deposit_currency'] ?? null)
+                    : $locked->frozen_deposit_currency,
+                'prepaid_excess_km' => $prepaidKm,
                 'prepaid_excess_km_amount' => $prepaidAmount,
+                'notes' => array_key_exists('notes', $data) ? $data['notes'] : $locked->notes,
                 'allowed_km' => $allowedKm,
                 'discount' => $discount,
                 'other_fees' => $otherFees,

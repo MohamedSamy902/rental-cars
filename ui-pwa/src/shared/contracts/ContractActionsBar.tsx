@@ -9,10 +9,12 @@ type Props = {
   onAction: (kind: Exclude<ActionKind, null>) => void
   onPrint: (kind?: PrintDocKind) => void
   onShareInvoice?: () => void
+  onEdit?: () => void
 }
 
-export function ContractActionsBar({ contract: b, onApprove, onAction, onPrint, onShareInvoice }: Props) {
-  const { can } = useAuth()
+export function ContractActionsBar({ contract: b, onApprove, onAction, onPrint, onShareInvoice, onEdit }: Props) {
+  const { can, isIntegrator } = useAuth()
+  const canEdit = Boolean(onEdit) && isIntegrator && b.status !== 'cancelled'
   const canApprove = can('contracts.approve')
   const canUpdate = can('contracts.update')
   const canCancel = can('contracts_cancel.approve')
@@ -29,6 +31,9 @@ export function ContractActionsBar({ contract: b, onApprove, onAction, onPrint, 
 
   return (
     <div className="rpm-card__actions cd-actions" role="group" aria-label="إجراءات العقد">
+      {canEdit ? (
+        <Button type="button" size="sm" className="cd-actions__primary" onClick={onEdit}>تعديل العقد</Button>
+      ) : null}
       {b.status === 'pending' ? (
         <>
           {canApprove ? <Button type="button" size="sm" className="cd-actions__primary" onClick={onApprove}>موافقة الإدارة</Button> : null}
