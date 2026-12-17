@@ -115,6 +115,32 @@ fi
 #   accounting:remediate-month-settlement · accounting:remediate-historic
 # إعداد واحد فقط يُضبط إن غاب (لا يُعدّل شيئاً موجوداً):
 "$PHP_BIN" artisan owners:ensure-dues-counts-from 2026-11-01 2>/dev/null || echo "تنبيه: owners:ensure-dues-counts-from تُخطّي أو غير متاح بعد"
+"$PHP_BIN" artisan rpm:enrich-live-demo 2>/dev/null || echo "تنبيه: rpm:enrich-live-demo تُخطّي أو غير متاح بعد"
+
+# تصحيح تأخير تلقائي قديم على المكتملات — آمن/idempotent (بعد التصحيح لا مرشحين). فائض → رصيد دائن.
+echo "==> تصحيح رسوم/أيام التأخير التلقائية (إن وُجد مرشحون)"
+"$PHP_BIN" artisan contracts:correct-auto-late-closes --apply --force --surplus=credit \
+  2>/dev/null || echo "تنبيه: contracts:correct-auto-late-closes تُخطّي أو غير متاح بعد"
+
+# مرآة مكررة فوق مصروف أصلي: أعد ربط حركة العهدة واحذف المرآة ناعماً — بلا قيد ولا خصم جديد (ك٫١).
+echo "==> إزالة مرايا مصروف العهدة المكررة"
+"$PHP_BIN" artisan expenses:dedupe-petty-mirrors --apply --force \
+  2>/dev/null || echo "تنبيه: expenses:dedupe-petty-mirrors تُخطّي أو غير متاح بعد"
+
+# مرآة صرف العهدة اليتيم كمصروفات ظاهرة — بلا خصم إضافي (ك٫١).
+echo "==> مرآة صرف العهدة بلا مصروف → /expenses"
+"$PHP_BIN" artisan expenses:backfill-from-petty-spends --apply --force \
+  2>/dev/null || echo "تنبيه: expenses:backfill-from-petty-spends تُخطّي أو غير متاح بعد"
+
+# كشف شهر لم ينتهِ اعتُمد مبكراً وبلا صرف يرجع مسودة حتى تُسجَّل سلف الشهر (ك٫١).
+echo "==> إرجاع اعتماد رواتب مبكر لشهر لم ينتهِ"
+"$PHP_BIN" artisan payroll:reopen-premature-approvals --apply --force \
+  2>/dev/null || echo "تنبيه: payroll:reopen-premature-approvals تُخطّي أو غير متاح بعد"
+
+# نسبة صرف ملاك/رواتب لشهور التصفية (FIFO · تزايدي · ك٫١).
+echo "==> تسوية نسب شهور الملاك والرواتب"
+"$PHP_BIN" artisan accounting:remediate-month-settlement --payroll --apply --force \
+  2>/dev/null || echo "تنبيه: accounting:remediate-month-settlement تُخطّي أو غير متاح بعد"
 
 # إثبات إيجار للشهور المفتوحة — idempotent (ك٫١ · لا يُستدعى من مسارات القراءة).
 echo "==> مزامنة إثبات الإيجار rent_recog"

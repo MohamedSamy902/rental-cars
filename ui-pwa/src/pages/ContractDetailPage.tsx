@@ -597,9 +597,12 @@ export function ContractDetailPage() {
             },
             {
               label: 'إيجار المدة',
-              value: row.period_rent != null && Number(row.period_rent) > 0
-                ? formatMoney(row.period_rent)
-                : 'يُحسب من الأسعار المجمّدة حتى الإقفال',
+              value: (() => {
+                const rent = row.display_period_rent ?? row.period_rent
+                return rent != null && Number(rent) > 0
+                  ? formatMoney(rent)
+                  : 'يُحسب من الأسعار المجمّدة حتى الإقفال'
+              })(),
             },
             {
               label: 'بدل الكيلومتر اليومي',

@@ -72,9 +72,10 @@ class ReportController extends Controller
                 'fleet' => $fleet,
                 'rent_by_month' => $rentByMonth,
                 'occupancy_pct' => $this->occupancy->percent($from, $to),
-                'expected_revenue_active' => $this->ledgerMath->expectedRevenue(
-                    Contract::query()->where('status', 'active')->get()
-                ),
+                'expected_revenue_active' => (int) Contract::query()
+                    ->where('status', 'active')
+                    ->get()
+                    ->sum(fn (Contract $c) => $this->ledgerMath->displayPeriodRent($c)),
             ],
         ]);
     }

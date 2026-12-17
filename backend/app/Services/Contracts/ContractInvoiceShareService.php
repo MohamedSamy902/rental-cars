@@ -591,9 +591,7 @@ HTML;
      */
     private function totals(Contract $contract): array
     {
-        $rent = $this->ledgerMath->trustStoredPeriodRent($contract)
-            ? (int) $contract->period_rent
-            : $this->ledgerMath->livePeriodRent($contract);
+        $rent = $this->ledgerMath->displayPeriodRent($contract);
         $contractCharges = $this->ledgerMath->chargeTotal($contract);
         $violations = $this->contractViolations($contract);
         $violationsBillable = (int) $violations

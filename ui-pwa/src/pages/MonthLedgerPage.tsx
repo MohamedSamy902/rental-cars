@@ -36,6 +36,8 @@ type Ledger = {
   year: number
   month: number
   label: string
+  is_future?: boolean
+  customers_outstanding?: number
   lock: { locked: boolean; locked_at?: string | null; locked_by?: string | null; reopen_reason?: string | null }
   summary: {
     rent_revenue: number
@@ -48,6 +50,8 @@ type Ledger = {
     payments_in: number
     net_collected?: number
     uncollected?: number
+    month_gap?: number
+    customers_outstanding?: number
     client_payouts: number
     deposit_applied?: number
     credit_applied?: number
@@ -177,7 +181,7 @@ export function MonthLedgerPage() {
         </div>
         <div className="ml-identity">
           <h1>{data.label}</h1>
-          <p>{formatNumber(s.completed_contracts)} عقود مكتملة · الرواتب وصرف الملاك حسب شهر التصفية</p>
+          <p>{formatNumber(s.completed_contracts)} عقود مكتملة · الرواتب وصرف الملاك حسب شهر التصفية · فرق الشهر ليس المتبقي الحالي على العملاء</p>
         </div>
       </header>
 
@@ -191,13 +195,8 @@ export function MonthLedgerPage() {
           ...(s.client_payouts > 0
             ? [{ id: 'payouts', label: 'مردودات عملاء', value: s.client_payouts, format: 'money' as const, tone: 'warning' as const, icon: <IconWallet size={16} /> }]
             : []),
-          ...((s.deposit_applied ?? 0) > 0
-            ? [{ id: 'deposit_applied', label: 'مسدَّد من التأمين (بلا نقد)', value: s.deposit_applied ?? 0, format: 'money' as const, tone: 'info' as const, icon: <IconWallet size={16} /> }]
-            : []),
-          ...((s.credit_applied ?? 0) > 0
-            ? [{ id: 'credit_applied', label: 'مسدَّد من رصيد دائن (بلا نقد)', value: s.credit_applied ?? 0, format: 'money' as const, tone: 'info' as const, icon: <IconWallet size={16} /> }]
-            : []),
-          { id: 'uncollected', label: 'متأخر الشهر (فرق شهري)', value: s.uncollected ?? Math.max(0, s.rent_revenue + s.fees_revenue - (s.net_collected ?? (s.payments_in - s.client_payouts))), format: 'money', tone: 'warning', icon: <IconAlert size={16} /> },
+          { id: 'gap', label: data.is_future ? 'فرق الشهر (لم يبدأ)' : 'فرق الشهر', value: data.is_future ? 0 : (s.month_gap ?? s.uncollected ?? Math.max(0, s.rent_revenue + s.fees_revenue - (s.net_collected ?? (s.payments_in - s.client_payouts)))), format: 'money', tone: 'warning', icon: <IconAlert size={16} /> },
+          { id: 'owed-now', label: 'متبقي على العملاء الآن', value: s.customers_outstanding ?? data.customers_outstanding ?? 0, format: 'money', tone: 'warning', icon: <IconWallet size={16} /> },
           { id: 'exp', label: 'المصروفات', value: s.expenses, format: 'money', tone: 'warning', icon: <IconReceipt size={16} /> },
           { id: 'owners', label: 'صرف ملاك', value: s.owners_paid ?? 0, format: 'money', tone: 'warning', icon: <IconReceipt size={16} /> },
           { id: 'pay', label: 'رواتب مصروفة', value: s.payroll_paid, format: 'money', icon: <IconBriefcase size={16} /> },
@@ -212,10 +211,11 @@ export function MonthLedgerPage() {
       <section className="rpm-panel">
         <div className="rpm-panel__head">
           <h3>إيرادات الإيجار</h3>
+          <p className="muted" style={{ margin: 0 }}>كل عقد مرة واحدة بصافي حصته في الشهر، بعد أي تعديل عند الاستلام أو تصحيح قيد.</p>
         </div>
         <MoneyRows rows={data.rents} empty="لا إيرادات إيجار لهذا الشهر" render={(r) => ({
           title: r.contract ? `${r.contract} · ${r.customer || ''}` : (r.narration || 'قيد إيجار'),
-          sub: `${when(r.date)} · ${r.vehicle || ''}`.trim(),
+          sub: `${when(r.date)} · ${r.vehicle || ''} · صافي الشهر`.trim(),
         })} />
       </section>
 

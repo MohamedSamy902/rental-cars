@@ -218,7 +218,7 @@ class DashboardController extends Controller
             'fleet_total' => $vehicles->count(),
             'fleet_status' => $statusCounts,
             'profitability_compare' => $canFinance
-                ? $this->profitability->monthOverMonth(null, $vehicles)
+                ? $this->profitability->monthOverMonth(null, $vehicles, false)
                 : null,
             'kpis' => [
                 'available' => $statusCounts['available'],

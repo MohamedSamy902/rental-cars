@@ -143,7 +143,7 @@ class AccountingController extends Controller
             'link_type' => ['required', 'string', 'in:contract,customer,vehicle'],
             'link_id' => ['required', 'integer'],
             'notes' => ['nullable', 'string'],
-            'balance_due_on' => ['nullable', 'date', 'after_or_equal:today'],
+            'balance_due_on' => ['nullable', 'date'],
         ], [
             'method.required' => 'الطريقة مطلوبة.',
             'link_id.required' => 'معرّف الربط مطلوب.',

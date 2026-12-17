@@ -152,6 +152,37 @@ class ReturnRemainingCollectionTest extends TestCase
             ->count());
     }
 
+    public function test_partial_collection_accepts_past_or_future_due_date(): void
+    {
+        $id = $this->activeContractWithBalance();
+        $past = now()->subDays(2)->toDateString();
+
+        $this->postJson('/api/accounting/payments', [
+            'amount' => 500,
+            'method' => 'cash',
+            'direction' => 'in',
+            'link_type' => 'contract',
+            'link_id' => $id,
+            'balance_due_on' => $past,
+        ])->assertCreated();
+
+        $this->assertSame($past, Contract::query()->findOrFail($id)->balance_due_on?->toDateString());
+
+        $future = now()->addDays(20)->toDateString();
+        $this->postJson('/api/accounting/payments', [
+            'amount' => 200,
+            'method' => 'cash',
+            'direction' => 'in',
+            'link_type' => 'contract',
+            'link_id' => $id,
+            'balance_due_on' => $future,
+        ])->assertCreated();
+
+        $contract = Contract::query()->findOrFail($id);
+        $this->assertSame($future, $contract->balance_due_on?->toDateString());
+        $this->assertSame(800, app(ContractLedgerMath::class)->remainingCollectible($contract));
+    }
+
     public function test_unknown_remaining_payment_method_is_rejected(): void
     {
         $id = $this->activeContractWithBalance();
