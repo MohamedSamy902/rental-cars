@@ -237,6 +237,24 @@ class SuperAdminContractPricingTest extends TestCase
         $this->assertSame(2600, (int) $fresh->period_rent);
     }
 
+    public function test_price_edit_without_discount_keeps_the_stored_discount(): void
+    {
+        $this->contract->forceFill(['discount' => 150, 'final_total' => 1950])->save();
+
+        $this->postJson('/api/contracts/'.$this->contract->id.'/pricing', [
+            'daily_rate' => 500,
+            'period_rent_amount' => 2000,
+            'daily_km_allowance' => 200,
+            'excess_km_rate' => 5,
+            'deposit' => 1000,
+            'prepaid_excess_km' => 0,
+        ])->assertOk();
+
+        $fresh = $this->contract->fresh();
+        $this->assertSame(150, (int) $fresh->discount);
+        $this->assertSame(100, (int) $fresh->other_fees);
+    }
+
     public function test_non_super_admin_cannot_change_price_after_approval(): void
     {
         $role = Role::query()->create(['name' => 'desk', 'label' => 'مكتب']);

@@ -1,12 +1,12 @@
 import { useCallback, useEffect, useState } from 'react'
 import { Link, useNavigate, useParams } from 'react-router-dom'
 import { api, type ApiError } from '@/shared/api/client'
-import { formatDate, formatDateTime, formatDepositAmount, formatMoney, formatNumber } from '@/shared/lib/format'
+import { DEFAULT_DEPOSIT_CURRENCY, formatDate, formatDateTime, formatDepositAmount, formatMoney, formatNumber } from '@/shared/lib/format'
 import { useAuth } from '@/shared/auth/AuthContext'
 import {
   Button, BackNavButton, StatusPill, MetricCardGrid, DetailList, SkeletonBlock, ErrorState, EmptyState,
   RentalProgressBar, IconCash, IconWallet, IconClipboard, IconKey, IconAlert, IconTrash, PhoneActions,
-  Sheet, SwitchField, TextAreaField, NumberField, MoneyField, SelectField, VehicleThumb, useToast,
+  Sheet, SwitchField, TextAreaField, TextField, NumberField, MoneyField, SelectField, VehicleThumb, useToast,
 } from '@/shared/ui'
 import {
   DepositBadge, inspectionTypeLabel, statusLabel, timelineLabel, type Contract,
@@ -120,8 +120,12 @@ export function ContractDetailPage() {
     daily_km_allowance: '',
     excess_km_rate: '',
     deposit: '',
-    discount: '',
-    other_fees: '',
+    deposit_currency: '',
+    prepaid_excess_km: '',
+    has_delivery_service: false,
+    delivery_service_fee: '',
+    delivery_service_notes: '',
+    notes: '',
   })
 
   const load = useCallback(async () => {
@@ -350,10 +354,12 @@ export function ContractDetailPage() {
           daily_km_allowance: Math.max(0, Math.round(Number(priceForm.daily_km_allowance) || 0)),
           excess_km_rate: Math.max(0, Math.round(Number(priceForm.excess_km_rate) || 0)),
           deposit: Math.max(0, Math.round(Number(priceForm.deposit) || 0)),
-          discount: Math.max(0, Math.round(Number(priceForm.discount) || 0)),
-          other_fees: Math.max(0, Math.round(Number(priceForm.other_fees) || 0)),
-          has_delivery_service: Boolean(row.has_delivery_service),
-          delivery_service_fee: Number(row.delivery_service_fee || 0),
+          deposit_currency: priceForm.deposit_currency.trim() || null,
+          prepaid_excess_km: Math.max(0, Math.round(Number(priceForm.prepaid_excess_km) || 0)),
+          has_delivery_service: priceForm.has_delivery_service,
+          delivery_service_fee: priceForm.has_delivery_service ? Math.max(0, Math.round(Number(priceForm.delivery_service_fee) || 0)) : 0,
+          delivery_service_notes: priceForm.has_delivery_service ? priceForm.delivery_service_notes.trim() || null : null,
+          notes: priceForm.notes.trim() || null,
         },
       })
       toast.success('تم تعديل الأسعار وتحديث الحسابات.')
@@ -469,8 +475,12 @@ export function ContractDetailPage() {
               daily_km_allowance: String(row.frozen_daily_km_allowance ?? ''),
               excess_km_rate: String(row.frozen_excess_km_rate ?? ''),
               deposit: String(row.frozen_agreed_deposit ?? ''),
-              discount: String(row.discount ?? 0),
-              other_fees: String(row.other_fees ?? 0),
+              deposit_currency: String(row.frozen_deposit_currency || DEFAULT_DEPOSIT_CURRENCY),
+              prepaid_excess_km: String(row.prepaid_excess_km ?? 0),
+              has_delivery_service: Boolean(row.has_delivery_service),
+              delivery_service_fee: String(row.delivery_service_fee ?? ''),
+              delivery_service_notes: String(row.delivery_service_notes ?? ''),
+              notes: String(row.notes ?? ''),
             })
             setPriceOpen(true)
           } : undefined}
@@ -881,9 +891,30 @@ export function ContractDetailPage() {
           />
           <NumberField label="بدل الكيلومتر اليومي" required value={priceForm.daily_km_allowance} onChange={(e) => setPriceForm({ ...priceForm, daily_km_allowance: e.target.value })} />
           <MoneyField label="سعر الكيلومتر الزائد" required value={priceForm.excess_km_rate} onChange={(e) => setPriceForm({ ...priceForm, excess_km_rate: e.target.value })} />
-          <MoneyField label="التأمين المتفق" required value={priceForm.deposit} onChange={(e) => setPriceForm({ ...priceForm, deposit: e.target.value })} />
-          <MoneyField label="الخصم" required value={priceForm.discount} onChange={(e) => setPriceForm({ ...priceForm, discount: e.target.value })} />
-          <MoneyField label="رسوم أخرى" required value={priceForm.other_fees} onChange={(e) => setPriceForm({ ...priceForm, other_fees: e.target.value })} />
+          <MoneyField label="التأمين النقدي المتفق" required value={priceForm.deposit} unit={priceForm.deposit_currency.trim() || DEFAULT_DEPOSIT_CURRENCY} onChange={(e) => setPriceForm({ ...priceForm, deposit: e.target.value })} />
+          <TextField label="عملة التأمين" required value={priceForm.deposit_currency} onChange={(e) => setPriceForm({ ...priceForm, deposit_currency: e.target.value })} hint="اكتب العملة كما هي — جنيه مصري · دولار · ريال · يورو …" />
+          <NumberField
+            label="كيلومترات زيادة مدفوعة مقدماً"
+            value={priceForm.prepaid_excess_km}
+            onChange={(e) => setPriceForm({ ...priceForm, prepaid_excess_km: e.target.value })}
+            hint="اختياري — باقة كم زيادة تُدفع مع الاتفاق؛ الزائد عنها يُحسب عند الاستلام"
+          />
+          <div className="rpm-form-grid__span">
+            <SwitchField
+              label="خدمة تسليم واستلام"
+              checked={priceForm.has_delivery_service}
+              onChange={(checked) => setPriceForm({ ...priceForm, has_delivery_service: checked })}
+            />
+          </div>
+          {priceForm.has_delivery_service ? (
+            <>
+              <MoneyField label="مبلغ الخدمة (ج.م)" required value={priceForm.delivery_service_fee} onChange={(e) => setPriceForm({ ...priceForm, delivery_service_fee: e.target.value })} />
+              <TextField label="ملاحظات التسليم/المكان" value={priceForm.delivery_service_notes} onChange={(e) => setPriceForm({ ...priceForm, delivery_service_notes: e.target.value })} />
+            </>
+          ) : null}
+          <div className="rpm-form-grid__span">
+            <TextAreaField label="ملاحظات" value={priceForm.notes} onChange={(e) => setPriceForm({ ...priceForm, notes: e.target.value })} hint="نص حر فقط — لا ينشئ قواعد مالية" />
+          </div>
         </div>
       </Sheet>
 

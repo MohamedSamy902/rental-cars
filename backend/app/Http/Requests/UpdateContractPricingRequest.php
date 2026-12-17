@@ -30,6 +30,7 @@ class UpdateContractPricingRequest extends FormRequest
             'discount',
             'other_fees',
             'delivery_service_fee',
+            'prepaid_excess_km',
         ];
     }
 
@@ -47,8 +48,10 @@ class UpdateContractPricingRequest extends FormRequest
             'excess_km_rate' => ['required', 'integer', 'min:0'],
             'deposit' => ['required', 'integer', 'min:0'],
             'deposit_currency' => ['nullable', 'string', 'max:40'],
-            'discount' => ['required', 'integer', 'min:0'],
-            'other_fees' => ['required', 'integer', 'min:0'],
+            'discount' => ['sometimes', 'integer', 'min:0'],
+            'other_fees' => ['sometimes', 'integer', 'min:0'],
+            'prepaid_excess_km' => ['sometimes', 'nullable', 'integer', 'min:0'],
+            'notes' => ['sometimes', 'nullable', 'string', 'max:2000'],
             'other_fees_description' => ['nullable', 'string', 'max:500'],
             'has_delivery_service' => ['sometimes', 'boolean'],
             'delivery_service_fee' => ['required_if:has_delivery_service,true', 'nullable', 'integer', 'min:0'],
