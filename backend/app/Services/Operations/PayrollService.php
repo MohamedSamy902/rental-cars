@@ -94,10 +94,11 @@ class PayrollService
 
     public function approve(PayrollRun $run, ?int $userId = null): PayrollRun
     {
+        $this->assertMonthEnded((int) $run->year, (int) $run->month);
+
         if ($run->status === 'approved') {
             throw new DomainException('كشف الرواتب معتمد مسبقاً.');
         }
-        $this->assertMonthEnded($run);
         if ($run->lines()->count() === 0) {
             throw new DomainException('لا بنود في كشف الرواتب.');
         }
@@ -131,7 +132,8 @@ class PayrollService
         $month = (int) $on->format('n');
 
         $run = PayrollRun::query()->where(compact('year', 'month'))->first();
-        if ($run?->status === 'approved') {
+        // شهر لم ينتهِ ولم يُصرف منه شيء: الاعتماد المبكر لا يمنع السلفة. بعد الصرف أو انتهاء الشهر يُقفل.
+        if ($run?->status === 'approved' && ($this->monthHasEnded($year, $month) || $this->runHasPayout($run))) {
             throw new DomainException('كشف رواتب هذا الشهر معتمد — سجّل السلفة على الشهر التالي.');
         }
 
@@ -154,7 +156,7 @@ class PayrollService
                 'notes' => $data['notes'] ?? null,
             ]);
 
-            if ($run) {
+            if ($run && ($run->status !== 'approved' || (! $this->monthHasEnded((int) $run->year, (int) $run->month) && ! $this->runHasPayout($run)))) {
                 $line = $run->lines()->where('employee_id', $employee->id)->first();
                 if ($line) {
                     $this->recalculateLine($line, $run);
@@ -179,7 +181,7 @@ class PayrollService
     public function deleteAdvance(SalaryAdvance $advance, ?int $userId = null): void
     {
         $line = $advance->line()->with('run')->first();
-        if ($line?->run?->status === 'approved') {
+        if ($line?->run?->status === 'approved' && ($this->monthHasEnded((int) $line->run->year, (int) $line->run->month) || $this->runHasPayout($line->run))) {
             throw new DomainException('السلفة مخصومة في كشف رواتب معتمد ولا يمكن حذفها.');
         }
 
@@ -213,10 +215,10 @@ class PayrollService
     public function payout(PayrollLine $line, array $data, ?int $userId = null): PayrollLine
     {
         $run = $line->run;
+        $this->assertMonthEnded((int) $run->year, (int) $run->month);
         if ($run->status !== 'approved') {
             throw new DomainException('اعتمد كشف الرواتب قبل الصرف.');
         }
-        $this->assertMonthEnded($run);
 
         $amount = (int) $data['amount'];
         if ($amount <= 0) {
@@ -388,24 +390,90 @@ class PayrollService
     /**
      * @return Builder<PayrollRun>
      */
+    public function monthHasEnded(int $year, int $month): bool
+    {
+        $tz = (string) config('app.timezone', 'Africa/Cairo');
+        $end = CarbonImmutable::create($year, $month, 1, 0, 0, 0, $tz)->endOfMonth()->toDateString();
+
+        return now()->timezone($tz)->toDateString() > $end;
+    }
+
+    /**
+     * كشف شهر لم ينتهِ واعتُمد قبل أوانه، بلا أي صرف: يرجع مسودة حتى تُسجَّل سلف الشهر.
+     * لا يمس صرفاً أو قيداً قائماً (ك٫١).
+     *
+     * @return list<array{id: int, year: int, month: int, reopened: bool, reason: string}>
+     */
+    public function reopenPrematureApprovals(bool $apply): array
+    {
+        $out = [];
+        $runs = PayrollRun::query()->where('status', 'approved')->orderByDesc('year')->orderByDesc('month')->get();
+        foreach ($runs as $run) {
+            if ($this->monthHasEnded((int) $run->year, (int) $run->month)) {
+                continue;
+            }
+            $paid = (int) $run->lines()->sum('paid_amount');
+            $payouts = PayrollPayout::query()->whereIn('payroll_line_id', $run->lines()->pluck('id'))->count();
+            if ($paid > 0 || $payouts > 0) {
+                $out[] = [
+                    'id' => (int) $run->id,
+                    'year' => (int) $run->year,
+                    'month' => (int) $run->month,
+                    'reopened' => false,
+                    'reason' => 'عليه صرف — لم يُمس',
+                ];
+                continue;
+            }
+            if ($apply) {
+                DB::transaction(function () use ($run) {
+                    $run->fill([
+                        'status' => 'draft',
+                        'approved_by' => null,
+                        'approved_at' => null,
+                    ])->save();
+                    AuditLog::query()->create([
+                        'user_id' => null,
+                        'action' => 'payroll_premature_approval_reopened',
+                        'record_type' => PayrollRun::class,
+                        'record_id' => $run->id,
+                        'after' => ['year' => $run->year, 'month' => $run->month, 'status' => 'draft'],
+                    ]);
+                });
+            }
+            $out[] = [
+                'id' => (int) $run->id,
+                'year' => (int) $run->year,
+                'month' => (int) $run->month,
+                'reopened' => $apply,
+                'reason' => $apply ? 'أُعيد لمسودة' : 'مرشح للإرجاع',
+            ];
+        }
+
+        return $out;
+    }
+
+    private function runHasPayout(PayrollRun $run): bool
+    {
+        if ((int) $run->lines()->sum('paid_amount') > 0) {
+            return true;
+        }
+
+        return PayrollPayout::query()->whereIn('payroll_line_id', $run->lines()->pluck('id'))->exists();
+    }
+
+    private function assertMonthEnded(int $year, int $month): void
+    {
+        if (! $this->monthHasEnded($year, $month)) {
+            throw new DomainException('كشف رواتب الشهر يُعدّ ويُعتمد بعد انتهاء الشهر — في بداية الشهر التالي.');
+        }
+    }
+
+    /**
+     * @return Builder<PayrollRun>
+     */
     private function laterRuns(PayrollRun $run)
     {
         return PayrollRun::query()->whereRaw('(year * 12 + month) > ?', [$run->year * 12 + $run->month]);
-    }
-
-    public function monthHasEnded(int $year, int $month): bool
-    {
-        $tz = config('app.timezone', 'Africa/Cairo');
-        $end = CarbonImmutable::create($year, $month, 1, 0, 0, 0, $tz)->endOfMonth()->endOfDay();
-
-        return now($tz)->greaterThan($end);
-    }
-
-    private function assertMonthEnded(PayrollRun $run): void
-    {
-        if (! $this->monthHasEnded((int) $run->year, (int) $run->month)) {
-            throw new DomainException('لا يمكن اعتماد أو صرف كشف رواتب شهر لم ينتهِ.');
-        }
     }
 
     /**
