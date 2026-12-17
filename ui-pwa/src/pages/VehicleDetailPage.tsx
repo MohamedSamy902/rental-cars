@@ -15,7 +15,8 @@ import {
   TextField, NumberField, SelectField, TextAreaField, SwitchField, MediaUpload, MultiImageUpload, AuthMediaImage,
   DateField, MediaLightbox, useMediaLightbox,
   useToast, SkeletonBlock, ErrorState, QrCode, PhoneActions,
-  type AttentionTone, type MultiImageItem,
+  FilterBar, DataTable,
+  type AttentionTone, type MultiImageItem, type DataColumn,
 } from '@/shared/ui'
 import { useNewContract } from '@/shared/contracts/newContractContext'
 import { ContractActionsBar } from '@/shared/contracts/ContractActionsBar'
@@ -141,6 +142,8 @@ type MonthSummary = {
   rent_revenue: number
   fees_revenue: number
   revenue: number
+  received?: number
+  uncollected?: number
   maintenance: number
   expenses: number
   owner_cost?: number | null
@@ -198,6 +201,8 @@ type Dossier = {
     actual_ends_at?: string | null
     final_total?: number | null
     period_rent?: number | null
+    display_period_rent?: number | null
+    charge_total?: number | null
     frozen_daily_rate?: number | null
     frozen_agreed_deposit?: number | null
     approved_days?: number | null
@@ -295,6 +300,8 @@ type Dossier = {
     media: number
     maintenance_cost?: number
     revenue_amount?: number
+    collected_amount?: number
+    uncollected_amount?: number
     accessories?: number
     documents?: number
     lost_revenue?: number
@@ -344,6 +351,16 @@ function toPhotoItems(media: VehicleMedia[]): MultiImageItem[] {
 }
 
 type TabId = 'overview' | 'months' | 'accessories' | 'bookings' | 'maintenance' | 'expenses' | 'docs' | 'owner'
+
+function normalizeSearch(value: string) {
+  return value
+    .replace(/[٠-٩]/g, (d) => String('٠١٢٣٤٥٦٧٨٩'.indexOf(d)))
+    .replace(/[أإآ]/g, 'ا')
+    .replace(/ى/g, 'ي')
+    .replace(/ة/g, 'ه')
+    .trim()
+    .toLowerCase()
+}
 
 const MONTH_HISTORY_START = { year: 2026, month: 10 } as const
 
@@ -413,6 +430,8 @@ export function VehicleDetailPage() {
   const [dossier, setDossier] = useState<Dossier | null>(null)
   const [monthSummaries, setMonthSummaries] = useState<MonthSummary[]>([])
   const [openMonth, setOpenMonth] = useState<MonthSummary | null>(null)
+  const [monthSearch, setMonthSearch] = useState('')
+  const [monthFilter, setMonthFilter] = useState<'all' | 'active'>('all')
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState('')
   const [tab, setTab] = useQueryTab<TabId>({ allowed: VEHICLE_DETAIL_TABS, defaultValue: 'overview' })
@@ -668,7 +687,7 @@ export function VehicleDetailPage() {
       frozen_daily_rate: Number(c.frozen_daily_rate ?? 0),
       approved_days: c.approved_days ?? undefined,
       final_total: c.final_total ?? undefined,
-      period_rent: c.period_rent ?? undefined,
+      period_rent: c.display_period_rent ?? c.period_rent ?? undefined,
       customer: c.customer
         ? { id: c.customer.id, full_name: c.customer.full_name, phone: c.customer.phone || undefined }
         : undefined,
@@ -967,7 +986,12 @@ export function VehicleDetailPage() {
         </header>
         <div className="vd-month-card__grid">
           <div><span>أيام الإيجار</span><b className="tabular-nums">{formatNumber(m.rented_days)}</b></div>
-          <div><span>فلوس الإيجار</span><b className="tabular-nums">{m.money_hidden ? '—' : formatMoney(m.revenue)}</b></div>
+          <div><span>مستحق الإيجار</span><b className="tabular-nums">{m.money_hidden ? '—' : formatMoney(m.revenue)}</b></div>
+          <div><span>مستلم فعلاً</span><b className="tabular-nums">{m.money_hidden ? '—' : formatMoney(m.received ?? 0)}</b></div>
+          <div className={!m.money_hidden && (m.uncollected ?? 0) > 0 ? 'is-warn' : undefined}>
+            <span>غير مستلم</span>
+            <b className="tabular-nums">{m.money_hidden ? '—' : formatMoney(m.uncollected ?? 0)}</b>
+          </div>
           <div><span>الصيانات</span><b className="tabular-nums">{formatMoney(m.maintenance)}</b></div>
           <div><span>مصاريف العربية</span><b className="tabular-nums">{formatMoney(m.expenses)}</b></div>
           <div><span>فلوس المالك</span><b className="tabular-nums">{m.owner_cost == null ? '—' : formatMoney(m.owner_cost)}</b></div>
@@ -986,7 +1010,7 @@ export function VehicleDetailPage() {
     <section className="vd-panel" key="monthly-summary">
       <div className="vd-panel__head">
         <h2>الملخص الشهري</h2>
-        <p>صافي الربح = الإيجار − الصيانة − مصاريف العربية − فلوس المالك — اضغط الشهر للتفاصيل</p>
+        <p>صافي الربح = المستلم فعلاً − الصيانة − مصاريف العربية − فلوس المالك (غير المستلم لا يدخل الربح) — اضغط الشهر للتفاصيل</p>
       </div>
       {currentMonthSummaries.length === 0 ? (
         <Empty>لا ملخص شهري بعد</Empty>
@@ -1005,19 +1029,73 @@ export function VehicleDetailPage() {
     </section>
   )
 
+  const monthQuery = normalizeSearch(monthSearch)
+  const monthRows = monthSummaries.filter((m) => {
+    if (monthFilter === 'active' && !m.is_current && m.has_activity === false) return false
+    if (!monthQuery) return true
+    const hay = normalizeSearch(`${m.label} ${m.year_month} ${m.year}/${m.month} ${m.month}-${m.year} ${m.year}`)
+    return hay.includes(monthQuery)
+  })
+
+  const monthColumns: DataColumn<MonthSummary>[] = [
+    {
+      id: 'month',
+      header: 'الشهر',
+      mobile: 'title',
+      sortValue: (m) => m.year_month,
+      cell: (m) => (
+        <span>
+          <strong>{m.label}</strong>
+          {m.is_current ? <span className="muted"> · الحالي</span> : m.has_activity === false ? <span className="muted"> · بلا نشاط</span> : null}
+        </span>
+      ),
+    },
+    { id: 'days', header: 'أيام الإيجار', sortValue: (m) => m.rented_days, cell: (m) => formatNumber(m.rented_days) },
+    { id: 'rent', header: 'فلوس الإيجار', sortValue: (m) => m.revenue, cell: (m) => (m.money_hidden ? '—' : formatMoney(m.revenue)) },
+    { id: 'maint', header: 'الصيانات', sortValue: (m) => m.maintenance, cell: (m) => formatMoney(m.maintenance) },
+    { id: 'exp', header: 'مصاريف العربية', sortValue: (m) => m.expenses, cell: (m) => formatMoney(m.expenses) },
+    { id: 'owner', header: 'فلوس المالك', sortValue: (m) => m.owner_cost ?? 0, cell: (m) => (m.owner_cost == null ? '—' : formatMoney(m.owner_cost)) },
+    {
+      id: 'profit',
+      header: 'صافي الربح',
+      sortValue: (m) => m.profit ?? 0,
+      cell: (m) => (
+        <b className={`tabular-nums${m.money_hidden || m.profit == null ? '' : m.profit >= 0 ? ' is-pos' : ' is-neg'}`}>
+          {m.money_hidden || m.profit == null ? '—' : formatMoney(m.profit)}
+        </b>
+      ),
+    },
+  ]
+
   const monthsHistoryPanel = (
     <section className="vd-panel" key="months-history">
       <div className="vd-panel__head">
         <h2>سجل الشهور</h2>
-        <p>من أكتوبر ٢٠٢٦ وحتى الآن — اضغط أي شهر لتفاصيل كل اللي تم على العربية</p>
+        <p>من أكتوبر ٢٠٢٦ وحتى الآن (الشهر الحالي معاهم) — اضغط أي شهر لتفاصيل كل اللي تم على العربية</p>
       </div>
-      {monthSummaries.length === 0 ? (
-        <Empty>لا شهور بعد</Empty>
-      ) : (
-        <div className="vd-month-summaries">
-          {monthSummaries.map((m) => renderMonthCard(m))}
-        </div>
-      )}
+      <FilterBar
+        search={monthSearch}
+        onSearchChange={setMonthSearch}
+        placeholder="ابحث بالشهر: نوفمبر · 2026-11 · 11"
+        chips={[
+          { id: 'all', label: `كل الشهور (${formatNumber(monthSummaries.length)})` },
+          { id: 'active', label: 'اللي فيها نشاط' },
+        ]}
+        activeChip={monthFilter}
+        onChipChange={(id) => setMonthFilter(id === 'active' ? 'active' : 'all')}
+      />
+      <DataTable
+        label="الشهور"
+        rows={monthRows}
+        columns={monthColumns}
+        rowKey={(m) => m.year_month}
+        rowLabel={(m) => m.label}
+        onRowClick={(m) => setOpenMonth(m)}
+        defaultSort={{ id: 'month', dir: 'desc' }}
+        pageSize={12}
+        emptyTitle="لا شهر مطابق"
+        emptyDescription="جرّب اسم شهر تاني أو امسح البحث."
+      />
     </section>
   )
 
@@ -1025,10 +1103,12 @@ export function VehicleDetailPage() {
     <section className="vd-panel" key="charts">
       <div className="vd-panel__head">
         <h2>تحليل العربية</h2>
-        <p>إيراد · مصروف · صيانة · توزيع العقود</p>
+        <p>مستلم · غير مستلم · مصروف · صيانة · توزيع العقود</p>
       </div>
       <div className="vd-chart-kpis">
-        <div className="vd-kpi"><span>إيراد العقود</span><strong>{formatMoney(dossier.totals.revenue_amount || 0)}</strong></div>
+        <div className="vd-kpi"><span>قيمة العقود (مستحق)</span><strong>{formatMoney(dossier.totals.revenue_amount || 0)}</strong></div>
+        <div className="vd-kpi"><span>مستلم فعلاً</span><strong>{formatMoney(dossier.totals.collected_amount || 0)}</strong></div>
+        <div className="vd-kpi"><span>غير مستلم</span><strong>{formatMoney(dossier.totals.uncollected_amount || 0)}</strong></div>
         <div className="vd-kpi"><span>المصروفات</span><strong>{formatMoney(dossier.totals.expenses_amount)}</strong></div>
         <div className="vd-kpi"><span>تكلفة الصيانة</span><strong>{formatMoney(dossier.totals.maintenance_cost || 0)}</strong></div>
         <div className="vd-kpi"><span>المخالفات</span><strong>{dossier.totals.violations}</strong></div>
@@ -1037,8 +1117,8 @@ export function VehicleDetailPage() {
       <div className="vd-charts">
         <article className="vd-chart-card">
           <div className="vd-chart-card__head">
-            <h3>الإيراد الشهري</h3>
-            <p>آخر ١٢ شهراً</p>
+            <h3>المستلم الشهري</h3>
+            <p>آخر ١٢ شهراً · قبض − مردود</p>
           </div>
           <div className="vd-chart-card__body">
             <ResponsiveContainer width="100%" height="100%">
@@ -1046,7 +1126,7 @@ export function VehicleDetailPage() {
                 <CartesianGrid strokeDasharray="3 3" stroke="var(--border)" vertical={false} />
                 <XAxis dataKey="label" tickLine={false} axisLine={false} tick={{ fill: 'var(--text-muted)', fontSize: 11 }} />
                 <YAxis tickLine={false} axisLine={false} width={48} tick={{ fill: 'var(--text-muted)', fontSize: 11 }} />
-                <Tooltip formatter={(value) => [formatMoney(Number(value ?? 0)), 'الإيراد']} contentStyle={{ borderRadius: 12, border: '1px solid var(--border)' }} />
+                <Tooltip formatter={(value) => [formatMoney(Number(value ?? 0)), 'المستلم']} contentStyle={{ borderRadius: 12, border: '1px solid var(--border)' }} />
                 <Area type="monotone" dataKey="amount" stroke="var(--brand)" strokeWidth={2.4} fill="var(--brand)" fillOpacity={0.08} />
               </AreaChart>
             </ResponsiveContainer>
@@ -1212,8 +1292,8 @@ export function VehicleDetailPage() {
                 </div>
                 <p className="tabular-nums">
                   {c.frozen_daily_rate != null ? `${formatMoney(c.frozen_daily_rate)}/يوم` : null}
-                  {c.frozen_daily_rate != null && (c.final_total != null || c.period_rent != null) ? ' · ' : null}
-                  {c.final_total != null ? formatMoney(c.final_total) : (c.period_rent != null ? formatMoney(c.period_rent) : (c.frozen_daily_rate == null ? '—' : null))}
+                  {c.frozen_daily_rate != null && (c.charge_total != null || c.final_total != null || c.display_period_rent != null || c.period_rent != null) ? ' · ' : null}
+                  {c.charge_total != null ? formatMoney(c.charge_total) : (c.final_total != null ? formatMoney(c.final_total) : (c.display_period_rent != null ? formatMoney(c.display_period_rent) : (c.period_rent != null ? formatMoney(c.period_rent) : (c.frozen_daily_rate == null ? '—' : null))))}
                 </p>
                 <div className="vd-no-print">
                   <ContractActionsBar
@@ -2034,7 +2114,16 @@ export function VehicleDetailPage() {
               mobile="wrap"
               items={[
                 { id: 'days', label: 'أيام الإيجار', value: openMonth.rented_days, format: 'number' },
-                { id: 'rent', label: 'فلوس الإيجار', value: openMonth.money_hidden ? '—' : openMonth.revenue, format: openMonth.money_hidden ? undefined : 'money' },
+                { id: 'rent', label: 'مستحق الإيجار', value: openMonth.money_hidden ? '—' : openMonth.revenue, format: openMonth.money_hidden ? undefined : 'money' },
+                { id: 'received', label: 'مستلم فعلاً', value: openMonth.money_hidden ? '—' : (openMonth.received ?? 0), format: openMonth.money_hidden ? undefined : 'money', tone: 'success' },
+                {
+                  id: 'uncollected',
+                  label: 'غير مستلم',
+                  value: openMonth.money_hidden ? '—' : (openMonth.uncollected ?? 0),
+                  format: openMonth.money_hidden ? undefined : 'money',
+                  tone: !openMonth.money_hidden && (openMonth.uncollected ?? 0) > 0 ? 'warning' : 'default',
+                  hint: 'لا يدخل صافي الربح',
+                },
                 { id: 'maint', label: 'الصيانات', value: openMonth.maintenance, format: 'money', tone: 'warning' },
                 { id: 'exp', label: 'مصاريف العربية', value: openMonth.expenses, format: 'money', tone: 'warning' },
                 {
@@ -2046,7 +2135,7 @@ export function VehicleDetailPage() {
                 },
                 {
                   id: 'profit',
-                  label: 'صافي الربح',
+                  label: 'صافي الربح (على المستلم)',
                   value: openMonth.money_hidden || openMonth.profit == null ? '—' : openMonth.profit,
                   format: openMonth.money_hidden || openMonth.profit == null ? undefined : 'money',
                   tone: openMonth.profit == null || openMonth.money_hidden

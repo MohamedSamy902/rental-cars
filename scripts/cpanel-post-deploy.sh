@@ -89,10 +89,20 @@ echo "==> تصحيح رسوم/أيام التأخير التلقائية (إن �
 "$PHP_BIN" artisan contracts:correct-auto-late-closes --apply --force --surplus=credit \
   2>/dev/null || echo "تنبيه: contracts:correct-auto-late-closes تُخطّي أو غير متاح بعد"
 
+# مرآة مكررة فوق مصروف أصلي: أعد ربط حركة العهدة واحذف المرآة ناعماً — بلا قيد ولا خصم جديد (ك٫١).
+echo "==> إزالة مرايا مصروف العهدة المكررة"
+"$PHP_BIN" artisan expenses:dedupe-petty-mirrors --apply --force \
+  2>/dev/null || echo "تنبيه: expenses:dedupe-petty-mirrors تُخطّي أو غير متاح بعد"
+
 # مرآة صرف العهدة اليتيم كمصروفات ظاهرة — بلا خصم إضافي (ك٫١).
 echo "==> مرآة صرف العهدة بلا مصروف → /expenses"
 "$PHP_BIN" artisan expenses:backfill-from-petty-spends --apply --force \
   2>/dev/null || echo "تنبيه: expenses:backfill-from-petty-spends تُخطّي أو غير متاح بعد"
+
+# كشف شهر لم ينتهِ اعتُمد مبكراً وبلا صرف يرجع مسودة حتى تُسجَّل سلف الشهر (ك٫١).
+echo "==> إرجاع اعتماد رواتب مبكر لشهر لم ينتهِ"
+"$PHP_BIN" artisan payroll:reopen-premature-approvals --apply --force \
+  2>/dev/null || echo "تنبيه: payroll:reopen-premature-approvals تُخطّي أو غير متاح بعد"
 
 # نسبة صرف ملاك/رواتب لشهور التصفية (FIFO · تزايدي · ك٫١).
 echo "==> تسوية نسب شهور الملاك والرواتب"
@@ -103,6 +113,16 @@ echo "==> تسوية نسب شهور الملاك والرواتب"
 echo "==> مزامنة إثبات الإيجار rent_recog"
 "$PHP_BIN" artisan accounting:sync-rent-recognition \
   2>/dev/null || echo "تنبيه: accounting:sync-rent-recognition تُخطّي أو غير متاح بعد"
+
+# ملخص الربحية المشتق صار على «المستلم فعلاً» — أعد بناء الشهر الحالي والسابق (جدول مشتق فقط، بلا مساس بصفوف الأعمال).
+echo "==> إعادة بناء ملخص الربحية المشتق"
+"$PHP_BIN" artisan profitability:rebuild-month-summaries --previous \
+  2>/dev/null || echo "تنبيه: profitability:rebuild-month-summaries تُخطّي أو غير متاح بعد"
+
+# فحص سلامة الحسابات — قراءة فقط، يطبع النتيجة في اللوج ولا يعدّل بيانات (ك٫١).
+echo "==> فحص سلامة الحسابات (قراءة فقط)"
+"$PHP_BIN" artisan accounting:audit-integrity \
+  2>/dev/null || echo "تنبيه: accounting:audit-integrity تُخطّي أو غير متاح بعد"
 
 "$PHP_BIN" artisan config:cache
 "$PHP_BIN" artisan route:cache

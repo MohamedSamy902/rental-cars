@@ -110,6 +110,7 @@ export type Contract = {
   odometer_in?: number
   final_total?: number
   period_rent?: number
+  display_period_rent?: number
   damage_fee?: number
   other_fees?: number
   other_fees_description?: string | null

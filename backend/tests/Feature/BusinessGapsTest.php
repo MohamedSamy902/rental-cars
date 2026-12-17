@@ -10,6 +10,7 @@ use App\Models\User;
 use App\Models\Vehicle;
 use App\Services\Accounting\AccountingService;
 use App\Support\PermissionCatalog;
+use Carbon\Carbon;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Laravel\Sanctum\Sanctum;
 use Tests\TestCase;
@@ -135,11 +136,13 @@ class BusinessGapsTest extends TestCase
             'vehicle_id' => $vehicle->id,
         ])->assertCreated();
 
+        $settled = now()->subMonthNoOverflow();
         $runId = $this->postJson('/api/payroll/draft', [
-            'year' => (int) now()->format('Y'),
-            'month' => (int) now()->format('n'),
+            'year' => (int) $settled->format('Y'),
+            'month' => (int) $settled->format('n'),
         ])->assertCreated()->json('data.id');
 
+        Carbon::setTestNow(now()->copy()->addMonth()->startOfMonth()->addDay());
         $this->postJson("/api/payroll/{$runId}/approve")->assertOk()
             ->assertJsonPath('data.status', 'approved');
 

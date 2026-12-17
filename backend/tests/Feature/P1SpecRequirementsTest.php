@@ -25,6 +25,7 @@ use App\Services\Fleet\VehicleAssetService;
 use App\Services\Fleet\VehicleRecommendationService;
 use App\Services\Operations\EmployeeAssignmentService;
 use App\Support\PermissionCatalog;
+use Carbon\Carbon;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Laravel\Sanctum\Sanctum;
 use Tests\TestCase;
@@ -143,10 +144,13 @@ class P1SpecRequirementsTest extends TestCase
 
     public function test_salary_advances_crud_and_payroll_deduction(): void
     {
+        $settled = now()->subMonthNoOverflow();
+        $advancedOn = $settled->copy()->startOfMonth()->addDays(4)->toDateString();
+
         $deletable = $this->postJson('/api/salary-advances', [
             'employee_id' => $this->employee->id,
             'amount' => 200,
-            'advanced_on' => now()->toDateString(),
+            'advanced_on' => $advancedOn,
             'method' => 'cash',
         ])->assertCreated()->json('data.id');
 
@@ -155,23 +159,24 @@ class P1SpecRequirementsTest extends TestCase
         $this->postJson('/api/salary-advances', [
             'employee_id' => $this->employee->id,
             'amount' => 1000,
-            'advanced_on' => now()->toDateString(),
+            'advanced_on' => $advancedOn,
             'method' => 'cash',
         ])->assertCreated();
 
-        $this->getJson('/api/salary-advances?year='.now()->year.'&month='.now()->month)
+        $this->getJson('/api/salary-advances?year='.$settled->year.'&month='.$settled->month)
             ->assertOk()
             ->assertJsonCount(1, 'data');
 
         $this->postJson('/api/payroll/draft', [
-            'year' => (int) now()->format('Y'),
-            'month' => (int) now()->format('n'),
+            'year' => (int) $settled->format('Y'),
+            'month' => (int) $settled->format('n'),
         ])->assertCreated()
             ->assertJsonPath('data.lines.0.advances', 1000)
             ->assertJsonPath('data.lines.0.net_amount', 4000);
 
         $runId = (int) \App\Models\PayrollRun::query()->value('id');
         $lineId = (int) \App\Models\PayrollLine::query()->value('id');
+        Carbon::setTestNow(now()->copy()->addMonth()->startOfMonth()->addDay());
         $this->postJson("/api/payroll/{$runId}/approve")->assertOk();
 
         $this->postJson("/api/payroll/lines/{$lineId}/payout", [
@@ -220,7 +225,7 @@ class P1SpecRequirementsTest extends TestCase
     public function test_profitability_month_over_month_and_report_endpoints(): void
     {
         $thisMonth = now()->startOfMonth();
-        $this->makeContract([
+        $revContract = $this->makeContract([
             'number' => 'C-P1-REV',
             'vehicle_id' => $this->vehicleA->id,
             'status' => 'completed',
@@ -230,6 +235,10 @@ class P1SpecRequirementsTest extends TestCase
             'period_rent' => 5000,
             'final_total' => 5000,
             'approved_days' => 5,
+        ]);
+        \App\Models\Payment::query()->create([
+            'amount' => 5000, 'paid_at' => $thisMonth->copy()->addDays(2), 'method' => 'cash', 'direction' => 'in',
+            'reference' => 'RCV-'.uniqid(), 'link_type' => 'contract', 'link_id' => $revContract->id,
         ]);
         Expense::query()->create([
             'title' => 'مصروف سيارة',
