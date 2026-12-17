@@ -621,6 +621,58 @@ class AccountingService
     }
 
     /**
+     * صافي قيد إقفال العقد وتصحيحاته على حساب إيراد (دائن − مدين).
+     * الخصم يظهر سالباً على 4000 لأن الإقفال يدين حساب الإيجار.
+     */
+    public function contractCloseAccountNet(int $contractId, string $accountCode): int
+    {
+        $this->ensureChartOfAccounts();
+        $account = $this->accountByCode($accountCode);
+        $entryIds = JournalEntry::query()
+            ->where(function ($q) use ($contractId) {
+                $q->where('source', 'contract_close:'.$contractId)
+                    ->orWhere('source', 'like', 'contract_close_excess_adj:'.$contractId.':%')
+                    ->orWhere('source', 'like', 'contract_close_income_adj:'.$contractId.':%')
+                    ->orWhere('source', 'like', 'contract_price_adj:'.$contractId.':%');
+            })
+            ->pluck('id');
+        if ($entryIds->isEmpty()) {
+            return 0;
+        }
+
+        return (int) JournalLine::query()
+            ->whereIn('journal_entry_id', $entryIds)
+            ->where('account_id', $account->id)
+            ->sum('credit')
+            - (int) JournalLine::query()
+                ->whereIn('journal_entry_id', $entryIds)
+                ->where('account_id', $account->id)
+                ->sum('debit');
+    }
+
+    /**
+     * يسوّي حساب إقفال العقد إلى الصافي المطلوب بقيد تصحيحي، بلا إعادة كتابة القيد الأصلي.
+     */
+    public function trueUpContractCloseIncome(
+        Contract $contract,
+        string $accountCode,
+        int $targetNet,
+        string $narration,
+        ?int $userId = null,
+    ): ?JournalEntry {
+        $posted = $this->contractCloseAccountNet((int) $contract->id, $accountCode);
+
+        return $this->postContractCloseIncomeAdjustment(
+            $contract,
+            $accountCode,
+            $posted - $targetNet,
+            $narration,
+            $userId,
+            'contract_price_adj',
+        );
+    }
+
+    /**
      * قيد تصحيحي تزايدي على حساب إيراد بعد الإقفال (ك٫١).
      * $delta الموجب = تخفيض الإيراد (مدين حساب الإيراد / دائن 1200).
      */

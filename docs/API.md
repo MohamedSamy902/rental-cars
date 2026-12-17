@@ -350,7 +350,7 @@ Query شائع: `?per_page=50&page=1&search=...`
 | POST | `/contracts` | إنشاء → `pending` |
 | GET | `/contracts/{id}` | تفاصيل + deposit + inspections + `return_km_basis` (`prior_driven_km` · `segment_start_odometer`) لتقدير كيلو الزيادة عند الاستلام |
 | POST | `/contracts/{id}/approve` | → `approved` + تثبيت أسعار |
-| ~~POST `/contracts/{id}/pricing`~~ | **ملغى** — لا تعديل أسعار بعد الإنشاء |
+| POST `/contracts/{id}/pricing` | سوبر أدمن: تعديل أسعار عقد معتمد/نشط/مكتمل. تغيير السعر يعيد إيجار المدة والإجمالي والمتبقي؛ إيجار مدة مكتوب مختلف يُعتمد. العقد النشط/المكتمل يسوّي إثبات الإيجار، والمكتمل يسوّي رسوم الإقفال بقيد تصحيحي. قيد المراجعة يبقى قابلاً للتعديل |
 | POST | `/contracts/{id}/vehicle-value` | تحديث التزام ثمن العربية (نص حر) قبل التسليم · `contracts.update` |
 | POST | `/contracts/{id}/handover` | → `active` + فحص تسليم |
 | POST | `/contracts/{id}/return` | → `completed` + إجمالي نهائي |

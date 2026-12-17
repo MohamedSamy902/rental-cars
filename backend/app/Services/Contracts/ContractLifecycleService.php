@@ -608,7 +608,8 @@ class ContractLifecycleService
     }
 
     /**
-     * تعديل أسعار بعد الاعتماد — موقوف.
+     * تعديل أسعار العقد. قيد المراجعة كما هو. بعد الموافقة للسوبر أدمن فقط،
+     * ويُعاد احتساب الإيجار والإجمالي وتُسوَّى قيود الإيراد بقيد تصحيحي.
      *
      * @param  array<string, mixed>  $data
      */
@@ -618,7 +619,292 @@ class ContractLifecycleService
             return $this->updatePending($contract, $data, $userId, true);
         }
 
-        throw new DomainException('لا يمكن تعديل أسعار العقد بعد موافقة الإدارة.');
+        if (! in_array($contract->status, ['approved', 'active', 'completed'], true)) {
+            throw new DomainException('لا يمكن تعديل أسعار عقد ملغي.');
+        }
+
+        return DB::transaction(function () use ($contract, $data, $userId) {
+            /** @var Contract $locked */
+            $locked = Contract::query()->whereKey($contract->id)->lockForUpdate()->firstOrFail();
+            if (! in_array($locked->status, ['approved', 'active', 'completed'], true)) {
+                throw new DomainException('لا يمكن تعديل أسعار عقد ملغي.');
+            }
+
+            $before = [
+                'frozen_daily_rate' => (int) $locked->frozen_daily_rate,
+                'frozen_half_monthly_rate' => (int) ($locked->frozen_half_monthly_rate ?? 0),
+                'frozen_monthly_rate' => (int) ($locked->frozen_monthly_rate ?? 0),
+                'period_rent' => (int) ($locked->period_rent ?? 0),
+                'discount' => (int) $locked->discount,
+                'other_fees' => (int) $locked->other_fees,
+                'delivery_service_fee' => (int) ($locked->delivery_service_fee ?? 0),
+                'excess_km_amount' => (int) $locked->excess_km_amount,
+                'final_total' => (int) ($locked->final_total ?? 0),
+                'frozen_daily_km_allowance' => (int) ($locked->frozen_daily_km_allowance ?? 0),
+                'frozen_excess_km_rate' => (int) ($locked->frozen_excess_km_rate ?? 0),
+                'prepaid_excess_km_amount' => (int) ($locked->prepaid_excess_km_amount ?? 0),
+                'frozen_agreed_deposit' => (int) ($locked->frozen_agreed_deposit ?? 0),
+            ];
+            $prepaidWasIncluded = $this->completedFinalIncludesPrepaid($locked);
+
+            $daily = array_key_exists('daily_rate', $data) ? (int) $data['daily_rate'] : (int) $locked->frozen_daily_rate;
+            $half = array_key_exists('half_monthly_rate', $data) && $data['half_monthly_rate'] !== null
+                ? (int) $data['half_monthly_rate']
+                : (int) ($locked->frozen_half_monthly_rate ?? 0);
+            $monthly = array_key_exists('monthly_rate', $data) && $data['monthly_rate'] !== null
+                ? (int) $data['monthly_rate']
+                : (int) ($locked->frozen_monthly_rate ?? 0);
+            $kmAllowance = array_key_exists('daily_km_allowance', $data)
+                ? (int) $data['daily_km_allowance']
+                : (int) ($locked->frozen_daily_km_allowance ?? self::DEFAULT_DAILY_KM_ALLOWANCE);
+            $excessRate = array_key_exists('excess_km_rate', $data)
+                ? (int) $data['excess_km_rate']
+                : (int) ($locked->frozen_excess_km_rate ?? self::DEFAULT_EXCESS_KM_RATE);
+            $discount = array_key_exists('discount', $data) ? (int) $data['discount'] : (int) $locked->discount;
+            $otherFees = array_key_exists('other_fees', $data) ? (int) $data['other_fees'] : (int) $locked->other_fees;
+
+            $days = $this->pricingDays($locked);
+            $basis = $this->pricing->normalizeRentBasis($locked->rent_basis ?: ContractPricingService::BASIS_DAILY);
+            $calculatedRent = $this->pricing->periodRent(
+                $days,
+                $basis,
+                $daily,
+                $half > 0 ? $half : null,
+                $monthly > 0 ? $monthly : null,
+            );
+            $previousRent = (int) ($locked->period_rent ?? 0);
+            if ($previousRent <= 0) {
+                $previousRent = $this->ledgerMath->displayPeriodRent($locked);
+            }
+            $ratesChanged = $daily !== $before['frozen_daily_rate']
+                || ($half > 0 && $half !== $before['frozen_half_monthly_rate'])
+                || ($monthly > 0 && $monthly !== $before['frozen_monthly_rate']);
+            $periodRent = $calculatedRent;
+            if (array_key_exists('period_rent_amount', $data) && $data['period_rent_amount'] !== null && $data['period_rent_amount'] !== '') {
+                $writtenRent = max(0, (int) $data['period_rent_amount']);
+                // الشيت يرسل إيجار المدة المعروض. لو السعر اتغيّر والقيمة لسه القديمة، يُعاد الحساب من الشريحة.
+                if (! $ratesChanged || $writtenRent !== $previousRent) {
+                    $periodRent = $writtenRent;
+                }
+            }
+            if ($periodRent !== $calculatedRent) {
+                $unit = $this->pricing->unitRateFromPeriodRent($days, $basis, $periodRent);
+                if ($unit > 0) {
+                    if ($basis === ContractPricingService::BASIS_HALF_MONTHLY) {
+                        $half = $unit;
+                    } elseif ($basis === ContractPricingService::BASIS_MONTHLY) {
+                        $monthly = $unit;
+                    } else {
+                        $daily = $unit;
+                    }
+                }
+            }
+
+            $allowedKm = $this->pricing->allowedKilometers($kmAllowance, $days);
+            $prepaidKm = (int) ($locked->prepaid_excess_km ?? 0);
+            $prepaidAmount = (int) ($locked->prepaid_excess_km_amount ?? 0);
+            $oldExcessRate = (int) ($before['frozen_excess_km_rate']);
+            if ($prepaidKm > 0 && $prepaidAmount === $prepaidKm * max(0, $oldExcessRate) && $excessRate !== $oldExcessRate) {
+                $prepaidAmount = $this->pricing->prepaidExcessAmount($prepaidKm, $excessRate);
+            }
+
+            $excessKm = $locked->excess_km !== null ? (int) $locked->excess_km : null;
+            $excessAmount = (int) $locked->excess_km_amount;
+            $allowanceChanged = $kmAllowance !== $before['frozen_daily_km_allowance'];
+            $rateChanged = $excessRate !== $oldExcessRate;
+            if (
+                $locked->status === 'completed'
+                && $locked->odometer_in !== null
+                && ($excessKm !== null || $excessAmount > 0)
+                && ($allowanceChanged || $rateChanged)
+            ) {
+                $driven = $this->accumulatedDrivenKm($locked, (int) $locked->odometer_in);
+                $previousExcessKm = $excessKm ?? max(0, $driven - $this->pricing->allowedKilometers($before['frozen_daily_km_allowance'], $days));
+                $previousBillable = $this->pricing->billableExcessKilometers($previousExcessKm, $prepaidKm);
+                $wasFormula = $excessAmount === $previousBillable * max(0, $oldExcessRate);
+                $excessKm = max(0, $driven - $allowedKm);
+                if ($wasFormula) {
+                    $excessAmount = $this->pricing->billableExcessKilometers($excessKm, $prepaidKm) * max(0, $excessRate);
+                }
+            }
+
+            $deposit = array_key_exists('deposit', $data) ? (int) $data['deposit'] : (int) $locked->frozen_agreed_deposit;
+            $previousDeposit = (int) $locked->frozen_agreed_deposit;
+
+            $locked->fill([
+                'frozen_daily_rate' => $daily,
+                'frozen_half_monthly_rate' => $half > 0 ? $half : $locked->frozen_half_monthly_rate,
+                'frozen_monthly_rate' => $monthly > 0 ? $monthly : $locked->frozen_monthly_rate,
+                'frozen_daily_km_allowance' => $kmAllowance,
+                'frozen_excess_km_rate' => $excessRate,
+                'frozen_agreed_deposit' => $deposit,
+                'prepaid_excess_km_amount' => $prepaidAmount,
+                'allowed_km' => $allowedKm,
+                'discount' => $discount,
+                'other_fees' => $otherFees,
+                'other_fees_description' => array_key_exists('other_fees_description', $data)
+                    ? $data['other_fees_description']
+                    : $locked->other_fees_description,
+                'period_rent' => $periodRent,
+                'excess_km' => $excessKm,
+                'excess_km_amount' => $excessAmount,
+            ]);
+
+            if ($deposit !== $previousDeposit) {
+                $received = Deposit::query()->where('contract_id', $locked->id)->lockForUpdate()->first();
+                if (
+                    $received
+                    && $received->status === 'received'
+                    && (int) $received->original_amount === $previousDeposit
+                    && (int) $received->deductions_total === 0
+                ) {
+                    $received->original_amount = $deposit;
+                    $received->save();
+                }
+            }
+
+            if (
+                array_key_exists('has_delivery_service', $data)
+                || array_key_exists('delivery_service_fee', $data)
+                || array_key_exists('delivery_service_notes', $data)
+            ) {
+                $locked->fill($this->pricing->normalizeDeliveryService(
+                    $data,
+                    (bool) $locked->has_delivery_service,
+                    (int) ($locked->delivery_service_fee ?? 0),
+                    $locked->delivery_service_notes,
+                ));
+            }
+
+            $prepaidForFinal = $locked->status === 'completed'
+                ? ($prepaidWasIncluded ? $prepaidAmount : 0)
+                : $prepaidAmount;
+            $final = (int) round($this->pricing->finalTotal([
+                'period_rent' => $periodRent,
+                'discount' => $discount,
+                'prepaid_excess_km_fee' => $prepaidForFinal,
+                'excess_km_fee' => $locked->status === 'completed' ? $excessAmount : 0,
+                'damage_fee' => $locked->status === 'completed' ? (int) $locked->damage_fee : 0,
+                'operating_insurance_fee' => (int) ($locked->frozen_operating_insurance_fee ?? 0),
+                'other_fees' => $otherFees,
+                'delivery_service_fee' => (int) ($locked->delivery_service_fee ?? 0),
+            ]));
+            if ($final < 0) {
+                throw new DomainException('الخصم أكبر من إجمالي العقد.');
+            }
+            // الدفتر يعتمد final_total المخزّن إن كان موجباً حتى قبل ختم الإقفال.
+            $locked->final_total = $final;
+
+            $locked->save();
+
+            if (in_array($locked->status, ['active', 'completed'], true)) {
+                $this->accounting->realignContractRentRecognition($locked->fresh(), $userId, true);
+            }
+
+            if ($locked->status === 'completed') {
+                $fresh = $locked->fresh();
+                if ($discount !== $before['discount']) {
+                    $this->accounting->trueUpContractCloseIncome(
+                        $fresh,
+                        '4000',
+                        -$discount,
+                        'تعديل خصم عقد '.$locked->number,
+                        $userId,
+                    );
+                }
+                $excessRevenue = $prepaidForFinal + $excessAmount;
+                $previousExcessRevenue = ($prepaidWasIncluded ? $before['prepaid_excess_km_amount'] : 0) + $before['excess_km_amount'];
+                if ($excessRevenue !== $previousExcessRevenue) {
+                    $this->accounting->trueUpContractCloseIncome(
+                        $fresh,
+                        '4100',
+                        $excessRevenue,
+                        'تعديل كم زيادة عقد '.$locked->number,
+                        $userId,
+                    );
+                }
+                if ($otherFees !== $before['other_fees']) {
+                    $this->accounting->trueUpContractCloseIncome(
+                        $fresh,
+                        '4300',
+                        (int) ($locked->frozen_operating_insurance_fee ?? 0) + $otherFees,
+                        'تعديل رسوم عقد '.$locked->number,
+                        $userId,
+                    );
+                }
+                $deliveryFee = (int) ($locked->delivery_service_fee ?? 0);
+                if ($deliveryFee !== $before['delivery_service_fee']) {
+                    $this->accounting->trueUpContractCloseIncome(
+                        $fresh,
+                        '4400',
+                        $deliveryFee,
+                        'تعديل خدمة تسليم عقد '.$locked->number,
+                        $userId,
+                    );
+                }
+            }
+
+            AuditLog::query()->create([
+                'user_id' => $userId,
+                'action' => 'contract_pricing_updated',
+                'record_type' => Contract::class,
+                'record_id' => $locked->id,
+                'before' => $before,
+                'after' => [
+                    'frozen_daily_rate' => (int) $locked->frozen_daily_rate,
+                    'period_rent' => (int) $locked->period_rent,
+                    'final_total' => (int) ($locked->final_total ?? 0),
+                    'discount' => (int) $locked->discount,
+                    'other_fees' => (int) $locked->other_fees,
+                ],
+            ]);
+
+            return $locked->fresh(['customer', 'vehicle', 'deposit']);
+        });
+    }
+
+    private function pricingDays(Contract $contract): int
+    {
+        $days = (int) ($contract->approved_days ?: $contract->booked_days ?: 0);
+        if ($days <= 0 && $contract->starts_at) {
+            $end = $contract->status === 'completed' && $contract->actual_ends_at
+                ? $contract->actual_ends_at
+                : $contract->planned_ends_at;
+            if ($end) {
+                $days = $this->pricing->countRentalDays(
+                    $contract->starts_at,
+                    $end,
+                    $this->fractionDayThreshold(),
+                    $this->dayBasisFor($contract),
+                );
+            }
+        }
+
+        return max(1, $days);
+    }
+
+    /** إقفال بمبلغ كم يدوي قد يستبعد الباقة المدفوعة مقدماً من الإجمالي حتى لا تُحسب مرتين. */
+    private function completedFinalIncludesPrepaid(Contract $contract): bool
+    {
+        $prepaid = (int) ($contract->prepaid_excess_km_amount ?? 0);
+        if ($contract->status !== 'completed' || $prepaid <= 0 || $contract->final_total === null) {
+            return true;
+        }
+
+        $parts = [
+            'period_rent' => (int) ($contract->period_rent ?? 0),
+            'discount' => (int) $contract->discount,
+            'excess_km_fee' => (int) $contract->excess_km_amount,
+            'damage_fee' => (int) $contract->damage_fee,
+            'operating_insurance_fee' => (int) ($contract->frozen_operating_insurance_fee ?? 0),
+            'other_fees' => (int) $contract->other_fees,
+            'delivery_service_fee' => (int) ($contract->delivery_service_fee ?? 0),
+        ];
+        $withPrepaid = (int) round($this->pricing->finalTotal($parts + ['prepaid_excess_km_fee' => $prepaid]));
+        $withoutPrepaid = (int) round($this->pricing->finalTotal($parts + ['prepaid_excess_km_fee' => 0]));
+        $final = (int) $contract->final_total;
+
+        return ! ($final === $withoutPrepaid && $final !== $withPrepaid);
     }
 
     /**
