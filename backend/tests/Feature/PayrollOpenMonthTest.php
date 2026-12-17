@@ -82,6 +82,35 @@ class PayrollOpenMonthTest extends TestCase
         $this->assertSame('draft', $run->fresh()->status);
     }
 
+
+    public function test_advance_in_open_month_is_accepted_even_if_lines_show_paid_amount(): void
+    {
+        $run = PayrollRun::query()->create([
+            'year' => 2026,
+            'month' => 12,
+            'status' => 'approved',
+            'total_amount' => 8000,
+            'approved_at' => now(),
+        ]);
+        $run->lines()->create([
+            'employee_id' => $this->employee->id,
+            'base_salary' => 8000,
+            'allowances' => 0,
+            'deductions' => 0,
+            'net_amount' => 8000,
+            'paid_amount' => 2000,
+        ]);
+
+        $this->postJson('/api/salary-advances', [
+            'employee_id' => $this->employee->id,
+            'amount' => 500,
+            'advanced_on' => '2026-12-17',
+            'method' => 'cash',
+        ])->assertCreated();
+
+        $this->assertSame(7500, (int) $run->fresh()->lines()->first()->net_amount);
+    }
+
     public function test_advance_is_blocked_after_an_ended_month_is_approved(): void
     {
         $run = $this->postJson('/api/payroll/draft', ['year' => 2026, 'month' => 11])

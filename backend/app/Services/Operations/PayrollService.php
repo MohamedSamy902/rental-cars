@@ -151,8 +151,8 @@ class PayrollService
         $month = (int) $on->format('n');
 
         $run = PayrollRun::query()->where(compact('year', 'month'))->first();
-        // شهر لم ينتهِ ولم يُصرف منه شيء: الاعتماد المبكر لا يمنع السلفة. بعد الصرف أو انتهاء الشهر يُقفل.
-        if ($run?->status === 'approved' && ($this->monthHasEnded($year, $month) || $this->runHasPayout($run))) {
+        // شهر لم ينتهِ: الاعتماد المبكر لا يمنع السلفة. بعد انتهاء الشهر واعتماد كشفه تُسجَّل على التالي.
+        if ($run?->status === 'approved' && $this->monthHasEnded($year, $month)) {
             throw new DomainException('كشف رواتب هذا الشهر معتمد — سجّل السلفة على الشهر التالي.');
         }
 
@@ -175,7 +175,7 @@ class PayrollService
                 'notes' => $data['notes'] ?? null,
             ]);
 
-            if ($run && ($run->status !== 'approved' || (! $this->monthHasEnded((int) $run->year, (int) $run->month) && ! $this->runHasPayout($run)))) {
+            if ($run && ($run->status !== 'approved' || ! $this->monthHasEnded((int) $run->year, (int) $run->month))) {
                 $line = $run->lines()->where('employee_id', $employee->id)->first();
                 if ($line) {
                     $this->recalculateLine($line, $run);
@@ -200,7 +200,7 @@ class PayrollService
     public function deleteAdvance(SalaryAdvance $advance, ?int $userId = null): void
     {
         $line = $advance->line()->with('run')->first();
-        if ($line?->run?->status === 'approved' && ($this->monthHasEnded((int) $line->run->year, (int) $line->run->month) || $this->runHasPayout($line->run))) {
+        if ($line?->run?->status === 'approved' && $this->monthHasEnded((int) $line->run->year, (int) $line->run->month)) {
             throw new DomainException('السلفة مخصومة في كشف رواتب معتمد ولا يمكن حذفها.');
         }
 
