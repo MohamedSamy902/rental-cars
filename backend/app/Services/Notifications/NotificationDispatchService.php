@@ -168,8 +168,9 @@ class NotificationDispatchService
             'employee' => $linkId ? '/employees/'.$linkId : '/hr',
             'violation' => '/violations',
             'inventory' => '/inventory',
-            'maintenance' => '/maintenance',
+            'maintenance' => $linkId ? '/maintenance/vehicles/'.$linkId : '/maintenance',
             'expense' => '/expenses',
+            'petty_cash' => $linkId ? '/petty-cash/'.$linkId : '/petty-cash',
             default => '/notifications',
         };
     }

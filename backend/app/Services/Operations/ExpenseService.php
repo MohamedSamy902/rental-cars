@@ -126,6 +126,14 @@ class ExpenseService
                     $expense->id,
                     allowNegativeBalance: true,
                 );
+                $this->pettyCash->notifyEmployeeCustodySpend(
+                    $actor->id,
+                    (int) $employeeId,
+                    $amount,
+                    'صرف من العهدة',
+                    'مصروف: '.($expense->title ?? '').($expense->notes ? ' · '.$expense->notes : ''),
+                    (string) $spentOn,
+                );
             }
 
             $this->postExpenseAccounting($expense, $actor->id);
@@ -241,6 +249,21 @@ class ExpenseService
                     'expense',
                     $locked->id,
                     allowNegativeBalance: true,
+                );
+            }
+
+            if ($before['from_petty_cash'] || $fromPetty) {
+                $this->pettyCash->notifyEmployeeCustodySpend(
+                    $actor->id,
+                    (int) ($fromPetty ? $employeeId : ($before['employee_id'] ?? 0)),
+                    $amount,
+                    'تعديل صرف عهدة',
+                    'المصروف: '.($normalized['title'] ?? $locked->title)
+                        .' · قبل: '.number_format((int) $before['amount'], 0, '.', ',').' ج.م'
+                        .' · بعد: '.number_format($amount, 0, '.', ',').' ج.م'
+                        .' · تاريخ قبل: '.($before['spent_on'] ?? '—')
+                        .' · تاريخ بعد: '.$spentOn,
+                    $spentOn,
                 );
             }
 

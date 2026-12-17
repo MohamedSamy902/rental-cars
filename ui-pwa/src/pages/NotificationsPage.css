@@ -266,10 +266,7 @@
   color: var(--text-muted);
   font-size: 0.84rem;
   line-height: 1.5;
-  display: -webkit-box;
-  -webkit-line-clamp: 3;
-  -webkit-box-orient: vertical;
-  overflow: hidden;
+  white-space: pre-line;
 }
 
 .nf-card__tags {

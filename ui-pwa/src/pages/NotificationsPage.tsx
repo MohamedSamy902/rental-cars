@@ -30,8 +30,9 @@ function shortcut(type?: string | null, id?: number | null): { to: string; label
   if (type === 'employee') return { to: id ? `/employees/${id}` : '/hr', label: 'الموظف' }
   if (type === 'violation') return { to: '/violations', label: 'المخالفات' }
   if (type === 'inventory') return { to: '/inventory', label: 'المخزون' }
-  if (type === 'maintenance') return { to: '/maintenance', label: 'الصيانة' }
+  if (type === 'maintenance') return { to: id ? `/maintenance/vehicles/${id}` : '/maintenance', label: 'الصيانة' }
   if (type === 'expense') return { to: '/expenses', label: 'المصروفات' }
+  if (type === 'petty_cash') return { to: id ? `/petty-cash/${id}` : '/petty-cash', label: 'سجل العهدة' }
   return null
 }
 
@@ -56,6 +57,8 @@ function categoryMeta(type?: string | null): { label: string; tone: 'brand' | 'w
       return { label: 'صيانة', tone: 'steel' }
     case 'expense':
       return { label: 'مصروف', tone: 'muted' }
+    case 'petty_cash':
+      return { label: 'عهدة', tone: 'warning' }
     case 'deposit':
       return { label: 'تأمين', tone: 'warning' }
     default:

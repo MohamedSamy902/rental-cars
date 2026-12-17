@@ -9,6 +9,7 @@ use App\Models\PettyCashAccount;
 use App\Models\PettyCashMovement;
 use App\Models\User;
 use App\Services\Accounting\AccountingService;
+use App\Services\Notifications\SuperAdminActivityNotifier;
 use App\Support\CivilDate;
 use App\Support\PettyCashSpendGuard;
 use DomainException;
@@ -18,6 +19,7 @@ class PettyCashService
 {
     public function __construct(
         private readonly AccountingService $accounting,
+        private readonly SuperAdminActivityNotifier $superAdminAlerts,
     ) {}
 
     public function assertKnownActor(?int $userId): User
@@ -224,6 +226,17 @@ class PettyCashService
                         $day,
                         $actor->id,
                     );
+                    $this->notifyCustodyChange(
+                        $actor->id,
+                        $existing->id,
+                        $sourceType === 'self_topup' ? 'إضافة عهدة من الموظف' : 'تغذية عهدة',
+                        $employee->name,
+                        $amount,
+                        $beforeBalance,
+                        $afterBalance,
+                        $day,
+                        $movement->notes,
+                    );
 
                     $this->writeAudit(
                         $actor->id,
@@ -282,6 +295,18 @@ class PettyCashService
                     $actor->id,
                 );
             }
+
+            $this->notifyCustodyChange(
+                $actor->id,
+                $created->id,
+                $sourceType === 'self_topup' ? 'إضافة عهدة من الموظف' : 'فتح عهدة',
+                $employee->name,
+                $amount,
+                0,
+                $afterBalance,
+                $day,
+                $movement?->notes,
+            );
 
             $this->writeAudit(
                 $actor->id,
@@ -436,6 +461,23 @@ class PettyCashService
                     'adjust' => 'petty_cash_adjust',
                 },
             };
+
+            $moveTitle = match ($type) {
+                'topup' => 'تغذية عهدة',
+                'return' => 'مرتجع عهدة',
+                default => 'تعديل رصيد العهدة',
+            };
+            $this->notifyCustodyChange(
+                $actor->id,
+                $locked->id,
+                $moveTitle,
+                (string) ($locked->employee?->name ?? ''),
+                $type === 'adjust' ? abs($afterBalance - $beforeBalance) : $amount,
+                $beforeBalance,
+                $afterBalance,
+                $day,
+                $notes,
+            );
 
             $this->writeAudit(
                 $actor->id,
@@ -601,6 +643,18 @@ class PettyCashService
                 );
             }
             $locked->update(['balance' => $afterBalance]);
+
+            $this->notifyCustodyChange(
+                $actor->id,
+                $locked->id,
+                'تصفية عهدة',
+                (string) ($locked->employee?->name ?? ''),
+                $returnedAmount,
+                $beforeBalance,
+                $afterBalance,
+                $day,
+                $noteText,
+            );
 
             $this->writeAudit(
                 $actor->id,
@@ -850,6 +904,67 @@ class PettyCashService
 
             return $movement;
         });
+    }
+
+    public function notifyEmployeeCustodySpend(
+        ?int $actorId,
+        int $employeeId,
+        int $amount,
+        string $title,
+        string $detail,
+        ?string $movedOn = null,
+    ): void {
+        if ($this->superAdminAlerts->actorIsSuperAdmin($actorId) || $employeeId < 1) {
+            return;
+        }
+
+        $account = PettyCashAccount::query()->with('employee:id,name')->where('employee_id', $employeeId)->first();
+        $employeeName = (string) ($account?->employee?->name ?? '');
+        $balance = $account ? (int) $account->balance : 0;
+        $body = implode("\n", array_filter([
+            'المنفّذ: '.$this->superAdminAlerts->actorLabel($actorId),
+            'صاحب العهدة: '.($employeeName !== '' ? $employeeName : '—'),
+            'المبلغ: '.$this->superAdminAlerts->money($amount),
+            'رصيد العهدة الآن: '.$this->superAdminAlerts->money($balance),
+            $movedOn ? 'التاريخ: '.$movedOn : null,
+            $detail !== '' ? 'التفاصيل: '.$detail : null,
+        ]));
+
+        $this->superAdminAlerts->notify(
+            $actorId,
+            $title,
+            $body,
+            'petty_cash',
+            $account?->id,
+        );
+    }
+
+    private function notifyCustodyChange(
+        int $actorId,
+        int $accountId,
+        string $title,
+        string $employeeName,
+        int $amount,
+        int $beforeBalance,
+        int $afterBalance,
+        string $day,
+        ?string $notes,
+    ): void {
+        if ($this->superAdminAlerts->actorIsSuperAdmin($actorId)) {
+            return;
+        }
+
+        $body = implode("\n", array_filter([
+            'المنفّذ: '.$this->superAdminAlerts->actorLabel($actorId),
+            'صاحب العهدة: '.($employeeName !== '' ? $employeeName : '—'),
+            'المبلغ: '.$this->superAdminAlerts->money($amount),
+            'الرصيد قبل: '.$this->superAdminAlerts->money($beforeBalance),
+            'الرصيد بعد: '.$this->superAdminAlerts->money($afterBalance),
+            'التاريخ: '.$day,
+            $notes ? 'ملاحظات: '.$notes : null,
+        ]));
+
+        $this->superAdminAlerts->notify($actorId, $title, $body, 'petty_cash', $accountId);
     }
 
     /**

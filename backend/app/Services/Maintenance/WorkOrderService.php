@@ -12,6 +12,7 @@ use App\Models\WorkOrderLine;
 use App\Services\Accounting\AccountingService;
 use App\Services\Fleet\VehicleAvailabilityService;
 use App\Services\Inventory\FifoConsumptionService;
+use App\Services\Notifications\SuperAdminActivityNotifier;
 use App\Services\Operations\ExpenseService;
 use App\Services\Operations\PettyCashService;
 use App\Support\PettyCashSpendGuard;
@@ -27,6 +28,7 @@ class WorkOrderService
         private readonly AccountingService $accounting,
         private readonly PettyCashService $pettyCash,
         private readonly ExpenseService $expenses,
+        private readonly SuperAdminActivityNotifier $superAdminAlerts,
     ) {}
 
     /**
@@ -80,8 +82,10 @@ class WorkOrderService
                 $parts += $this->lineMoneyAmount($created);
             }
             $order->update(['parts_cost' => $parts]);
+            $order->load(['vehicle', 'lines.inventoryItem']);
+            $this->notifyMaintenanceSpend($order, $userId);
 
-            return $order->load(['vehicle', 'lines.inventoryItem']);
+            return $order;
         });
     }
 
@@ -240,6 +244,47 @@ class WorkOrderService
         }
 
         return (int) $line->quantity * (int) $line->unit_price;
+    }
+
+    private function notifyMaintenanceSpend(WorkOrder $order, ?int $userId): void
+    {
+        $parts = (int) $order->parts_cost;
+        $labor = (int) $order->labor_cost;
+        $total = $parts + $labor;
+        if ($total < 1) {
+            return;
+        }
+
+        $lines = $order->lines->map(function (WorkOrderLine $line) {
+            $source = $line->part_source === 'stock' ? 'مخزون' : 'شراء';
+            if ($line->part_source !== 'stock' && (bool) ($line->from_petty_cash ?? false)) {
+                $source = 'شراء من العهدة';
+            }
+
+            return trim((string) $line->description).' · '.$source.' · '.$this->superAdminAlerts->money($this->lineMoneyAmount($line));
+        })->filter()->implode(' | ');
+
+        $vehicle = $order->vehicle;
+        $body = implode("\n", array_filter([
+            'المنفّذ: '.$this->superAdminAlerts->actorLabel($userId),
+            'العربية: '.trim(($vehicle?->plate ?? '').' '.($vehicle?->brand ?? '').' '.($vehicle?->model ?? '')),
+            'أمر الشغل: #'.$order->id,
+            'تكلفة القطع: '.$this->superAdminAlerts->money($parts),
+            'المصنعية: '.$this->superAdminAlerts->money($labor),
+            'الإجمالي: '.$this->superAdminAlerts->money($total),
+            $order->workshop ? 'الورشة: '.$order->workshop : null,
+            $order->opened_at ? 'الوقت: '.$order->opened_at->format('Y-m-d H:i') : null,
+            $lines !== '' ? 'البنود: '.$lines : null,
+            $order->notes ? 'ملاحظات: '.$order->notes : null,
+        ]));
+
+        $this->superAdminAlerts->notify(
+            $userId,
+            'صرف صيانة',
+            $body,
+            'maintenance',
+            (int) $order->vehicle_id,
+        );
     }
 
     private function spendFromCustody(
