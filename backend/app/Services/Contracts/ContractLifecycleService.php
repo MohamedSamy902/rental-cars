@@ -676,14 +676,19 @@ class ContractLifecycleService
             if ($previousRent <= 0) {
                 $previousRent = $this->ledgerMath->displayPeriodRent($locked);
             }
-            $ratesChanged = $daily !== $before['frozen_daily_rate']
+            $dailyChanged = $daily !== $before['frozen_daily_rate'];
+            $ratesChanged = $dailyChanged
                 || ($half > 0 && $half !== $before['frozen_half_monthly_rate'])
                 || ($monthly > 0 && $monthly !== $before['frozen_monthly_rate']);
-            $periodRent = $calculatedRent;
+            // نفس حاسبة شاشة الإضافة: سعر اليوم × الأيام، أيّاً كانت الشريحة.
+            $dailyCalcRent = max(0, $daily * $days);
+            $periodRent = $dailyChanged ? $dailyCalcRent : $calculatedRent;
             if (array_key_exists('period_rent_amount', $data) && $data['period_rent_amount'] !== null && $data['period_rent_amount'] !== '') {
                 $writtenRent = max(0, (int) $data['period_rent_amount']);
-                // الشيت يرسل إيجار المدة المعروض. لو السعر اتغيّر والقيمة لسه القديمة، يُعاد الحساب من الشريحة.
-                if (! $ratesChanged || $writtenRent !== $previousRent) {
+                // لو سعر اليوم اتغيّر وإيجار المدة لسه الرقم القديم، تُعتمد حاسبة الأيام × سعر اليوم.
+                if ($dailyChanged && $writtenRent === $previousRent) {
+                    $periodRent = $dailyCalcRent;
+                } elseif (! $ratesChanged || $writtenRent !== $previousRent) {
                     $periodRent = $writtenRent;
                 }
             }

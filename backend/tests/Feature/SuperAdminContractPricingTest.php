@@ -177,6 +177,41 @@ class SuperAdminContractPricingTest extends TestCase
         $this->assertSame(2800, app(AccountingService::class)->rentRecognizedNet((int) $fresh->id, 2026, 12));
     }
 
+    public function test_daily_rate_calculator_sets_period_rent_on_half_monthly_contract(): void
+    {
+        $this->contract->forceFill([
+            'approved_days' => 12,
+            'booked_days' => 12,
+            'starts_at' => '2026-12-01 10:00:00',
+            'planned_ends_at' => '2026-12-13 10:00:00',
+            'actual_ends_at' => '2026-12-13 10:00:00',
+            'rent_basis' => 'half_monthly',
+            'frozen_daily_rate' => 500,
+            'frozen_half_monthly_rate' => 7500,
+            'period_rent' => 6000,
+            'other_fees' => 0,
+            'final_total' => 6000,
+        ])->save();
+
+        $this->postJson('/api/contracts/'.$this->contract->id.'/pricing', [
+            'daily_rate' => 600,
+            'half_monthly_rate' => 7500,
+            'monthly_rate' => 11000,
+            'period_rent_amount' => 6000,
+            'daily_km_allowance' => 200,
+            'excess_km_rate' => 5,
+            'deposit' => 1000,
+            'discount' => 0,
+            'other_fees' => 0,
+        ])->assertOk();
+
+        $fresh = $this->contract->fresh();
+        $this->assertSame(600, (int) $fresh->frozen_daily_rate);
+        $this->assertSame(7200, (int) $fresh->period_rent);
+        $this->assertSame(7200, (int) $fresh->final_total);
+        $this->assertSame(9000, (int) $fresh->frozen_half_monthly_rate);
+    }
+
     public function test_non_super_admin_cannot_change_price_after_approval(): void
     {
         $role = Role::query()->create(['name' => 'desk', 'label' => 'مكتب']);
