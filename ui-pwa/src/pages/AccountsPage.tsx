@@ -115,7 +115,12 @@ export function AccountsPage() {
         customers_outstanding: overview.data.customers_outstanding ?? 0,
       })
       setAccountsPage(1)
-      await loadPayments(1)
+      try {
+        await loadPayments(1)
+      } catch {
+        setPayments([])
+        setPaymentsMeta({ current_page: 1, last_page: 1, total: 0 })
+      }
     } catch (e) {
       setError((e as ApiError).message)
     } finally {
@@ -330,7 +335,7 @@ export function AccountsPage() {
                     <dd className="tabular-nums">{formatMoney(outflowTotal)}</dd>
                   </div>
                   <div className="ac-month__metric--net">
-                    <dt>صافي الربح الحقيقي</dt>
+                    <dt>صافي نقدي (ليس ربحاً محاسبياً)</dt>
                     <dd className={`tabular-nums ${net >= 0 ? 'ac-month__net--pos' : 'ac-month__net--neg'}`}>
                       {formatMoney(net)}
                     </dd>

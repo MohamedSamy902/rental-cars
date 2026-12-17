@@ -41,12 +41,15 @@ class ReportController extends Controller
             ->whereHas('account', fn ($q) => $q->where('code', '1200'))
             ->sum('credit');
 
+        // صافي الإيجار المعترف به (دائن − مدين: خصومات وعكوس) للشهور حتى الشهر الحالي فقط.
+        $currentYm = now()->format('Y-m');
         $rentByMonth = JournalLine::query()
             ->whereHas('account', fn ($q) => $q->where('code', '4000'))
             ->with('entry:id,entry_date')
             ->get()
             ->groupBy(fn ($line) => optional($line->entry?->entry_date)->format('Y-m') ?: 'unknown')
-            ->map(fn ($group, $ym) => ['ym' => $ym, 'total' => (int) $group->sum('credit')])
+            ->map(fn ($group, $ym) => ['ym' => $ym, 'total' => (int) $group->sum('credit') - (int) $group->sum('debit')])
+            ->filter(fn (array $row, $ym) => $ym !== 'unknown' && $ym <= $currentYm)
             ->sortKeysDesc()
             ->take(6)
             ->values();

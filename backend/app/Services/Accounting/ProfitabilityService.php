@@ -9,6 +9,7 @@ use App\Models\SalaryAdvance;
 use App\Models\Vehicle;
 use App\Models\WorkOrder;
 use Carbon\Carbon;
+use Illuminate\Support\Collection;
 
 class ProfitabilityService
 {
@@ -23,7 +24,7 @@ class ProfitabilityService
      * @return array<string, mixed>
      */
     /**
-     * @param  \Illuminate\Support\Collection<int, Vehicle>|null  $activeVehicles
+     * @param  Collection<int, Vehicle>|null  $activeVehicles
      */
     public function monthOverMonth(?Carbon $anchor = null, $activeVehicles = null, bool $withCashBridge = true): array
     {
@@ -74,7 +75,7 @@ class ProfitabilityService
     }
 
     /**
-     * @param  \Illuminate\Support\Collection<int, Vehicle>|null  $activeVehicles
+     * @param  Collection<int, Vehicle>|null  $activeVehicles
      * @return array{label:string,revenue:int,maintenance:int,expenses:int,operating_profit:int,vehicles:array<int,array<string,mixed>>}
      */
     public function monthSnapshot(Carbon $monthStart, $activeVehicles = null, bool $withCashBridge = true): array
@@ -92,7 +93,7 @@ class ProfitabilityService
     /**
      * التجميع المباشر — مصدر الحقيقة لإعادة بناء الملخص المشتق واختبارات التكافؤ.
      *
-     * @param  \Illuminate\Support\Collection<int, Vehicle>|null  $activeVehicles
+     * @param  Collection<int, Vehicle>|null  $activeVehicles
      * @return array{label:string,revenue:int,maintenance:int,expenses:int,operating_profit:int,vehicles:array<int,array<string,mixed>>}
      */
     public function computeMonthSnapshotLive(Carbon $monthStart, $activeVehicles = null): array
@@ -134,7 +135,9 @@ class ProfitabilityService
                 + (int) $w->labor_cost;
         }
 
+        // مرايا الصيانة محسوبة في parts_cost ومرايا المخزون تُصرف عند الاستهلاك — لا تُعدّ مرة ثانية.
         $expenseRows = Expense::query()
+            ->withoutPettyMirrors()
             ->whereBetween('spent_on', [$from->toDateString(), $to->toDateString()])
             ->get(['vehicle_id', 'amount', 'category', 'work_order_id']);
         $expenses = 0;
@@ -187,6 +190,19 @@ class ProfitabilityService
             ];
         }
 
+        $attributed = [
+            'revenue' => (int) collect($vehicles)->sum('revenue'),
+            'maintenance' => (int) collect($vehicles)->sum('maintenance'),
+            'expenses' => (int) collect($vehicles)->sum('expenses'),
+        ];
+        // مصروف بلا عربية وصيانة/مصروف عربيات خارج القائمة — يبقى في إجمالي الأسطول ويُخزَّن في اللقطة كصف مستقل.
+        $unattributed = [
+            'revenue' => $revenue - $attributed['revenue'],
+            'maintenance' => $maintenance - $attributed['maintenance'],
+            'expenses' => $expenses - $attributed['expenses'],
+        ];
+        $unattributed['operating_profit'] = $unattributed['revenue'] - $unattributed['maintenance'] - $unattributed['expenses'];
+
         return [
             'label' => $monthStart->translatedFormat('F Y'),
             'year' => $year,
@@ -197,6 +213,7 @@ class ProfitabilityService
             'expenses_unallocated' => $unallocated,
             'operating_profit' => $revenue - $maintenance - $expenses,
             'vehicles' => $vehicles,
+            'unattributed' => $unattributed,
         ];
     }
 

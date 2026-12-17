@@ -5,12 +5,12 @@ namespace Tests\Feature;
 use App\Models\Contract;
 use App\Models\Customer;
 use App\Models\JournalEntry;
-use App\Models\Payment;
 use App\Models\Role;
 use App\Models\TenantSetting;
 use App\Models\User;
 use App\Models\Vehicle;
 use App\Services\Accounting\AccountingService;
+use App\Services\Contracts\ContractAutoLateCloseCorrectionService;
 use App\Services\Contracts\ContractPricingService;
 use App\Support\PermissionCatalog;
 use Illuminate\Foundation\Testing\RefreshDatabase;
@@ -108,6 +108,9 @@ class CorrectAutoLateClosesTest extends TestCase
             'remaining_payment_method' => 'cash',
         ])->assertOk();
 
+        // الصفوف القديمة لا تحمل ختم الإقفال الجديد (total_locked_at).
+        Contract::query()->whereKey($id)->update(['total_locked_at' => null]);
+
         $c = Contract::query()->findOrFail($id);
         $this->assertSame(7500, (int) $c->final_total);
         $this->assertSame(2500, (int) $c->late_fee_amount);
@@ -172,6 +175,7 @@ class CorrectAutoLateClosesTest extends TestCase
 
         // Manually mark inflated days like the old calendar path would have stored
         Contract::query()->whereKey($id)->update([
+            'total_locked_at' => null,
             'approved_days' => 4,
             'period_rent' => 10000,
             'final_total' => 10000,
@@ -216,5 +220,16 @@ class CorrectAutoLateClosesTest extends TestCase
         ])->assertOk();
 
         $this->postJson("/api/contracts/{$id}/correct-auto-late")->assertStatus(422);
+    }
+
+    public function test_new_closes_with_manual_late_fee_are_never_candidates(): void
+    {
+        $this->assertFalse(app(ContractAutoLateCloseCorrectionService::class)->needsCorrection(
+            new Contract([
+                'status' => 'completed', 'late_fee_amount' => 2500, 'frozen_daily_rate' => 2500,
+                'tagged_late_days' => 1, 'total_locked_at' => now(),
+                'planned_ends_at' => now()->subDay(), 'actual_ends_at' => now(),
+            ])
+        ));
     }
 }

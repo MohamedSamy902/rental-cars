@@ -8,6 +8,7 @@ use App\Models\OwnerPayout;
 use App\Models\Payment;
 use App\Models\PayrollPayout;
 use App\Models\PettyCashMovement;
+use App\Services\Accounting\AccountingReviewService;
 use App\Services\Accounting\AccountingService;
 use App\Services\Accounting\PaymentMethodNormalizer;
 use Illuminate\Console\Command;
@@ -21,11 +22,12 @@ class AuditAccountingIntegrityCommand extends Command
 {
     protected $signature = 'accounting:audit-integrity
         {--months=3 : عدد الشهور الأخيرة المطبوعة}
-        {--samples=5 : أقصى عدد معرّفات مثال لكل فحص}';
+        {--samples=5 : أقصى عدد معرّفات مثال لكل فحص}
+        {--strict : إرجاع كود فشل عند وجود أي ملاحظة (للنشر/CI)}';
 
     protected $description = 'فحص سلامة الحسابات والأرقام (قراءة فقط · بلا تعديل بيانات)';
 
-    public function handle(AccountingService $accounting, PaymentMethodNormalizer $methods): int
+    public function handle(AccountingService $accounting, PaymentMethodNormalizer $methods, AccountingReviewService $review): int
     {
         $samples = max(1, (int) $this->option('samples'));
         $months = max(1, (int) $this->option('months'));
@@ -76,6 +78,10 @@ class AuditAccountingIntegrityCommand extends Command
             'استحقاقات ملاك قديمة متبقية (owner_month_dues)' => $this->count(OwnerMonthDue::query(), $samples),
         ];
 
+        foreach ($review->invariantChecks() as $inv) {
+            $checks[$inv['title']] = [$inv['count'], $inv['samples']];
+        }
+
         $accrualNet = $accounting->ownerAccrualExpenseNet();
         $out = [];
         $problems = 0;
@@ -92,7 +98,7 @@ class AuditAccountingIntegrityCommand extends Command
         $this->printExpenseDetails('مصروفات عهدة بلا حركة خصم — تفاصيل', $checks['مصروفات عهدة بلا حركة خصم'][1]);
         $this->line($problems === 0 ? 'النتيجة: لا ملاحظات.' : "النتيجة: {$problems} فحص يحتاج مراجعة (القراءة فقط — لم يُعدَّل شيء).");
 
-        return self::SUCCESS;
+        return $problems > 0 && $this->option('strict') ? self::FAILURE : self::SUCCESS;
     }
 
     /**

@@ -7,6 +7,8 @@ use App\Models\AuditLog;
 use App\Models\Expense;
 use App\Models\JournalEntry;
 use App\Models\JournalLine;
+use App\Models\PettyCashAccount;
+use App\Models\PettyCashMovement;
 use App\Models\User;
 use App\Models\WorkOrder;
 use App\Services\Accounting\AccountingService;
@@ -86,6 +88,9 @@ class ExpenseService
         $this->assertCategoryLinks($normalized);
 
         [$fromPetty, $employeeId] = $this->resolvePettyCashPolicy($normalized, $actor);
+        if (! $fromPetty) {
+            $this->assertDirectPaymentMethod($normalized['payment_method'] ?? null);
+        }
         if ($fromPetty && $employeeId) {
             $this->assertNewExpenseNotInLockedPeriod((int) $employeeId, $spentOn, $canOverrideLockedPeriod);
         }
@@ -176,6 +181,12 @@ class ExpenseService
         $this->assertCategoryLinks($normalized);
 
         [$fromPetty, $employeeId] = $this->resolvePettyCashPolicy($normalized, $actor);
+        if ($this->isMirrorExpense($expense)) {
+            throw new DomainException('هذا المصروف مرآة لصرف عهدة على أمر صيانة أو شراء مخزون — يُعدَّل من مصدره لا من المصروفات.');
+        }
+        if (! $fromPetty) {
+            $this->assertDirectPaymentMethod($normalized['payment_method'] ?? null);
+        }
         $wasLocked = $this->periods->isExpenseInLockedPeriod($expense);
         $this->periods->assertExpenseEditable($expense, $actor, $canOverrideLockedPeriod);
         if ($fromPetty && $employeeId) {
@@ -213,7 +224,9 @@ class ExpenseService
                 'payment_method' => $fromPetty ? 'petty_cash' : ($normalized['payment_method'] ?? 'cash'),
                 'vehicle_id' => $normalized['vehicle_id'],
                 'work_order_id' => $normalized['work_order_id'],
-                'employee_id' => $fromPetty ? $employeeId : null,
+                'employee_id' => $fromPetty
+                    ? $employeeId
+                    : (array_key_exists('employee_id', $normalized) ? ($normalized['employee_id'] ?: null) : $locked->employee_id),
                 'from_petty_cash' => $fromPetty,
                 'notes' => $normalized['notes'] ?? null,
             ]);
@@ -273,7 +286,7 @@ class ExpenseService
      */
     private function assertNewExpenseNotInLockedPeriod(int $employeeId, string $spentOn, bool $canOverride): void
     {
-        $account = \App\Models\PettyCashAccount::query()->where('employee_id', $employeeId)->first();
+        $account = PettyCashAccount::query()->where('employee_id', $employeeId)->first();
         if (! $account || $canOverride) {
             return;
         }
@@ -366,6 +379,29 @@ class ExpenseService
                     throw new DomainException('أمر الشغل غير مرتبط بهذه العربية.');
                 }
             }
+        }
+    }
+
+    /**
+     * مصروف مرآة = صرف عهدة مربوط بأمر صيانة أو دفعة مخزون: قيده الأصلي تحت مفتاح آخر، فتعديله يضاعف القيد.
+     */
+    private function isMirrorExpense(Expense $expense): bool
+    {
+        return PettyCashMovement::query()
+            ->where('expense_id', $expense->id)
+            ->whereIn('source_type', ['work_order', 'inventory_batch'])
+            ->exists();
+    }
+
+    private function assertDirectPaymentMethod(mixed $method): void
+    {
+        $value = trim((string) ($method ?? ''));
+        if ($value === '') {
+            return;
+        }
+        $canonical = app(PaymentMethodNormalizer::class)->canonical($value);
+        if (! in_array($canonical, ['cash', 'transfer', 'card', 'wallet'], true)) {
+            throw new DomainException('طريقة دفع المصروف المباشر: نقدي أو تحويل أو بطاقة أو محفظة (الصرف من العهدة له مساره).');
         }
     }
 

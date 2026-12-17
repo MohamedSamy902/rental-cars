@@ -3,9 +3,13 @@
 namespace Tests\Feature;
 
 use App\Models\Account;
+use App\Models\Customer;
+use App\Models\Employee;
 use App\Models\JournalEntry;
 use App\Models\JournalLine;
 use App\Models\Payment;
+use App\Models\SalaryAdvance;
+use App\Services\Accounting\AccountingReviewService;
 use App\Services\Accounting\AccountingService;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\DB;
@@ -57,6 +61,52 @@ class AuditAccountingIntegrityCommandTest extends TestCase
         $this->artisan('accounting:audit-integrity')
             ->expectsOutputToContain('لا ملاحظات')
             ->assertSuccessful();
+    }
+
+    public function test_strict_mode_fails_only_when_problems_exist(): void
+    {
+        app(AccountingService::class)->ensureChartOfAccounts();
+
+        $this->artisan('accounting:audit-integrity', ['--strict' => true])->assertSuccessful();
+
+        Payment::query()->create([
+            'amount' => 300, 'paid_at' => now(), 'method' => 'cash', 'direction' => 'in',
+            'reference' => 'NO-JOURNAL', 'link_type' => 'contract', 'link_id' => 1,
+        ]);
+
+        $this->artisan('accounting:audit-integrity', ['--strict' => true])->assertFailed();
+        $this->artisan('accounting:audit-integrity')->assertSuccessful();
+    }
+
+    public function test_audit_flags_orphan_journals_missing_parity_and_credit_mismatch(): void
+    {
+        app(AccountingService::class)->ensureChartOfAccounts();
+        $cash = Account::query()->where('code', '1000')->firstOrFail();
+
+        $orphan = JournalEntry::query()->create([
+            'entry_date' => now()->toDateString(), 'narration' => 'يتيم', 'source' => 'payment:999999',
+        ]);
+        JournalLine::query()->create(['journal_entry_id' => $orphan->id, 'account_id' => $cash->id, 'debit' => 10, 'credit' => 0]);
+        JournalLine::query()->create(['journal_entry_id' => $orphan->id, 'account_id' => $cash->id, 'debit' => 0, 'credit' => 10]);
+
+        SalaryAdvance::query()->create([
+            'employee_id' => Employee::query()->create(['name' => 'م', 'base_salary' => 1000, 'status' => 'active'])->id,
+            'amount' => 200, 'advanced_on' => now()->toDateString(), 'method' => 'cash',
+        ]);
+        Customer::query()->create([
+            'full_name' => 'عميل رصيد', 'phone' => '01012121212', 'birth_date' => '1990-01-01',
+            'license_number' => 'L-AUD', 'license_expires_on' => now()->addYear()->toDateString(),
+            'status' => 'active', 'credit_balance' => 300,
+        ]);
+
+        $keys = collect(app(AccountingReviewService::class)->invariantChecks())->keyBy('key');
+        $this->assertSame(1, $keys['orphan_payment_entries']['count']);
+        $this->assertSame(1, $keys['salary_advances_without_journal']['count']);
+        $this->assertSame(300, $keys['credit_balance_mismatch']['amount']);
+
+        $this->artisan('accounting:audit-integrity', ['--strict' => true])
+            ->expectsOutputToContain('قيود payment:* لدفعات')
+            ->assertFailed();
     }
 
     public function test_petty_mirror_expense_is_not_flagged_but_orphan_expense_is_listed(): void

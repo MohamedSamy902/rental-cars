@@ -92,8 +92,11 @@ class EmployeeMergeService
             }
 
             if (Schema::hasTable('payroll_lines')) {
+                // لا نكرّر بند الموظف في نفس الكشف: البند المتعارض يبقى على السجل المصدر (تاريخ مالي سليم).
+                $runsWithTarget = DB::table('payroll_lines')->where('employee_id', $to->id)->pluck('payroll_run_id');
                 $counts['payroll_lines'] = DB::table('payroll_lines')
                     ->where('employee_id', $from->id)
+                    ->whereNotIn('payroll_run_id', $runsWithTarget)
                     ->update(['employee_id' => $to->id]);
             }
 
@@ -291,6 +294,8 @@ class EmployeeMergeService
                 $running -= $amount;
             } elseif ($type === 'adjust') {
                 $running = $amount;
+            } elseif ($type === 'clearance') {
+                $running = 0;
             }
             $row->balance_before = $before;
             $row->balance_after = $running;

@@ -9,7 +9,7 @@ class PayrollPayout extends Model
 {
     protected $fillable = [
         'payroll_line_id', 'amount', 'paid_on', 'for_month', 'kind',
-        'method', 'paid_by', 'notes',
+        'method', 'paid_by', 'notes', 'actual_paid_on',
     ];
 
     protected function casts(): array
@@ -17,6 +17,7 @@ class PayrollPayout extends Model
         return [
             'amount' => 'integer',
             'paid_on' => 'date:Y-m-d',
+            'actual_paid_on' => 'date:Y-m-d',
         ];
     }
 

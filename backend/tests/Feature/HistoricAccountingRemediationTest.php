@@ -236,6 +236,54 @@ class HistoricAccountingRemediationTest extends TestCase
         $this->assertSame(0, $this->remediation->run()['fifo_work_orders']);
     }
 
+    public function test_correct_fifo_work_order_line_is_left_untouched(): void
+    {
+        [, $vehicle] = $this->party('FC');
+        $item = InventoryItem::query()->create([
+            'code' => 'IT-FC-'.random_int(100, 999), 'name' => 'FIFO-OK', 'category' => 'زيوت', 'unit' => 'لتر', 'reorder_level' => 1,
+        ]);
+        InventoryBatch::query()->create([
+            'inventory_item_id' => $item->id, 'received_on' => '2026-11-01', 'quantity' => 3,
+            'remaining' => 0, 'unit_cost' => 13, 'supplier' => 'QA',
+        ]);
+        $wo = WorkOrder::query()->create([
+            'vehicle_id' => $vehicle->id, 'odometer' => 1000, 'workshop' => 'QA', 'opened_on' => '2026-11-08',
+            'opened_at' => now(), 'status' => 'open', 'puts_in_maintenance' => false, 'labor_cost' => 0, 'parts_cost' => 39,
+        ]);
+        $line = WorkOrderLine::query()->create([
+            'work_order_id' => $wo->id, 'description' => '3 units', 'part_source' => 'stock',
+            'inventory_item_id' => $item->id, 'quantity' => 3, 'unit_price' => 13,
+            'from_petty_cash' => false, 'petty_cash_amount' => 0,
+        ]);
+        $entry = JournalEntry::query()->create([
+            'entry_date' => '2026-11-08', 'narration' => 'صرف صحيح', 'source' => 'inventory_usage:wol:'.$line->id, 'posted_by' => null,
+        ]);
+        JournalLine::query()->create(['journal_entry_id' => $entry->id, 'account_id' => Account::query()->where('code', '5300')->value('id'), 'debit' => 39, 'credit' => 0]);
+        JournalLine::query()->create(['journal_entry_id' => $entry->id, 'account_id' => Account::query()->where('code', '1400')->value('id'), 'debit' => 0, 'credit' => 39]);
+
+        $this->assertSame(0, $this->remediation->run()['fifo_work_orders']);
+        $this->assertSame(39, (int) $wo->fresh()->parts_cost);
+    }
+
+    public function test_overpay_already_credited_at_return_is_not_credited_again(): void
+    {
+        [$customer, $vehicle] = $this->party('DC');
+        $contract = $this->seedContract($customer, $vehicle, 400, '2026-03-01', '2026-03-05');
+        $contract->update(['status' => 'completed', 'final_total' => 300, 'period_rent' => 300]);
+        Payment::query()->create([
+            'amount' => 400, 'paid_at' => now(), 'method' => 'cash', 'direction' => 'in',
+            'reference' => 'P-DC', 'link_type' => 'contract', 'link_id' => $contract->id, 'user_id' => null,
+        ]);
+        CustomerCreditMovement::query()->create([
+            'customer_id' => $customer->id, 'direction' => 'credit', 'amount' => 100, 'reason' => 'early_termination',
+            'contract_id' => $contract->id, 'moved_at' => now(),
+        ]);
+        $customer->update(['credit_balance' => 100]);
+
+        $this->assertSame(0, $this->remediation->run()['overpayment_credits']);
+        $this->assertSame(100, (int) $customer->fresh()->credit_balance);
+    }
+
     /** @return array{0: Customer, 1: Vehicle} */
     private function party(string $tag): array
     {

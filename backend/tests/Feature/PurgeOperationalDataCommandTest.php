@@ -133,4 +133,13 @@ class PurgeOperationalDataCommandTest extends TestCase
         $this->assertSame(0, JournalLine::query()->count());
         $this->assertGreaterThan(0, Role::query()->count());
     }
+
+    public function test_purge_refuses_in_production_without_explicit_flag(): void
+    {
+        $this->app['env'] = 'production';
+
+        $this->artisan('rpm:purge-operational-data', ['--force' => true])
+            ->expectsOutputToContain('ممنوع مسح البيانات التشغيلية في الإنتاج الحي')
+            ->assertFailed();
+    }
 }

@@ -71,6 +71,36 @@ echo "==> مسح الكاش ثم إعادة البناء"
 "$PHP_BIN" artisan event:clear 2>/dev/null || true
 "$PHP_BIN" artisan cache:clear 2>/dev/null || true
 
+# نسخة احتياطية قبل أي migrate (ك٫١). تُحفظ خارج public وتبقى آخر ٧ نسخ.
+backup_database() {
+  local db_driver db_host db_port db_name db_user db_pass dir stamp
+  env_get() { grep -E "^$1=" .env | tail -n1 | cut -d= -f2- | sed -e 's/^"//' -e 's/"$//' -e "s/^'//" -e "s/'$//" || true; }
+  db_driver="$(env_get DB_CONNECTION)"
+  if [[ "$db_driver" != "mysql" && "$db_driver" != "mariadb" ]]; then
+    echo "تنبيه: النسخ الاحتياطي التلقائي لـ ${db_driver:-?} غير مدعوم — تخطّي."
+    return 0
+  fi
+  if ! command -v mysqldump >/dev/null 2>&1; then
+    echo "تنبيه: mysqldump غير متاح على السيرفر — لا نسخة احتياطية قبل migrate. فعّل نسخ cPanel الاحتياطي." >&2
+    [[ "${REQUIRE_DB_BACKUP:-0}" == "1" ]] && exit 1
+    return 0
+  fi
+  db_host="$(env_get DB_HOST)"; db_port="$(env_get DB_PORT)"; db_name="$(env_get DB_DATABASE)"
+  db_user="$(env_get DB_USERNAME)"; db_pass="$(env_get DB_PASSWORD)"
+  dir="storage/app/backups"
+  mkdir -p "$dir"
+  stamp="$(date +%Y%m%d-%H%M%S)"
+  echo "==> نسخة احتياطية قبل migrate: $dir/db-${stamp}.sql.gz"
+  if ! MYSQL_PWD="$db_pass" mysqldump --single-transaction --quick --no-tablespaces \
+      -h "${db_host:-127.0.0.1}" -P "${db_port:-3306}" -u "$db_user" "$db_name" | gzip > "$dir/db-${stamp}.sql.gz"; then
+    rm -f "$dir/db-${stamp}.sql.gz"
+    echo "خطأ: فشلت النسخة الاحتياطية — إيقاف النشر قبل migrate." >&2
+    exit 1
+  fi
+  ls -1t "$dir"/db-*.sql.gz 2>/dev/null | tail -n +8 | xargs -r rm -f
+}
+backup_database
+
 "$PHP_BIN" artisan migrate --force
 
 if [[ "$SEED_FIRST" == "1" ]]; then
@@ -78,9 +108,12 @@ if [[ "$SEED_FIRST" == "1" ]]; then
   "$PHP_BIN" artisan db:seed --force
 fi
 
-echo "==> تنظيف DEMO + تنظيف استحقاق الملاك المتراكم + ترحيل إيجار آمن"
-"$PHP_BIN" artisan rpm:purge-demo-contracts --force 2>/dev/null || echo "تنبيه: rpm:purge-demo-contracts تُخطّي أو غير متاح بعد"
-"$PHP_BIN" artisan owners:purge-accrual-ledger --force 2>/dev/null || echo "تنبيه: owners:purge-accrual-ledger تُخطّي أو غير متاح بعد"
+# ممنوع تشغيل أوامر تعدّل أو تحذف بيانات مالية قائمة تلقائياً عند كل نشر (ك٫١).
+# أوامر التصحيح التالية يدوية فقط، بعد --dry-run وموافقة موثّقة:
+#   rpm:purge-demo-contracts · owners:purge-accrual-ledger · rpm:enrich-live-demo
+#   contracts:correct-auto-late-closes · expenses:backfill-from-petty-spends
+#   accounting:remediate-month-settlement · accounting:remediate-historic
+# إعداد واحد فقط يُضبط إن غاب (لا يُعدّل شيئاً موجوداً):
 "$PHP_BIN" artisan owners:ensure-dues-counts-from 2026-11-01 2>/dev/null || echo "تنبيه: owners:ensure-dues-counts-from تُخطّي أو غير متاح بعد"
 "$PHP_BIN" artisan rpm:enrich-live-demo 2>/dev/null || echo "تنبيه: rpm:enrich-live-demo تُخطّي أو غير متاح بعد"
 
@@ -120,14 +153,20 @@ echo "==> إعادة بناء ملخص الربحية المشتق"
   2>/dev/null || echo "تنبيه: profitability:rebuild-month-summaries تُخطّي أو غير متاح بعد"
 
 # فحص سلامة الحسابات — قراءة فقط، يطبع النتيجة في اللوج ولا يعدّل بيانات (ك٫١).
+# عند وجود ملاحظات يُكمل النشر (الكود صار حياً) لكن ينتهي السكربت بفشل ظاهر في CI.
 echo "==> فحص سلامة الحسابات (قراءة فقط)"
-"$PHP_BIN" artisan accounting:audit-integrity \
-  2>/dev/null || echo "تنبيه: accounting:audit-integrity تُخطّي أو غير متاح بعد"
+AUDIT_FAILED=0
+"$PHP_BIN" artisan accounting:audit-integrity --strict || AUDIT_FAILED=1
 
 "$PHP_BIN" artisan config:cache
 "$PHP_BIN" artisan route:cache
 "$PHP_BIN" artisan view:cache 2>/dev/null || true
 "$PHP_BIN" artisan event:cache 2>/dev/null || true
 "$PHP_BIN" artisan queue:work --stop-when-empty --max-time=60 2>/dev/null || true
+
+if [[ "$AUDIT_FAILED" == "1" ]]; then
+  echo "تحذير: فحص سلامة الحسابات وجد ملاحظات — راجع المخرجات أعلاه ثم شغّل: php artisan accounting:review-report" >&2
+  exit 1
+fi
 
 echo "OK: post-deploy اكتمل في $(pwd) (SEED_FIRST=${SEED_FIRST} PHP_BIN=${PHP_BIN})"

@@ -12,7 +12,7 @@ class OwnerPayout extends Model
 
     protected $fillable = [
         'owner_id', 'vehicle_id', 'amount', 'paid_on', 'for_month', 'kind',
-        'payment_method', 'notes', 'journal_entry_id', 'recorded_by',
+        'payment_method', 'notes', 'journal_entry_id', 'recorded_by', 'actual_paid_on',
     ];
 
     protected function casts(): array
@@ -20,6 +20,7 @@ class OwnerPayout extends Model
         return [
             'amount' => 'integer',
             'paid_on' => 'date:Y-m-d',
+            'actual_paid_on' => 'date:Y-m-d',
         ];
     }
 

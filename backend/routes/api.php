@@ -200,7 +200,7 @@ Route::middleware(['auth:sanctum', 'active'])->group(function () {
     Route::post('/customers/{customer}/apply-credit', [CustomerController::class, 'applyCredit'])
         ->middleware('permission:payments.create,contracts.update');
     Route::post('/customers/{customer}/refund-credit', [CustomerController::class, 'refundCredit'])
-        ->middleware('permission:payments.create,contracts.update');
+        ->middleware('permission:payments.create');
     Route::put('/customers/{customer}', [CustomerController::class, 'update'])
         ->middleware('permission:customers.update,blacklist.manage');
     Route::delete('/customers/{customer}', [CustomerController::class, 'destroy'])->middleware('permission:customers.update');
@@ -296,8 +296,10 @@ Route::middleware(['auth:sanctum', 'active'])->group(function () {
         Route::get('/reports/trial-balance', [ReportController::class, 'trialBalance']);
         Route::get('/reports/income-statement', [ReportController::class, 'incomeStatement']);
         Route::get('/reports/payment-methods', [ReportController::class, 'paymentMethodBalances']);
-        Route::get('/reports/petty-cash-balances', [ReportController::class, 'pettyCashBalances']);
-        Route::get('/reports/customers/{customer}/statement', [ReportController::class, 'customerStatement']);
+        Route::get('/reports/petty-cash-balances', [ReportController::class, 'pettyCashBalances'])
+            ->middleware('permission:accounting.view,petty_cash.view,petty_cash.manage,hr.custody');
+        Route::get('/reports/customers/{customer}/statement', [ReportController::class, 'customerStatement'])
+            ->middleware('permission:customers.view');
     });
     Route::get('/reports/employee-expenses', [ReportController::class, 'employeeExpenses'])
         ->middleware('permission:reports.view,accounting.view,expenses.view,petty_cash.view');

@@ -26,7 +26,7 @@ class Contract extends Model
         'other_fees_description', 'has_delivery_service', 'delivery_service_fee',
         'delivery_service_notes', 'final_total', 'extended_from_contract_id',
         'extension_history', 'swapped_from_contract_id', 'swap_reason', 'sales_user_id',
-        'cancel_reason', 'notes', 'balance_due_on', 'accessories_json', 'branch_id',
+        'cancel_reason', 'notes', 'balance_due_on', 'accessories_json', 'branch_id', 'total_locked_at',
     ];
 
     protected function casts(): array
@@ -36,6 +36,7 @@ class Contract extends Model
             'scheduled_starts_at' => 'datetime',
             'planned_ends_at' => 'datetime',
             'actual_ends_at' => 'datetime',
+            'total_locked_at' => 'datetime',
             'balance_due_on' => 'date',
             'customer_id' => 'integer',
             'vehicle_id' => 'integer',

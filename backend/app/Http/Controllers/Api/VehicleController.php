@@ -11,6 +11,7 @@ use App\Models\Expense;
 use App\Models\MediaFile;
 use App\Models\OwnerMonthDue;
 use App\Models\OwnerPayout;
+use App\Models\TenantSetting;
 use App\Models\User;
 use App\Models\Vehicle;
 use App\Models\VehicleDocument;
@@ -18,6 +19,7 @@ use App\Models\Violation;
 use App\Models\WorkOrder;
 use App\Services\Accounting\VehicleReceiptsService;
 use App\Services\Contracts\ContractLedgerMath;
+use App\Services\Contracts\ContractPricingService;
 use App\Services\Fleet\VehicleAssetService;
 use App\Services\Fleet\VehicleAvailabilityService;
 use App\Services\Fleet\VehicleMonthlySummaryService;
@@ -26,6 +28,7 @@ use App\Services\Fleet\VehicleRecommendationService;
 use App\Services\Fleet\VehicleService;
 use App\Support\MaintenanceContractLabel;
 use App\Support\PaginationInput;
+use App\Support\SmartSearch;
 use App\Support\VehicleOwnerVisibility;
 use Carbon\Carbon;
 use DomainException;
@@ -33,6 +36,7 @@ use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Database\Eloquent\Relations\HasMany;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
+use Illuminate\Support\Collection;
 
 class VehicleController extends Controller
 {
@@ -99,9 +103,9 @@ class VehicleController extends Controller
         if ($search = $request->string('search')->toString()) {
             // بحث ذكي على كل الأسطول (قبل الترقيم) — كود · لوحة · ماركة/موديل · مالك.
             $q->where(function ($qq) use ($search) {
-                \App\Support\SmartSearch::constrain($qq, ['code', 'plate', 'brand', 'model'], $search);
+                SmartSearch::constrain($qq, ['code', 'plate', 'brand', 'model'], $search);
                 $qq->orWhereHas('owner', function ($o) use ($search) {
-                    \App\Support\SmartSearch::constrain($o, ['full_name'], $search);
+                    SmartSearch::constrain($o, ['full_name'], $search);
                 });
             });
         }
@@ -609,9 +613,15 @@ class VehicleController extends Controller
             'amount' => $canFinance ? (int) ($receivedByMonth[$ym] ?? 0) : 0,
         ]);
 
-        $contractValue = $canFinance ? (int) $contractMoney
-            ->filter(fn ($c) => in_array($c['status'], ['active', 'completed', 'approved'], true))
-            ->sum(fn ($c) => (int) ($c['charge_total'] ?? 0)) : 0;
+        // كل عقود العربية (لا آخر ١٠٠ فقط) وبإجمالي العقد الحي (النشط يُسعَّر من الأسعار المجمّدة لا يُحسب صفراً).
+        $contractValue = $canFinance
+            ? app(ContractLedgerMath::class)->expectedRevenue(
+                Contract::query()
+                    ->where('vehicle_id', $vehicle->id)
+                    ->whereIn('status', ['active', 'completed', 'approved'])
+                    ->get()
+            )
+            : 0;
         $collectedAmount = $canFinance ? $this->receipts->lifetimeNetForVehicle((int) $vehicle->id) : 0;
 
         $assetExtras = $this->assets->dossierExtras($vehicle);
@@ -783,7 +793,7 @@ class VehicleController extends Controller
     /**
      * Fleet-wide flags for statusOnDate — identical predicates to the former per-row exists().
      *
-     * @return array{active: \Illuminate\Support\Collection<int, int>, reserved: \Illuminate\Support\Collection<int, int>, blocking_wo: \Illuminate\Support\Collection<int, int>}
+     * @return array{active: Collection<int, int>, reserved: Collection<int, int>, blocking_wo: Collection<int, int>}
      */
     private function fleetAvailabilityIndex(): array
     {
@@ -836,7 +846,7 @@ class VehicleController extends Controller
     }
 
     /**
-     * @param  array{active: \Illuminate\Support\Collection, reserved: \Illuminate\Support\Collection, blocking_wo: \Illuminate\Support\Collection}|null  $availability
+     * @param  array{active: Collection, reserved: Collection, blocking_wo: Collection}|null  $availability
      * @return array<string, mixed>
      */
     private function present(Vehicle $v, ?User $viewer = null, ?array $availability = null, ?string $primaryPhotoUrl = null): array
@@ -891,8 +901,13 @@ class VehicleController extends Controller
             'odometer' => $v->odometer,
             'odometer_source' => $v->odometer_source,
             'daily_rate' => $v->daily_rate,
-            'half_monthly_rate' => $v->half_monthly_rate !== null ? (int) $v->half_monthly_rate : null,
-            'monthly_rate' => $v->monthly_rate !== null ? (int) $v->monthly_rate : null,
+            // سعر غير مخزّن يُعرض بمعامل إعدادات الشركة (نفس منطق إنشاء العقد) لا بثابت ١٥/٢٢ في الواجهة.
+            'half_monthly_rate' => $v->half_monthly_rate !== null
+                ? (int) $v->half_monthly_rate
+                : ($v->daily_rate !== null ? (int) round((int) $v->daily_rate * $this->tierFactors()['half']) : null),
+            'monthly_rate' => $v->monthly_rate !== null
+                ? (int) $v->monthly_rate
+                : ($v->daily_rate !== null ? (int) round((int) $v->daily_rate * $this->tierFactors()['monthly']) : null),
             'default_deposit' => $v->default_deposit,
             'purchase_value_estimate' => $v->purchase_value_estimate,
             'tracker_device_number' => $v->tracker_device_number,
@@ -953,7 +968,7 @@ class VehicleController extends Controller
     /**
      * تقاطع عقد مع نافذة [from, to] (حدود اختيارية).
      *
-     * @param  Builder<\App\Models\Contract>|HasMany<\App\Models\Contract, Vehicle>  $query
+     * @param  Builder<Contract>|HasMany<Contract, Vehicle>  $query
      * @param  list<string>  $statuses
      */
     private function constrainContractPeriodOverlap($query, array $statuses, ?Carbon $from, ?Carbon $to): void
@@ -1024,7 +1039,7 @@ class VehicleController extends Controller
     }
 
     /**
-     * @param  array{active: \Illuminate\Support\Collection, reserved: \Illuminate\Support\Collection, blocking_wo: \Illuminate\Support\Collection}|null  $availability
+     * @param  array{active: Collection, reserved: Collection, blocking_wo: Collection}|null  $availability
      * @return array<string, int>
      */
     private function summary(?array $availability = null): array
@@ -1079,5 +1094,28 @@ class VehicleController extends Controller
             ->count();
 
         return $counts;
+    }
+
+    /** @var array{half: float, monthly: float}|null */
+    private ?array $tierFactorsCache = null;
+
+    /**
+     * @return array{half: float, monthly: float}
+     */
+    private function tierFactors(): array
+    {
+        if ($this->tierFactorsCache === null) {
+            $ops = TenantSetting::query()->first()?->operational ?? [];
+            $this->tierFactorsCache = [
+                'half' => is_numeric($ops['showroom_half_monthly_factor'] ?? null)
+                    ? (float) $ops['showroom_half_monthly_factor']
+                    : ContractPricingService::DEFAULT_HALF_MONTHLY_FACTOR,
+                'monthly' => is_numeric($ops['showroom_monthly_factor'] ?? null)
+                    ? (float) $ops['showroom_monthly_factor']
+                    : ContractPricingService::DEFAULT_MONTHLY_FACTOR,
+            ];
+        }
+
+        return $this->tierFactorsCache;
     }
 }

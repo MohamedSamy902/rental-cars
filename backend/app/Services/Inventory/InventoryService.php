@@ -196,6 +196,7 @@ class InventoryService
                     $day,
                     $userId,
                     $fromPetty,
+                    $batch->payment_method,
                 );
             }
 

@@ -53,6 +53,8 @@ type Ledger = {
     month_gap?: number
     customers_outstanding?: number
     client_payouts: number
+    deposit_applied?: number
+    credit_applied?: number
     violations_tracked: number
     completed_contracts: number
   }
@@ -201,7 +203,7 @@ export function MonthLedgerPage() {
           ...((s.salary_advances ?? 0) > 0
             ? [{ id: 'adv', label: 'سلف رواتب', value: s.salary_advances ?? 0, format: 'money' as const, tone: 'warning' as const, icon: <IconBriefcase size={16} /> }]
             : []),
-          { id: 'net', label: 'صافي الربح الحقيقي', value: s.net_operating, format: 'money', tone: s.net_operating >= 0 ? 'success' : 'danger', icon: <IconWallet size={16} /> },
+          { id: 'net', label: 'صافي نقدي (ليس ربحاً محاسبياً)', value: s.net_operating, format: 'money', tone: s.net_operating >= 0 ? 'success' : 'danger', icon: <IconWallet size={16} /> },
           { id: 'viol', label: 'مخالفات متابعة', value: s.violations_tracked ?? 0, format: 'money', tone: 'warning', icon: <IconAlert size={16} /> },
         ]}
       />

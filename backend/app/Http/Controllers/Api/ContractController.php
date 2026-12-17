@@ -13,6 +13,7 @@ use App\Models\DocumentTemplate;
 use App\Models\Payment;
 use App\Models\TenantSetting;
 use App\Models\Violation;
+use App\Services\Contracts\ContractAutoLateCloseCorrectionService;
 use App\Services\Contracts\ContractDossierService;
 use App\Services\Contracts\ContractLedgerMath;
 use App\Services\Contracts\ContractLifecycleService;
@@ -22,11 +23,14 @@ use App\Services\Documents\DocumentTemplateService;
 use App\Support\NestedCustomerRedactor;
 use App\Support\PaginationInput;
 use App\Support\PerfReadCache;
+use App\Support\SmartSearch;
 use App\Support\VehicleOwnerVisibility;
 use App\Support\VehiclePrimaryPhoto;
 use DomainException;
+use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
+use Illuminate\Support\Collection;
 
 class ContractController extends Controller
 {
@@ -100,12 +104,12 @@ class ContractController extends Controller
         if ($search = $request->string('search')->toString()) {
             // بحث ذكي على كل العقود (قبل الترقيم) — رقم · عميل · هاتف · لوحة/كود العربية.
             $q->where(function ($qq) use ($search) {
-                \App\Support\SmartSearch::constrain($qq, ['number'], $search);
+                SmartSearch::constrain($qq, ['number'], $search);
                 $qq->orWhereHas('customer', function ($c) use ($search) {
-                    \App\Support\SmartSearch::constrain($c, ['full_name', 'phone'], $search);
+                    SmartSearch::constrain($c, ['full_name', 'phone'], $search);
                 })
                     ->orWhereHas('vehicle', function ($v) use ($search) {
-                        \App\Support\SmartSearch::constrain($v, ['plate', 'code', 'brand', 'model'], $search);
+                        SmartSearch::constrain($v, ['plate', 'code', 'brand', 'model'], $search);
                     });
             });
         }
@@ -420,9 +424,9 @@ class ContractController extends Controller
 
     /**
      * @param  list<int|string>  $contractIds
-     * @return \Illuminate\Support\Collection<int, int>
+     * @return Collection<int, int>
      */
-    private function paymentNetsFor(array $contractIds): \Illuminate\Support\Collection
+    private function paymentNetsFor(array $contractIds): Collection
     {
         if ($contractIds === []) {
             return collect();
@@ -440,7 +444,7 @@ class ContractController extends Controller
     /**
      * متبقٍ من دفتر العقد الحي (ContractLedgerMath) — العقود المفتوحة لا تعتمد period_rent المخزّن.
      *
-     * @param  \Illuminate\Database\Eloquent\Builder<\App\Models\Contract>  $q
+     * @param  Builder<Contract>  $q
      */
     private function scopeWithOutstandingBalance($q): void
     {
@@ -650,7 +654,7 @@ class ContractController extends Controller
             'surplus_action' => 'تسوية الفائض',
         ]);
 
-        $service = app(\App\Services\Contracts\ContractAutoLateCloseCorrectionService::class);
+        $service = app(ContractAutoLateCloseCorrectionService::class);
         try {
             if ($request->boolean('dry_run')) {
                 $preview = $service->preview($contract);
@@ -688,7 +692,7 @@ class ContractController extends Controller
      */
     public function autoLateCorrectionCandidates(): JsonResponse
     {
-        $service = app(\App\Services\Contracts\ContractAutoLateCloseCorrectionService::class);
+        $service = app(ContractAutoLateCloseCorrectionService::class);
         $rows = $service->candidates()
             ->map(fn ($c) => $service->preview($c))
             ->filter()
@@ -718,7 +722,7 @@ class ContractController extends Controller
             'confirm' => 'تأكيد التنفيذ',
         ]);
 
-        $service = app(\App\Services\Contracts\ContractAutoLateCloseCorrectionService::class);
+        $service = app(ContractAutoLateCloseCorrectionService::class);
         $surplus = $data['surplus_action'] ?? 'credit';
         $candidates = $service->candidates();
         if (! empty($data['contract_ids'])) {
@@ -759,6 +763,8 @@ class ContractController extends Controller
         $data = $request->validate([
             'odometer_in' => ['nullable', 'integer', 'min:0'],
             'excess_km_amount' => ['nullable', 'integer', 'min:0'],
+            'surplus_action' => ['nullable', 'in:credit,refund'],
+            'surplus_payment_method' => ['nullable', 'in:cash,card,transfer'],
             'notes' => ['nullable', 'string', 'max:1000'],
         ], [], [
             'odometer_in' => 'عداد العودة',

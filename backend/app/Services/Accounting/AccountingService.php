@@ -214,6 +214,9 @@ class AccountingService
         int $dailyRate,
     ): int {
         if ((string) $contract->status === 'completed') {
+            if ($contract->total_locked_at !== null && $contract->period_rent !== null) {
+                return (int) $contract->period_rent;
+            }
             $stored = (int) ($contract->period_rent ?? 0);
             if ($stored > 0) {
                 return $stored;
@@ -357,12 +360,17 @@ class AccountingService
             $end,
             (int) $contract->frozen_daily_rate,
         );
-        if ($periodRent <= 0) {
+        $closedAtZero = (string) $contract->status === 'completed'
+            && $contract->total_locked_at !== null
+            && $contract->period_rent !== null
+            && (int) $contract->period_rent === 0;
+        if ($periodRent <= 0 && ! $closedAtZero) {
             return 0;
         }
 
         $neededByMonth = [];
-        foreach ($this->allocation->allocateRentByMonth($start, $end, $periodRent) as $slice) {
+        $slices = $periodRent > 0 ? $this->allocation->allocateRentByMonth($start, $end, $periodRent) : [];
+        foreach ($slices as $slice) {
             $key = sprintf('%04d-%02d', (int) $slice['year'], (int) $slice['month']);
             $neededByMonth[$key] = (int) $slice['amount'];
         }
@@ -815,6 +823,37 @@ class AccountingService
     }
 
     /**
+     * مسار التسجيل اليدوي من الـAPI (POST /accounting/payments): مذكرات التأمين/الرصيد الدائن
+     * لها مساراتها المخصصة، والحركات لا تُربط بعربية، ولا تاريخ تحصيل مستقبلياً.
+     *
+     * @param  array<string, mixed>  $data
+     */
+    public function recordManualPayment(array $data, ?int $userId = null): Payment
+    {
+        $canonical = $this->methods->canonical((string) ($data['method'] ?? ''));
+        if (in_array($canonical, ['credit', 'deposit'], true)) {
+            throw new DomainException('طريقتا «تأمين» و«رصيد دائن» لا تُسجَّلان كدفعة — استخدم خصم التأمين أو استخدام الرصيد من مساريهما.');
+        }
+        if (($data['link_type'] ?? null) !== 'contract') {
+            throw new DomainException('الحركات اليدوية تُسجَّل على عقد فقط — رد الرصيد الدائن له مساره من ملف العميل.');
+        }
+        if (isset($data['paid_at'])) {
+            $paidAt = new \DateTimeImmutable((string) $data['paid_at']);
+            if ($paidAt > now()->endOfDay()->toDateTimeImmutable()) {
+                throw new DomainException('تاريخ الحركة لا يمكن أن يكون في المستقبل.');
+            }
+            if (($data['link_type'] ?? null) === 'contract' && ! empty($data['link_id'])) {
+                $created = Contract::query()->whereKey((int) $data['link_id'])->value('created_at');
+                if ($created && $paidAt->format('Y-m-d') < \Illuminate\Support\Carbon::parse($created)->toDateString()) {
+                    throw new DomainException('تاريخ الحركة لا يمكن أن يسبق تاريخ إنشاء العقد.');
+                }
+            }
+        }
+
+        return $this->recordPayment($data, $userId);
+    }
+
+    /**
      * @param  array<string, mixed>  $data
      */
     public function recordPayment(array $data, ?int $userId = null): Payment
@@ -855,10 +894,26 @@ class AccountingService
                 throw new DomainException('الربط غير موجود.');
             }
 
+            if ($linkType === 'contract' && $linkId && $data['direction'] === 'out') {
+                $contract = Contract::query()->whereKey($linkId)->lockForUpdate()->first();
+                if (! $contract) {
+                    throw new DomainException('العقد غير موجود.');
+                }
+                $netPaid = max(0, $this->ledgerMath->forContract($contract)['paid']);
+                if ($amount > $netPaid) {
+                    throw new DomainException(
+                        sprintf('المبلغ المردود يتجاوز صافي المدفوع على العقد (%d ج.م).', $netPaid)
+                    );
+                }
+            }
+
             if ($linkType === 'contract' && $linkId && $data['direction'] === 'in') {
                 $contract = Contract::query()->whereKey($linkId)->lockForUpdate()->first();
                 if (! $contract) {
                     throw new DomainException('العقد غير موجود.');
+                }
+                if ((string) $contract->status === 'cancelled') {
+                    throw new DomainException('لا يمكن تسجيل مقبوضات على عقد ملغي.');
                 }
                 // Lock existing receipt rows so concurrent posts cannot exceed remaining.
                 Payment::query()
@@ -978,7 +1033,7 @@ class AccountingService
 
         return $this->postTransfer(
             'salary_advance_void:'.$advance->id,
-            now()->toDateString(),
+            $advance->advanced_on?->toDateString() ?? now()->toDateString(),
             'إلغاء سلفة موظف',
             $cash,
             '1600',
@@ -1048,14 +1103,20 @@ class AccountingService
         return $this->postTransfer($source, $date, 'رد عهدة', '1000', '1500', $amount, $userId);
     }
 
-    public function postInventoryReceipt(string $source, int $amount, string $date, ?int $userId = null, bool $fromCustody = false): JournalEntry
+    public function postInventoryReceipt(string $source, int $amount, string $date, ?int $userId = null, bool $fromCustody = false, ?string $method = null): JournalEntry
     {
+        // طريقة الدفع المسجَّلة على الدفعة تحدد الصندوق/البنك (تحويل·بطاقة ← 1100) بدل الصندوق دائماً.
+        $canonical = $this->methods->canonical((string) ($method ?? 'cash'));
+        $cashCode = in_array($canonical, ['cash', 'transfer', 'card', 'wallet'], true)
+            ? $this->methods->cashAccountCode($canonical)
+            : '1000';
+
         return $this->postTransfer(
             $source,
             $date,
             'استلام مخزون',
             '1400',
-            $fromCustody ? '1500' : '1000',
+            $fromCustody ? '1500' : $cashCode,
             $amount,
             $userId,
         );
@@ -1191,6 +1252,77 @@ class AccountingService
      *
      * @return list<array{0:int,1:int}> year/month pairs ascending
      */
+    /**
+     * المتبقي الفعلي على العملاء الآن = مجموع (إجمالي العقد − صافي المدفوع) لكل عقد غير ملغي (لا يقاصّ فائض عقد بعجز آخر).
+     * هذا هو «المتأجل» الحقيقي؛ بطاقة «متأخر» الشهرية فرق شهري فقط.
+     *
+     * @return array{total:int,count:int}
+     */
+    public function contractsReceivable(): array
+    {
+        $total = 0;
+        $count = 0;
+        Contract::query()->where('status', '!=', 'cancelled')->orderBy('id')->chunkById(500, function ($contracts) use (&$total, &$count) {
+            $nets = Payment::query()
+                ->where('link_type', 'contract')
+                ->whereIn('link_id', $contracts->pluck('id'))
+                ->groupBy('link_id')
+                ->selectRaw("link_id, SUM(CASE WHEN direction = 'in' THEN amount ELSE -amount END) as net")
+                ->pluck('net', 'link_id');
+            foreach ($contracts as $contract) {
+                $balance = max(0, $this->ledgerMath->chargeTotal($contract) - (int) ($nets[$contract->id] ?? 0));
+                if ($balance > 0) {
+                    $total += $balance;
+                    $count++;
+                }
+            }
+        });
+
+        return ['total' => $total, 'count' => $count];
+    }
+
+    /**
+     * يمدّ نافذة بطاقات الحسابات لتشمل شهوراً مستقبلية فيها سلف/رواتب/صرف ملاك مؤرَّخة (مثل زيادة صرف تحوّلت سلفة)،
+     * حتى لا تختفي من أي بطاقة. لا يمسّ نافذة مزامنة الإيجار (overviewMonthKeys).
+     *
+     * @param  list<array{0:int,1:int}>  $keys
+     * @return list<array{0:int,1:int}>
+     */
+    private function extendKeysForFutureCash(array $keys): array
+    {
+        $tz = config('app.timezone');
+        $today = CarbonImmutable::now($tz)->startOfMonth();
+        $cap = $today->addMonths(24);
+        $latest = null;
+        foreach ([
+            SalaryAdvance::query()->max('advanced_on'),
+            OwnerPayout::query()->max('for_month') ? OwnerPayout::query()->max('for_month').'-01' : null,
+            PayrollPayout::query()->max('for_month') ? PayrollPayout::query()->max('for_month').'-01' : null,
+        ] as $candidate) {
+            if (! $candidate) {
+                continue;
+            }
+            $d = CarbonImmutable::parse((string) $candidate, $tz)->startOfMonth();
+            if ($latest === null || $d->greaterThan($latest)) {
+                $latest = $d;
+            }
+        }
+        if ($latest === null || $keys === []) {
+            return $keys;
+        }
+        if ($latest->greaterThan($cap)) {
+            $latest = $cap;
+        }
+        [$y, $m] = $keys[array_key_last($keys)];
+        $cursor = CarbonImmutable::create($y, $m, 1, 0, 0, 0, $tz)->addMonth();
+        while ($cursor->lessThanOrEqualTo($latest)) {
+            $keys[] = [(int) $cursor->format('Y'), (int) $cursor->format('n')];
+            $cursor = $cursor->addMonth();
+        }
+
+        return $keys;
+    }
+
     public function overviewMonthKeys(?CarbonInterface $now = null): array
     {
         $tz = config('app.timezone');
@@ -1321,7 +1453,7 @@ class AccountingService
     {
         $this->ensureChartOfAccounts();
 
-        $keysAsc = $this->overviewMonthKeys();
+        $keysAsc = $this->extendKeysForFutureCash($this->overviewMonthKeys());
         if ($keysAsc === []) {
             return [
                 'months' => [],
@@ -1329,6 +1461,7 @@ class AccountingService
                 'payments_in' => (int) Payment::query()->cashMovement()->where('direction', 'in')->sum('amount'),
                 'payments_out' => (int) Payment::query()->cashMovement()->where('direction', 'out')->sum('amount'),
                 'customers_outstanding' => $this->ledgerMath->customersOutstandingTotal(),
+                'contracts_receivable' => $this->contractsReceivable(),
             ];
         }
 
@@ -1368,6 +1501,7 @@ class AccountingService
         $expensesByYm = [];
         foreach (
             Expense::query()
+                ->withoutInventoryMirror()
                 ->whereBetween('spent_on', [$rangeStart, $rangeEnd])
                 ->get(['spent_on', 'amount']) as $expense
         ) {
@@ -1527,7 +1661,9 @@ class AccountingService
             if (! $isCurrent && ! $hasActivity) {
                 continue;
             }
-            if ($isFuture && $rentCredit === 0 && $feesCredit === 0 && $paymentsIn === 0 && $clientPayouts === 0 && ! $locked) {
+            // شهر مستقبلي فيه سلف/رواتب/صرف ملاك/مصروف (مثل زيادة صرف تحوّلت سلفة) يظهر ولا يُخفى.
+            if ($isFuture && $rentCredit === 0 && $feesCredit === 0 && $paymentsIn === 0 && $clientPayouts === 0
+                && $salaryAdvances === 0 && $payrollPaid === 0 && $ownersPaid === 0 && $expensesTotal === 0 && ! $locked) {
                 continue;
             }
 
@@ -1562,6 +1698,7 @@ class AccountingService
             'payments_in' => (int) Payment::query()->cashMovement()->where('direction', 'in')->sum('amount'),
             'payments_out' => (int) Payment::query()->cashMovement()->where('direction', 'out')->sum('amount'),
             'customers_outstanding' => $this->ledgerMath->customersOutstandingTotal(),
+            'contracts_receivable' => $this->contractsReceivable(),
         ];
     }
 

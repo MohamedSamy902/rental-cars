@@ -52,10 +52,10 @@ class AppServiceProvider extends ServiceProvider
         $bump = static function () {
             PerfReadCache::bump();
         };
-        $bumpProfit = static function () {
+        $bumpProfit = static function (?Model $model = null) {
             PerfReadCache::bump();
             try {
-                app(ProfitabilitySnapshotService::class)->invalidateRecentMonths();
+                app(ProfitabilitySnapshotService::class)->invalidateRecentMonths($model);
             } catch (\Throwable) {
                 // جدول الملخص قد لا يكون مُهاجَراً بعد في بيئات قديمة.
             }

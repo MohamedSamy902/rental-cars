@@ -103,13 +103,32 @@ class PayrollService
             throw new DomainException('لا بنود في كشف الرواتب.');
         }
 
-        $run->fill([
-            'status' => 'approved',
-            'approved_by' => $userId,
-            'approved_at' => now(),
-        ])->save();
+        return DB::transaction(function () use ($run, $userId) {
+            $run->fill([
+                'status' => 'approved',
+                'approved_by' => $userId,
+                'approved_at' => now(),
+            ])->save();
 
-        return $this->loadRun($run);
+            $tz = config('app.timezone', 'Africa/Cairo');
+            $runYm = sprintf('%04d-%02d', (int) $run->year, (int) $run->month);
+            foreach ($run->lines()->get() as $line) {
+                // الراتب المعتمد غير المصروف يُرحَّل كاملاً للكشف التالي (carried_over = المتبقي).
+                $this->recalculateLine($line, $run);
+                // صافٍ صفر مع سلف: لن يحدث صرف أبداً، فتُسوّى السلفة على 5400 الآن (idempotent بمفتاح البند).
+                $fresh = $line->fresh();
+                if ((int) $fresh->net_amount === 0 && (int) $fresh->advances > 0) {
+                    $this->accounting->postPayrollAdvanceApply(
+                        (int) $fresh->id,
+                        (int) $fresh->advances,
+                        MonthSettlement::monthEndDate($runYm, $tz),
+                        $userId,
+                    );
+                }
+            }
+
+            return $this->loadRun($run);
+        });
     }
 
     /**
@@ -232,15 +251,21 @@ class PayrollService
         $tz = config('app.timezone', 'Africa/Cairo');
         $runYm = sprintf('%04d-%02d', (int) $run->year, (int) $run->month);
         $currentYm = MonthSettlement::currentYearMonth($tz);
-        $remaining = $line->remaining();
-        $settle = min($amount, $remaining);
-        $excess = $amount - $settle;
         $method = $data['method'] ?? 'cash';
         $extraNotes = trim((string) ($data['notes'] ?? ''));
+        $actualPaidOn = isset($data['paid_on']) && $data['paid_on']
+            ? CarbonImmutable::parse((string) $data['paid_on'], $tz)->toDateString()
+            : CarbonImmutable::now($tz)->toDateString();
 
         return DB::transaction(function () use (
-            $line, $run, $settle, $excess, $runYm, $currentYm, $tz, $method, $extraNotes, $userId, $amount
+            $line, $run, $runYm, $currentYm, $tz, $method, $extraNotes, $userId, $amount, $actualPaidOn
         ) {
+            // قفل البند ثم إعادة حساب المتبقي: طلبان متزامنان لا يتجاوزان الصافي.
+            $line = PayrollLine::query()->whereKey($line->id)->lockForUpdate()->firstOrFail();
+            $remaining = $line->remaining();
+            $settle = min($amount, $remaining);
+            $excess = $amount - $settle;
+
             if ($settle > 0) {
                 $paidOn = MonthSettlement::monthEndDate($runYm, $tz);
                 $label = MonthSettlement::settlementLabel($runYm);
@@ -250,6 +275,7 @@ class PayrollService
                     'payroll_line_id' => $line->id,
                     'amount' => $settle,
                     'paid_on' => $paidOn,
+                    'actual_paid_on' => $actualPaidOn,
                     'for_month' => $runYm,
                     'kind' => 'settlement',
                     'method' => $method,
@@ -257,18 +283,20 @@ class PayrollService
                     'notes' => $notes,
                 ]);
                 $this->accounting->postPayrollPayout($payout, $userId);
-                if ((int) $line->advances > 0) {
-                    $this->accounting->postPayrollAdvanceApply(
-                        (int) $line->id,
-                        (int) $line->advances,
-                        $paidOn,
-                        $userId,
-                    );
-                }
 
                 $line->paid_amount += $settle;
                 $line->carried_over = $line->remaining();
                 $line->save();
+            }
+
+            // سلف البند تُسوّى على 5400 مرة واحدة (idempotent) عند أول صرف أياً كان — حتى لو الصافي صفر.
+            if ((int) $line->advances > 0) {
+                $this->accounting->postPayrollAdvanceApply(
+                    (int) $line->id,
+                    (int) $line->advances,
+                    MonthSettlement::monthEndDate($runYm, $tz),
+                    $userId,
+                );
             }
 
             if ($excess > 0) {
@@ -324,6 +352,62 @@ class PayrollService
     }
 
     /**
+     * تصحيح بند معتمد قبل إصلاح الترحيل: راتب لم يُصرف منه شيء ولم يُرحَّل متبقيه.
+     * - لا يوجد كشف لاحق معتمد: يُضبط carried_over = المتبقي فيُرحَّل في كشف الشهر التالي (يعدّل عمود مشتق فقط).
+     * - يوجد كشف لاحق معتمد: يُبلَّغ كـ«ضائع» ولا يُعدَّل (لا مساس بكشف معتمد) — قرار يدوي.
+     *
+     * @return array{carried: list<array{line_id:int,amount:int}>, lost: list<array{line_id:int,amount:int}>}
+     */
+    public function carryUnpaidApprovedLines(bool $apply): array
+    {
+        $carried = [];
+        $lost = [];
+
+        $lines = PayrollLine::query()
+            ->select('payroll_lines.*')
+            ->join('payroll_runs', 'payroll_runs.id', '=', 'payroll_lines.payroll_run_id')
+            ->where('payroll_runs.status', 'approved')
+            ->where('payroll_lines.net_amount', '>', 0)
+            ->where('payroll_lines.paid_amount', 0)
+            ->where('payroll_lines.carried_over', 0)
+            ->orderBy('payroll_lines.id')
+            ->get();
+
+        foreach ($lines as $line) {
+            $run = $line->run;
+            $row = ['line_id' => (int) $line->id, 'amount' => (int) $line->net_amount];
+            if ($this->laterRuns($run)->where('status', 'approved')->exists()) {
+                $lost[] = $row;
+
+                continue;
+            }
+            $carried[] = $row;
+            if (! $apply) {
+                continue;
+            }
+            DB::transaction(function () use ($line, $run) {
+                $line->update(['carried_over' => (int) $line->net_amount]);
+                foreach ($this->laterRuns($run)->where('status', 'draft')->get() as $draft) {
+                    $next = $draft->lines()->where('employee_id', $line->employee_id)->first();
+                    if ($next) {
+                        $this->recalculateLine($next, $draft);
+                        $this->refreshTotal($draft);
+                    }
+                }
+                AuditLog::query()->create([
+                    'user_id' => null,
+                    'action' => 'payroll_unpaid_carry_corrected',
+                    'record_type' => PayrollLine::class,
+                    'record_id' => $line->id,
+                    'after' => ['carried_over' => (int) $line->net_amount],
+                ]);
+            });
+        }
+
+        return ['carried' => $carried, 'lost' => $lost];
+    }
+
+    /**
      * @return Collection<int, SalaryAdvance>
      */
     public function advancesFor(int $year, int $month): Collection
@@ -363,7 +447,9 @@ class PayrollService
             'carried_in' => $carriedIn,
             'advances' => $advanceTotal,
             'net_amount' => $net,
-            'carried_over' => $line->paid_amount > 0 ? max(0, $net - (int) $line->paid_amount) : 0,
+            'carried_over' => ($run->status === 'approved' || $line->paid_amount > 0)
+                ? max(0, $net - (int) $line->paid_amount)
+                : 0,
         ])->save();
     }
 

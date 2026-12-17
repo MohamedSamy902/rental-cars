@@ -47,6 +47,11 @@ class ContractAutoLateCloseCorrectionService
 
     public function needsCorrection(Contract $contract): bool
     {
+        // إقفال بعد إلغاء التأخير التلقائي (total_locked_at): أي رسم تأخير فيه قرار تشغيل يدوي — لا يُصحَّح.
+        if ($contract->total_locked_at !== null) {
+            return false;
+        }
+
         return $this->detectAutoLateFee($contract) > 0
             || $this->detectInflatedDays($contract) !== null;
     }

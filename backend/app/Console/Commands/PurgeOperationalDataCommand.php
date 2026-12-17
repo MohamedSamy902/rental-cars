@@ -14,7 +14,8 @@ class PurgeOperationalDataCommand extends Command
 {
     protected $signature = 'rpm:purge-operational-data
                             {--force : تنفيذ فعلي بدون طلب تأكيد تفاعلي}
-                            {--keep-catalogs : الإبقاء على كتالوج الماركات والإضافات}';
+                            {--keep-catalogs : الإبقاء على كتالوج الماركات والإضافات}
+                            {--allow-production : السماح صراحةً بالتنفيذ في بيئة production}';
 
     protected $description = 'مسح البيانات التشغيلية وتصفير الحسابات مع الإبقاء على مستخدمي النظام';
 
@@ -39,6 +40,12 @@ class PurgeOperationalDataCommand extends Command
 
     public function handle(AccountingService $accounting): int
     {
+        if (app()->environment('production') && ! $this->option('allow-production')) {
+            $this->error('ممنوع مسح البيانات التشغيلية في الإنتاج الحي (ك٫١). إن كان مقصوداً أضف --allow-production بعد أخذ نسخة احتياطية.');
+
+            return self::FAILURE;
+        }
+
         if (! $this->option('force')) {
             if (! $this->confirm('سيتم مسح كل البيانات التشغيلية وتصفير القيود. المتبقي: المستخدمون والصلاحيات وإعدادات الشركة ودليل الحسابات. متأكد؟', false)) {
                 $this->warn('أُلغي المسح.');
