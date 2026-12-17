@@ -21,6 +21,9 @@ class UpdateContractPricingRequest extends FormRequest
     {
         return [
             'daily_rate',
+            'half_monthly_rate',
+            'monthly_rate',
+            'period_rent_amount',
             'daily_km_allowance',
             'excess_km_rate',
             'deposit',
@@ -37,6 +40,9 @@ class UpdateContractPricingRequest extends FormRequest
     {
         return [
             'daily_rate' => ['required', 'integer', 'min:0'],
+            'half_monthly_rate' => ['nullable', 'integer', 'min:0'],
+            'monthly_rate' => ['nullable', 'integer', 'min:0'],
+            'period_rent_amount' => ['nullable', 'integer', 'min:0'],
             'daily_km_allowance' => ['required', 'integer', 'min:0'],
             'excess_km_rate' => ['required', 'integer', 'min:0'],
             'deposit' => ['required', 'integer', 'min:0'],

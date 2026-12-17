@@ -21,6 +21,51 @@ import { isHandoverBasis, returnTiming, startedUsageDays } from '@/shared/contra
 import './pages.css'
 import './ContractDetailPage.css'
 
+function priceEditDays(row: Contract): number {
+  const approved = Number(row.approved_days || 0)
+  if (approved > 0) return approved
+  const booked = Number(row.booked_days || 0)
+  if (booked > 0) return booked
+  const start = new Date(row.starts_at).getTime()
+  const endSource = row.status === 'completed' && row.actual_ends_at ? row.actual_ends_at : row.planned_ends_at
+  const end = new Date(endSource).getTime()
+  if (!Number.isFinite(start) || !Number.isFinite(end) || end <= start) return 0
+  if (row.rental_day_basis === 'calendar_inclusive') {
+    const startDay = new Date(row.starts_at)
+    const endDay = new Date(endSource)
+    startDay.setHours(0, 0, 0, 0)
+    endDay.setHours(0, 0, 0, 0)
+    return Math.max(1, Math.round((endDay.getTime() - startDay.getTime()) / 86_400_000) + 1)
+  }
+  if (row.rental_day_basis === 'handover_24h') {
+    return Math.max(1, Math.ceil(((end - start) / 1000 - 3600) / 86_400))
+  }
+  return Math.max(1, Math.floor((end - start) / 86_400_000))
+}
+
+function priceEditTier(row: Contract): 'daily' | 'half_monthly' | 'monthly' {
+  if (row.rent_basis === 'half_monthly' || row.rent_basis === 'weekly') return 'half_monthly'
+  if (row.rent_basis === 'monthly') return 'monthly'
+  return 'daily'
+}
+
+function unitRateFromPeriodRent(days: number, tier: 'daily' | 'half_monthly' | 'monthly', periodRent: number): number {
+  if (days < 1 || periodRent < 1) return 0
+  if (tier === 'half_monthly') return Math.max(1, Math.round((periodRent * 15) / days))
+  if (tier === 'monthly') return Math.max(1, Math.round((periodRent * 30) / days))
+  return Math.max(1, Math.round(periodRent / days))
+}
+
+function tierBasisHint(tier: 'daily' | 'half_monthly' | 'monthly', unitRate: number, days: number): string {
+  if (tier === 'half_monthly') {
+    return `لمدة ${days} يوم (شريحة نص شهري) · محسوب من سعر نص الشهر ${unitRate} · يوم الزيادة = ÷ 15`
+  }
+  if (tier === 'monthly') {
+    return `لمدة ${days} يوم (شريحة شهري) · محسوب من السعر الشهري ${unitRate} · يوم الزيادة = ÷ 30`
+  }
+  return `لمدة ${days} يوم · محسوب من سعر اليوم ${unitRate}`
+}
+
 const relationLabel: Record<string, string> = {
   extended_from: 'مُمدَّد منه',
   swapped_from: 'مُبدَّل منه',
@@ -65,6 +110,19 @@ export function ContractDetailPage() {
   const [refundMethod, setRefundMethod] = useState('cash')
   const [refundNotes, setRefundNotes] = useState('')
   const [refundSaving, setRefundSaving] = useState(false)
+  const [priceOpen, setPriceOpen] = useState(false)
+  const [priceSaving, setPriceSaving] = useState(false)
+  const [priceForm, setPriceForm] = useState({
+    daily_rate: '',
+    half_monthly_rate: '',
+    monthly_rate: '',
+    period_rent_amount: '',
+    daily_km_allowance: '',
+    excess_km_rate: '',
+    deposit: '',
+    discount: '',
+    other_fees: '',
+  })
 
   const load = useCallback(async () => {
     if (!Number.isFinite(contractId) || contractId <= 0) {
@@ -147,6 +205,7 @@ export function ContractDetailPage() {
   const canCorrectReturn = isIntegrator && row.status === 'completed'
   const canCorrectAutoLate = isIntegrator && row.status === 'completed'
   const canRefundCredit = can('payments.create')
+  const canEditPricing = isIntegrator && ['pending', 'approved', 'active', 'completed'].includes(row?.status || '')
 
   async function openAutoLateCorrection() {
     if (!row) return
@@ -274,6 +333,36 @@ export function ContractDetailPage() {
       toast.error((e as ApiError).message || 'تعذّر التصحيح.')
     } finally {
       setCorrectSaving(false)
+    }
+  }
+
+  async function savePricing() {
+    if (!row) return
+    setPriceSaving(true)
+    try {
+      await api(`/contracts/${row.id}/pricing`, {
+        method: 'POST',
+        json: {
+          daily_rate: Math.max(0, Math.round(Number(priceForm.daily_rate) || 0)),
+          half_monthly_rate: priceForm.half_monthly_rate === '' ? null : Math.max(0, Math.round(Number(priceForm.half_monthly_rate) || 0)),
+          monthly_rate: priceForm.monthly_rate === '' ? null : Math.max(0, Math.round(Number(priceForm.monthly_rate) || 0)),
+          period_rent_amount: priceForm.period_rent_amount === '' ? null : Math.max(0, Math.round(Number(priceForm.period_rent_amount) || 0)),
+          daily_km_allowance: Math.max(0, Math.round(Number(priceForm.daily_km_allowance) || 0)),
+          excess_km_rate: Math.max(0, Math.round(Number(priceForm.excess_km_rate) || 0)),
+          deposit: Math.max(0, Math.round(Number(priceForm.deposit) || 0)),
+          discount: Math.max(0, Math.round(Number(priceForm.discount) || 0)),
+          other_fees: Math.max(0, Math.round(Number(priceForm.other_fees) || 0)),
+          has_delivery_service: Boolean(row.has_delivery_service),
+          delivery_service_fee: Number(row.delivery_service_fee || 0),
+        },
+      })
+      toast.success('تم تعديل الأسعار وتحديث الحسابات.')
+      setPriceOpen(false)
+      await load()
+    } catch (e) {
+      toast.error((e as ApiError).message || 'تعذّر تعديل الأسعار.')
+    } finally {
+      setPriceSaving(false)
     }
   }
 
@@ -682,6 +771,27 @@ export function ContractDetailPage() {
               تصحيح تأخير تلقائي
             </Button>
           ) : null}
+          {canEditPricing ? (
+            <Button
+              variant="secondary"
+              onClick={() => {
+                setPriceForm({
+                  daily_rate: String(row.frozen_daily_rate ?? ''),
+                  half_monthly_rate: String(row.frozen_half_monthly_rate ?? ''),
+                  monthly_rate: String(row.frozen_monthly_rate ?? ''),
+                  period_rent_amount: String(row.display_period_rent ?? row.period_rent ?? ''),
+                  daily_km_allowance: String(row.frozen_daily_km_allowance ?? ''),
+                  excess_km_rate: String(row.frozen_excess_km_rate ?? ''),
+                  deposit: String(row.frozen_agreed_deposit ?? ''),
+                  discount: String(row.discount ?? 0),
+                  other_fees: String(row.other_fees ?? 0),
+                })
+                setPriceOpen(true)
+              }}
+            >
+              تعديل أسعار العقد
+            </Button>
+          ) : null}
           {canEditVehicleValue ? (
             <Button
               variant="secondary"
@@ -697,6 +807,92 @@ export function ContractDetailPage() {
           ) : null}
         </div>
       </section>
+
+      <Sheet
+        open={priceOpen}
+        onClose={() => !priceSaving && setPriceOpen(false)}
+        title="تعديل أسعار العقد"
+        footer={(
+          <div className="rpm-actions-row">
+            <Button variant="secondary" disabled={priceSaving} onClick={() => setPriceOpen(false)}>إلغاء</Button>
+            <Button disabled={priceSaving} onClick={() => void savePricing()}>
+              {priceSaving ? 'جارٍ الحفظ…' : 'حفظ الأسعار'}
+            </Button>
+          </div>
+        )}
+      >
+        <div className="rpm-form-grid">
+          <p className="muted rpm-form-grid__span">
+            نفس شاشة الإضافة: سعر اليوم يُضرب في أيام العقد ويملأ إيجار المدة. تعديل إيجار المدة يحدّث سعر الشريحة. بعد الحفظ يتحدّث الإجمالي والمتبقي والحسابات.
+          </p>
+          <MoneyField
+            label="سعر اليوم"
+            required
+            value={priceForm.daily_rate}
+            hint={`يُضرب في ${priceEditDays(row) || '—'} يوم ويملأ إيجار المدة`}
+            onChange={(e) => {
+              const daily_rate = e.target.value
+              const days = priceEditDays(row)
+              const daily = Math.max(0, Math.round(Number(daily_rate) || 0))
+              if (days < 1 || daily < 1) {
+                setPriceForm({ ...priceForm, daily_rate })
+                return
+              }
+              const period = Math.round(daily * days)
+              const tier = priceEditTier(row)
+              const unit = unitRateFromPeriodRent(days, tier, period)
+              setPriceForm({
+                ...priceForm,
+                daily_rate,
+                period_rent_amount: String(period),
+                half_monthly_rate: tier === 'daily' ? String(Math.round(daily * 15)) : tier === 'half_monthly' ? String(unit) : priceForm.half_monthly_rate,
+                monthly_rate: tier === 'daily' ? String(Math.round(daily * 22)) : tier === 'monthly' ? String(unit) : priceForm.monthly_rate,
+              })
+            }}
+          />
+          <MoneyField
+            label="إيجار المدة"
+            required
+            value={priceForm.period_rent_amount}
+            hint={
+              Number(priceForm.daily_rate) > 0 && priceEditDays(row) > 0 && Number(priceForm.period_rent_amount) === Math.round(Number(priceForm.daily_rate) * priceEditDays(row))
+                ? `محسوب من سعر اليوم ${Math.round(Number(priceForm.daily_rate))} × ${priceEditDays(row)} يوم`
+                : tierBasisHint(
+                    priceEditTier(row),
+                    priceEditTier(row) === 'half_monthly'
+                      ? Number(priceForm.half_monthly_rate) || 0
+                      : priceEditTier(row) === 'monthly'
+                        ? Number(priceForm.monthly_rate) || 0
+                        : Number(priceForm.daily_rate) || 0,
+                    priceEditDays(row),
+                  )
+            }
+            onChange={(e) => {
+              const period_rent_amount = e.target.value
+              const days = priceEditDays(row)
+              const period = Math.max(0, Math.round(Number(period_rent_amount) || 0))
+              const tier = priceEditTier(row)
+              const unit = unitRateFromPeriodRent(days, tier, period)
+              if (days < 1 || (unit < 1 && period > 0)) {
+                setPriceForm({ ...priceForm, period_rent_amount })
+                return
+              }
+              setPriceForm({
+                ...priceForm,
+                period_rent_amount,
+                daily_rate: tier === 'daily' && unit > 0 ? String(unit) : priceForm.daily_rate,
+                half_monthly_rate: tier === 'daily' && unit > 0 ? String(Math.round(unit * 15)) : tier === 'half_monthly' && unit > 0 ? String(unit) : priceForm.half_monthly_rate,
+                monthly_rate: tier === 'daily' && unit > 0 ? String(Math.round(unit * 22)) : tier === 'monthly' && unit > 0 ? String(unit) : priceForm.monthly_rate,
+              })
+            }}
+          />
+          <NumberField label="بدل الكيلومتر اليومي" required value={priceForm.daily_km_allowance} onChange={(e) => setPriceForm({ ...priceForm, daily_km_allowance: e.target.value })} />
+          <MoneyField label="سعر الكيلومتر الزائد" required value={priceForm.excess_km_rate} onChange={(e) => setPriceForm({ ...priceForm, excess_km_rate: e.target.value })} />
+          <MoneyField label="التأمين المتفق" required value={priceForm.deposit} onChange={(e) => setPriceForm({ ...priceForm, deposit: e.target.value })} />
+          <MoneyField label="الخصم" required value={priceForm.discount} onChange={(e) => setPriceForm({ ...priceForm, discount: e.target.value })} />
+          <MoneyField label="رسوم أخرى" required value={priceForm.other_fees} onChange={(e) => setPriceForm({ ...priceForm, other_fees: e.target.value })} />
+        </div>
+      </Sheet>
 
       <Sheet
         open={correctOpen}

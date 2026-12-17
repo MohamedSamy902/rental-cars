@@ -277,6 +277,11 @@
   width: 100%;
 }
 
+.rpm-form-grid__span {
+  grid-column: 1 / -1;
+  margin: 0;
+}
+
 .rpm-license-uploads {
   grid-column: 1 / -1;
   display: grid;

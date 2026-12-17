@@ -491,8 +491,14 @@ class ContractController extends Controller
     public function updatePricing(UpdateContractPricingRequest $request, Contract $contract): JsonResponse
     {
         $this->authorize('view', $contract);
+        $user = $request->user();
+        $user?->loadMissing('role');
+        $isSuper = $user?->role?->name === 'super_admin';
+        if ($contract->status !== 'pending' && ! $isSuper) {
+            return response()->json(['message' => 'تعديل أسعار العقد بعد الموافقة متاح للسوبر أدمن فقط.'], 403);
+        }
         try {
-            $contract = $this->lifecycle->updateFrozenPricing($contract, $request->validated(), $request->user()?->id);
+            $contract = $this->lifecycle->updateFrozenPricing($contract, $request->validated(), $user?->id);
         } catch (DomainException $e) {
             return response()->json(['message' => $e->getMessage()], 422);
         }
