@@ -12,6 +12,7 @@ use App\Models\Violation;
 use App\Models\WorkOrder;
 use App\Services\Accounting\ProfitabilityService;
 use App\Services\Accounting\ReportQueryService;
+use App\Services\Contracts\ContractLedgerMath;
 use App\Services\Fleet\OccupancyService;
 use App\Services\Fleet\VehicleAvailabilityService;
 use App\Services\Operations\EmployeeExpenseReportService;
@@ -28,6 +29,7 @@ class ReportController extends Controller
         private readonly ReportQueryService $reports,
         private readonly VehicleAvailabilityService $availability,
         private readonly EmployeeExpenseReportService $employeeExpenses,
+        private readonly ContractLedgerMath $ledgerMath,
     ) {}
 
     public function summary(): JsonResponse
@@ -70,11 +72,7 @@ class ReportController extends Controller
                 'expected_revenue_active' => (int) Contract::query()
                     ->where('status', 'active')
                     ->get()
-                    ->sum(function (Contract $c) {
-                        $days = max(1, (int) ($c->approved_days ?: 1));
-
-                        return $days * (int) $c->frozen_daily_rate;
-                    }),
+                    ->sum(fn (Contract $c) => $this->ledgerMath->displayPeriodRent($c)),
             ],
         ]);
     }

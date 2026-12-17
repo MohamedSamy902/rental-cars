@@ -16,6 +16,8 @@ use App\Models\Vehicle;
 use App\Models\VehicleDocument;
 use App\Models\Violation;
 use App\Models\WorkOrder;
+use App\Services\Accounting\VehicleReceiptsService;
+use App\Services\Contracts\ContractLedgerMath;
 use App\Services\Fleet\VehicleAssetService;
 use App\Services\Fleet\VehicleAvailabilityService;
 use App\Services\Fleet\VehicleMonthlySummaryService;
@@ -41,6 +43,8 @@ class VehicleController extends Controller
         private readonly VehicleService $vehicles,
         private readonly VehicleQrVisitorService $qrVisitor,
         private readonly VehicleMonthlySummaryService $monthlySummary,
+        private readonly VehicleReceiptsService $receipts,
+        private readonly ContractLedgerMath $ledgerMath,
     ) {}
 
     public function catalogs(): JsonResponse
@@ -324,6 +328,8 @@ class VehicleController extends Controller
                 $row['rent_revenue'] = 0;
                 $row['fees_revenue'] = 0;
                 $row['revenue'] = 0;
+                $row['received'] = 0;
+                $row['uncollected'] = 0;
                 $row['profit'] = null;
                 $row['money_hidden'] = true;
 
@@ -418,6 +424,8 @@ class VehicleController extends Controller
                 'actual_ends_at' => $c->actual_ends_at?->toIso8601String(),
                 'final_total' => $c->final_total,
                 'period_rent' => $c->period_rent,
+                'display_period_rent' => $this->ledgerMath->displayPeriodRent($c),
+                'charge_total' => $this->ledgerMath->chargeTotal($c),
                 'frozen_daily_rate' => (int) $c->frozen_daily_rate,
                 'frozen_agreed_deposit' => (int) ($c->frozen_agreed_deposit ?? 0),
                 'approved_days' => $c->approved_days !== null ? (int) $c->approved_days : null,
@@ -584,18 +592,23 @@ class VehicleController extends Controller
             return ['month' => $ym, 'amount' => (int) $cost, 'count' => $rows->count()];
         });
 
-        $revenueByMonth = $months->map(function (string $ym) use ($contractMoney, $canFinance) {
-            if (! $canFinance) {
-                return ['month' => $ym, 'amount' => 0];
-            }
-            $sum = $contractMoney->filter(function ($c) use ($ym) {
-                $start = is_string($c['starts_at'] ?? null) ? substr((string) $c['starts_at'], 0, 7) : null;
+        // «الإيراد الشهري» = المستلم فعلاً (قبض − مردود) لا قيمة العقود؛ غير المستلم لا يدخل الرسم.
+        $receivedByMonth = $canFinance
+            ? ($this->receipts->netByVehicleAndMonth(
+                $months->first().'-01',
+                now()->endOfMonth()->toDateString(),
+                (int) $vehicle->id,
+            )[(int) $vehicle->id] ?? [])
+            : [];
+        $revenueByMonth = $months->map(fn (string $ym) => [
+            'month' => $ym,
+            'amount' => $canFinance ? (int) ($receivedByMonth[$ym] ?? 0) : 0,
+        ]);
 
-                return $start === $ym && in_array($c['status'], ['active', 'completed', 'approved'], true);
-            })->sum(fn ($c) => (int) ($c['final_total'] ?? $c['period_rent'] ?? 0));
-
-            return ['month' => $ym, 'amount' => (int) $sum];
-        });
+        $contractValue = $canFinance ? (int) $contractMoney
+            ->filter(fn ($c) => in_array($c['status'], ['active', 'completed', 'approved'], true))
+            ->sum(fn ($c) => (int) ($c['charge_total'] ?? 0)) : 0;
+        $collectedAmount = $canFinance ? $this->receipts->lifetimeNetForVehicle((int) $vehicle->id) : 0;
 
         $assetExtras = $this->assets->dossierExtras($vehicle);
         if (! $canExpenses) {
@@ -643,9 +656,9 @@ class VehicleController extends Controller
                     'violations' => $violations->count(),
                     'media' => $media->count(),
                     'maintenance_cost' => $workOrders->sum(fn ($w) => (int) ($w['parts_cost'] ?? 0) + (int) ($w['labor_cost'] ?? 0)),
-                    'revenue_amount' => $canFinance ? $contractMoney
-                        ->filter(fn ($c) => in_array($c['status'], ['active', 'completed', 'approved'], true))
-                        ->sum(fn ($c) => (int) ($c['final_total'] ?? $c['period_rent'] ?? 0)) : 0,
+                    'revenue_amount' => $contractValue,
+                    'collected_amount' => $collectedAmount,
+                    'uncollected_amount' => max(0, $contractValue - $collectedAmount),
                     'accessories' => $vehicle->accessories->count(),
                     'documents' => $vehicle->documents->count(),
                     'lost_revenue' => $canFinance

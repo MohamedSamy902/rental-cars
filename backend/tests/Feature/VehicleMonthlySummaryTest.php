@@ -104,6 +104,12 @@ class VehicleMonthlySummaryTest extends TestCase
             'vehicle_id' => $this->vehicle->id,
         ]);
 
+        // المستلم فعلاً 4000 من أصل 5000 مستحق.
+        \App\Models\Payment::query()->create([
+            'amount' => 4000, 'paid_at' => '2026-12-06 10:00:00', 'method' => 'cash', 'direction' => 'in',
+            'reference' => 'MS-PAY-1', 'link_type' => 'contract', 'link_id' => $contract->id,
+        ]);
+
         WorkOrder::query()->create([
             'vehicle_id' => $this->vehicle->id,
             'status' => 'closed',
@@ -136,7 +142,10 @@ class VehicleMonthlySummaryTest extends TestCase
         $this->assertSame(1000, (int) $dec['maintenance']);
         $this->assertSame(200, (int) $dec['expenses']);
         $this->assertSame(3000, (int) $dec['owner_cost']);
-        $this->assertSame(5000 - 1000 - 200 - 3000, (int) $dec['profit']);
+        $this->assertSame(4000, (int) $dec['received']);
+        $this->assertSame(1000, (int) $dec['uncollected']);
+        // الربح على المستلم (4000) لا على المستحق (5000).
+        $this->assertSame(4000 - 1000 - 200 - 3000, (int) $dec['profit']);
         $this->assertGreaterThanOrEqual(1, (int) $dec['contracts_count']);
         $this->assertCount(1, $dec['details']['work_orders']);
         $this->assertCount(1, $dec['details']['expenses']);
@@ -189,6 +198,45 @@ class VehicleMonthlySummaryTest extends TestCase
         $this->assertSame('2026-12', $res['months'][0]['year_month']);
         $this->assertSame('2026-07', $res['months'][5]['year_month']);
         $this->assertFalse((bool) $res['months'][5]['has_activity']);
+        Carbon::setTestNow();
+    }
+
+    public function test_unreceived_rent_is_shown_as_uncollected_and_not_counted_in_profit(): void
+    {
+        Carbon::setTestNow(Carbon::parse('2026-12-15 12:00:00', 'Africa/Cairo'));
+        $customer = Customer::query()->create([
+            'full_name' => 'عميل لم يدفع', 'phone' => '01000002222', 'national_id' => '29001010100022',
+            'birth_date' => '1990-01-01', 'license_number' => 'LIC-MS-2', 'license_expires_on' => '2030-01-01',
+        ]);
+        $contract = Contract::query()->create([
+            'number' => 'CNT-MS-UNPAID', 'customer_id' => $customer->id, 'vehicle_id' => $this->vehicle->id,
+            'status' => 'completed', 'starts_at' => '2026-12-01 10:00:00', 'planned_ends_at' => '2026-12-11 10:00:00',
+            'actual_ends_at' => '2026-12-11 10:00:00', 'period_rent' => 5000, 'approved_days' => 10,
+            'frozen_daily_rate' => 500, 'final_total' => 5000,
+        ]);
+        $income = Account::query()->where('code', '4000')->firstOrFail();
+        $ar = Account::query()->where('code', '1200')->firstOrFail();
+        $entry = JournalEntry::query()->create([
+            'entry_date' => '2026-12-05', 'narration' => 'إيجار مستحق',
+            'source' => 'rent_recog:'.$contract->id.':2026-12',
+        ]);
+        JournalLine::query()->create(['journal_entry_id' => $entry->id, 'account_id' => $ar->id, 'debit' => 5000, 'credit' => 0, 'vehicle_id' => $this->vehicle->id]);
+        JournalLine::query()->create(['journal_entry_id' => $entry->id, 'account_id' => $income->id, 'debit' => 0, 'credit' => 5000, 'vehicle_id' => $this->vehicle->id]);
+
+        $dec = collect($this->getJson('/api/vehicles/'.$this->vehicle->id.'/monthly-summary')->assertOk()->json('data.months'))
+            ->firstWhere('year_month', '2026-12');
+
+        $this->assertSame(5000, (int) $dec['revenue']);
+        $this->assertSame(0, (int) $dec['received']);
+        $this->assertSame(5000, (int) $dec['uncollected']);
+        $this->assertSame(0, (int) $dec['profit']);
+
+        // وفي الحسابات العامة: لا يدخل المحصّل ولا الصافي النقدي.
+        $month = collect($this->getJson('/api/accounting/overview')->assertOk()->json('data.months'))
+            ->first(fn ($m) => (int) $m['year'] === 2026 && (int) $m['month'] === 12);
+        $this->assertSame(0, (int) $month['net_collected']);
+        $this->assertSame(5000, (int) $month['uncollected']);
+        $this->assertSame(0, (int) $month['net_operating']);
         Carbon::setTestNow();
     }
 }

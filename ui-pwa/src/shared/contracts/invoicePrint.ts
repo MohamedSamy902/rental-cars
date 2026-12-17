@@ -26,10 +26,15 @@ type InvoiceContract = {
   planned_ends_at: string
   actual_ends_at?: string | null
   frozen_daily_rate: number
+  frozen_monthly_rate?: number | null
+  frozen_half_monthly_rate?: number | null
+  rent_basis?: string | null
   frozen_agreed_deposit?: number
   frozen_deposit_currency?: string | null
   approved_days?: number | null
   period_rent?: number | null
+  display_period_rent?: number | null
+  status?: string
   prepaid_excess_km?: number | null
   prepaid_excess_km_amount?: number | null
   excess_km?: number | null
@@ -42,6 +47,11 @@ type InvoiceContract = {
   delivery_service_notes?: string | null
   discount?: number | null
   final_total?: number | null
+  ledger?: {
+    contract_total?: number | null
+    paid?: number | null
+    balance?: number | null
+  } | null
   odometer_out?: number | null
   odometer_in?: number | null
   customer?: InvoiceCustomer
@@ -124,7 +134,12 @@ function whenLabel(iso?: string | null): string {
 export function buildInvoiceBody(tenant: InvoiceTenant, c: InvoiceContract): string {
   const days = rentalDays(c)
   const daily = Number(c.frozen_daily_rate || 0)
-  const rent = c.period_rent != null ? Number(c.period_rent) : days * daily
+  const rent = c.display_period_rent != null
+    ? Number(c.display_period_rent)
+    : (c.status === 'completed' && c.period_rent != null ? Number(c.period_rent) : days * daily)
+  const unitRate = c.rent_basis === 'monthly'
+    ? Number(c.frozen_monthly_rate || rent)
+    : (c.rent_basis === 'half_monthly' ? Number(c.frozen_half_monthly_rate || rent) : daily)
   const deposit = Number(c.deposit?.original_amount ?? c.frozen_agreed_deposit ?? 0)
   const prepaidQty = Number(c.prepaid_excess_km ?? 0)
   const prepaidAmt = Number(c.prepaid_excess_km_amount ?? 0)
@@ -142,14 +157,18 @@ export function buildInvoiceBody(tenant: InvoiceTenant, c: InvoiceContract): str
   const violationsBillable = violations
     .filter((v) => isViolationBillable(v.status))
     .reduce((s, v) => s + Number(v.amount || 0), 0)
-  const contractCharges = c.final_total != null
-    ? Number(c.final_total)
-    : Math.max(0, rent + prepaidAmt + excessAmt + other + damage + delivery - discount)
+  const contractCharges = c.ledger?.contract_total != null
+    ? Number(c.ledger.contract_total)
+    : (c.final_total != null
+      ? Number(c.final_total)
+      : Math.max(0, rent + prepaidAmt + excessAmt + other + damage + delivery - discount))
   const total = contractCharges + violationsBillable
   const paidIn = (c.payments || []).filter((p) => p.direction === 'in').reduce((s, p) => s + Number(p.amount || 0), 0)
   const paidOut = (c.payments || []).filter((p) => p.direction === 'out').reduce((s, p) => s + Number(p.amount || 0), 0)
-  const paidNet = paidIn - paidOut
-  const remaining = Math.max(0, total - paidNet)
+  const paidNet = c.ledger?.paid != null ? Number(c.ledger.paid) : paidIn - paidOut
+  const remaining = c.ledger?.balance != null
+    ? Math.max(0, Number(c.ledger.balance) + violationsBillable)
+    : Math.max(0, total - paidNet)
 
   const handover = (c.inspections || []).find((i) => i.type === 'handover')
   const ret = (c.inspections || []).find((i) => i.type === 'return')
@@ -279,7 +298,7 @@ export function buildInvoiceBody(tenant: InvoiceTenant, c: InvoiceContract): str
           <tr>
             <td class="desc">إيجار السيارة</td>
             <td class="num">${days || '—'}</td>
-            <td class="num">${daily ? moneyOrBlank(daily) : '—'}</td>
+            <td class="num">${unitRate ? moneyOrBlank(unitRate) : '—'}</td>
             <td class="num">${moneyOrBlank(rent)}</td>
           </tr>
           <tr>

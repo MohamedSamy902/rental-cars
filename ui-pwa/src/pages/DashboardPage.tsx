@@ -614,7 +614,7 @@ export function DashboardPage() {
         >
           <Card>
             <CardHeader
-              title="اتجاه الإيراد"
+              title="اتجاه الإيراد (المستلم فعلاً)"
               description={revenueRangeLabel}
               action={
                 <strong className="db-card__figure">
@@ -1195,7 +1195,7 @@ export function DashboardPage() {
             <p className="muted">{mom.current_month} مقابل {mom.previous_month}</p>
             <div className="db-mom-grid">
               <div>
-                <span>ربح التشغيل الحالي</span>
+                <span>ربح التشغيل الحالي (على المستلم)</span>
                 <strong className="tabular-nums">{formatMoney(mom.fleet.current.operating_profit)}</strong>
               </div>
               <div>

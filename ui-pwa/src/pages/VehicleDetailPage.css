@@ -365,6 +365,7 @@
   font-weight: 800;
 }
 
+.vd-month-card__grid > div.is-warn b { color: var(--warning, #b45309); }
 .vd-month-card__grid b.is-pos { color: var(--success, #0f766e); }
 .vd-month-card__grid b.is-neg { color: var(--danger, #b91c1c); }
 

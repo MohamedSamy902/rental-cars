@@ -438,44 +438,19 @@ class ContractController extends Controller
     }
 
     /**
-     * Approximate outstanding rent balance using stored totals (same floor as notifications).
+     * متبقٍ من دفتر العقد الحي (ContractLedgerMath) — العقود المفتوحة لا تعتمد period_rent المخزّن.
      *
      * @param  \Illuminate\Database\Eloquent\Builder<\App\Models\Contract>  $q
      */
     private function scopeWithOutstandingBalance($q): void
     {
-        // SQLite (tests) lacks GREATEST — use CASE for max(0, period charge).
-        $periodCharge = 'COALESCE(period_rent, 0)
-            + COALESCE(prepaid_excess_km_amount, 0)
-            + COALESCE(excess_km_amount, 0)
-            + COALESCE(damage_fee, 0)
-            + COALESCE(other_fees, 0)
-            + COALESCE(delivery_service_fee, 0)
-            + COALESCE(frozen_operating_insurance_fee, 0)
-            - COALESCE(discount, 0)';
-
-        $q->whereIn('status', ['pending', 'approved', 'active', 'completed'])
-            ->whereRaw(
-                "(CASE
-                    WHEN COALESCE(final_total, 0) > 0 THEN final_total
-                    WHEN ({$periodCharge}) > 0 THEN ({$periodCharge})
-                    ELSE 0
-                END) > COALESCE((
-                    SELECT SUM(CASE WHEN direction = 'in' THEN amount ELSE -amount END)
-                    FROM payments
-                    WHERE payments.link_type = 'contract'
-                      AND payments.link_id = contracts.id
-                      AND payments.deleted_at IS NULL
-                ), 0)"
-            );
+        $ids = $this->ledgerMath->outstandingContractIds($q);
+        $q->whereIn('contracts.id', $ids === [] ? [0] : $ids);
     }
 
     private function countWithOutstandingBalance(): int
     {
-        $q = Contract::query();
-        $this->scopeWithOutstandingBalance($q);
-
-        return (int) $q->count();
+        return count($this->ledgerMath->outstandingContractIds());
     }
 
     public function store(StoreContractRequest $request): JsonResponse
@@ -553,7 +528,7 @@ class ContractController extends Controller
             'payment_amount' => ['nullable', 'integer', 'min:0'],
             'payment_method' => ['nullable', 'string', 'in:cash,card,transfer'],
             'payment_reference' => ['nullable', 'string', 'max:100'],
-            'balance_due_on' => ['nullable', 'date', 'after_or_equal:today'],
+            'balance_due_on' => ['nullable', 'date'],
             'accessories' => ['nullable', 'array'],
             'accessories.*.name' => ['required_with:accessories', 'string'],
             'accessories.*.expected_qty' => ['nullable', 'integer', 'min:0'],
@@ -855,6 +830,13 @@ class ContractController extends Controller
         );
         $payload['payments'] = $payments;
         $payload['violations'] = $violations;
+        $payload['display_period_rent'] = $this->ledgerMath->displayPeriodRent($contract);
+        $ledger = $this->ledgerMath->forContract($contract);
+        $payload['ledger'] = [
+            'contract_total' => $ledger['total'],
+            'paid' => $ledger['paid'],
+            'balance' => $ledger['balance'],
+        ];
         // Ensure print consumers always see a stable document number.
         $payload['number'] = $contract->number ?: ('C-'.$contract->id);
 

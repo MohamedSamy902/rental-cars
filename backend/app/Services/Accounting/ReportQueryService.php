@@ -76,6 +76,7 @@ class ReportQueryService
      *   expenses:list<array<string,mixed>>,
      *   owner_accruals:list<array<string,mixed>>,
      *   income_total:int,
+     *   receivables_outstanding:int,
      *   expense_total:int,
      *   owner_accrual_total:int,
      *   net:int,
@@ -121,6 +122,9 @@ class ReportQueryService
             $to?->toDateString(),
         );
 
+        // ذمم العملاء (1200) = مستحق لم يُستلم بعد؛ قائمة الدخل بالاستحقاق فتشمله ضمن الإيرادات.
+        $receivables = (int) (collect($rows)->firstWhere('code', '1200')['balance'] ?? 0);
+
         return [
             'from' => $from?->toDateString(),
             'to' => $to?->toDateString(),
@@ -132,6 +136,7 @@ class ReportQueryService
                 'amount' => $legacyAccrual,
             ]] : [],
             'income_total' => $incomeTotal,
+            'receivables_outstanding' => max(0, $receivables),
             'expense_total' => $expenseTotal,
             'owner_accrual_total' => $legacyAccrual,
             'net' => $incomeTotal - $expenseTotal,
@@ -233,7 +238,7 @@ class ReportQueryService
                 'planned_ends_at' => $c->planned_ends_at?->toDateString(),
                 'actual_ends_at' => $c->actual_ends_at?->toDateString(),
                 'final_total' => (int) ($c->final_total ?: 0),
-                'period_rent' => (int) ($c->period_rent ?: 0),
+                'period_rent' => $this->ledgerMath->displayPeriodRent($c),
                 'total' => $total,
                 'paid' => $netPaid,
                 'remaining' => $ledger['balance'],

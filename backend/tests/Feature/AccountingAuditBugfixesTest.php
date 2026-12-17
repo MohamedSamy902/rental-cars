@@ -4,6 +4,7 @@ namespace Tests\Feature;
 
 use App\Console\Commands\RemediatePayrollOwnerMonthAttributionCommand;
 use App\Models\Account;
+use App\Models\Contract;
 use App\Models\JournalEntry;
 use App\Models\JournalLine;
 use App\Models\OwnerPayout;
@@ -133,54 +134,37 @@ class AccountingAuditBugfixesTest extends TestCase
         $this->assertTrue($credit === null || (int) $credit['in'] === 0);
     }
 
-    public function test_profitability_nets_journal_reversals_and_attributes_wo_once(): void
+    public function test_profitability_uses_received_money_net_of_refunds_and_attributes_wo_once(): void
     {
         $vehicle = Vehicle::query()->create([
             'code' => 'AUD-1', 'plate' => 'AUD 1', 'brand' => 'هيونداي', 'model' => 'إلينترا',
             'year' => 2022, 'category' => 'اقتصادي', 'fuel_type' => 'بنزين',
             'odometer' => 1000, 'daily_rate' => 500, 'default_deposit' => 1000, 'is_active' => true,
         ]);
-        $income = Account::query()->where('code', '4000')->firstOrFail();
-        $ar = Account::query()->where('code', '1200')->firstOrFail();
+        $customer = \App\Models\Customer::query()->create([
+            'full_name' => 'عميل ربحية', 'phone' => '01000003333', 'national_id' => '29001010100033',
+            'birth_date' => '1990-01-01', 'license_number' => 'LIC-AUD-1', 'license_expires_on' => '2030-01-01',
+        ]);
+        $contract = Contract::query()->create([
+            'number' => 'CNT-AUD-1', 'customer_id' => $customer->id, 'vehicle_id' => $vehicle->id,
+            'status' => 'completed', 'starts_at' => '2026-11-02 10:00:00', 'planned_ends_at' => '2026-11-22 10:00:00',
+            'actual_ends_at' => '2026-11-22 10:00:00', 'period_rent' => 10000, 'approved_days' => 20,
+            'frozen_daily_rate' => 500, 'final_total' => 10000,
+        ]);
 
-        $nov = Carbon::parse('2026-11-15');
-        $entry = JournalEntry::query()->create([
-            'entry_date' => '2026-11-30',
-            'narration' => 'إيجار',
-            'source' => 'test_rent_nov',
+        // مستحق 10000، المستلم 6000 فقط ثم مردود 1000 → المستلم صافياً 5000.
+        Payment::query()->create([
+            'amount' => 6000, 'paid_at' => '2026-11-05 10:00:00', 'method' => 'cash', 'direction' => 'in',
+            'reference' => 'AUD-IN', 'link_type' => 'contract', 'link_id' => $contract->id,
         ]);
-        JournalLine::query()->create([
-            'journal_entry_id' => $entry->id,
-            'account_id' => $ar->id,
-            'debit' => 10000,
-            'credit' => 0,
-            'vehicle_id' => $vehicle->id,
+        Payment::query()->create([
+            'amount' => 1000, 'paid_at' => '2026-11-20 10:00:00', 'method' => 'cash', 'direction' => 'out',
+            'reference' => 'AUD-REF', 'link_type' => 'contract', 'link_id' => $contract->id,
         ]);
-        JournalLine::query()->create([
-            'journal_entry_id' => $entry->id,
-            'account_id' => $income->id,
-            'debit' => 0,
-            'credit' => 10000,
-            'vehicle_id' => $vehicle->id,
-        ]);
-        $adj = JournalEntry::query()->create([
-            'entry_date' => '2026-11-30',
-            'narration' => 'عكس',
-            'source' => 'test_rent_adj_nov',
-        ]);
-        JournalLine::query()->create([
-            'journal_entry_id' => $adj->id,
-            'account_id' => $income->id,
-            'debit' => 3000,
-            'credit' => 0,
-            'vehicle_id' => $vehicle->id,
-        ]);
-        JournalLine::query()->create([
-            'journal_entry_id' => $adj->id,
-            'account_id' => $ar->id,
-            'debit' => 0,
-            'credit' => 3000,
-            'vehicle_id' => $vehicle->id,
+        // تأمين نقدي لا يدخل الإيراد.
+        Payment::query()->create([
+            'amount' => 2000, 'paid_at' => '2026-11-05 11:00:00', 'method' => 'deposit', 'direction' => 'in',
+            'reference' => 'AUD-DEP', 'link_type' => 'deposit', 'link_id' => 1,
         ]);
 
         WorkOrder::query()->create([
@@ -197,8 +181,9 @@ class AccountingAuditBugfixesTest extends TestCase
         $novSnap = app(ProfitabilityService::class)->computeMonthSnapshotLive(Carbon::parse('2026-11-01'));
         $octSnap = app(ProfitabilityService::class)->computeMonthSnapshotLive(Carbon::parse('2026-10-01'));
 
-        $this->assertSame(7000, $novSnap['revenue']);
+        $this->assertSame(5000, $novSnap['revenue']);
         $this->assertSame(500, $novSnap['maintenance']);
+        $this->assertSame(4500, $novSnap['operating_profit']);
         $this->assertSame(0, $octSnap['maintenance']);
     }
 
@@ -344,58 +329,40 @@ class AccountingAuditBugfixesTest extends TestCase
         $this->assertSame(20000, (int) $res['net']);
     }
 
-    public function test_dashboard_revenue_trend_uses_journal_net_income(): void
+    public function test_dashboard_revenue_trend_counts_only_received_money(): void
     {
+        $today = now()->toDateString();
+        Payment::query()->create([
+            'amount' => 1500, 'paid_at' => $today.' 10:00:00', 'method' => 'cash', 'direction' => 'in',
+            'reference' => 'TR-IN', 'link_type' => 'contract', 'link_id' => 1,
+        ]);
+        // تأمين نقدي ومذكرة رصيد لا يدخلان الإيراد.
+        Payment::query()->create([
+            'amount' => 900, 'paid_at' => $today.' 11:00:00', 'method' => 'deposit', 'direction' => 'in',
+            'reference' => 'TR-DEP', 'link_type' => 'deposit', 'link_id' => 1,
+        ]);
+        // إيراد مستحق لم يُستلم (قيد بلا دفعة) لا يدخل الرسم.
         $income = Account::query()->where('code', '4000')->firstOrFail();
         $ar = Account::query()->where('code', '1200')->firstOrFail();
-        $today = now()->toDateString();
         $entry = JournalEntry::query()->create([
-            'entry_date' => $today,
-            'narration' => 'إيراد اليوم',
-            'source' => 'trend-test-'.uniqid(),
+            'entry_date' => $today, 'narration' => 'مستحق لم يُستلم', 'source' => 'trend-accrued-'.uniqid(),
         ]);
-        JournalLine::query()->create([
-            'journal_entry_id' => $entry->id,
-            'account_id' => $ar->id,
-            'debit' => 1500,
-            'credit' => 0,
-        ]);
-        JournalLine::query()->create([
-            'journal_entry_id' => $entry->id,
-            'account_id' => $income->id,
-            'debit' => 0,
-            'credit' => 1500,
-        ]);
+        JournalLine::query()->create(['journal_entry_id' => $entry->id, 'account_id' => $ar->id, 'debit' => 8000, 'credit' => 0]);
+        JournalLine::query()->create(['journal_entry_id' => $entry->id, 'account_id' => $income->id, 'debit' => 0, 'credit' => 8000]);
 
         $series = app(DashboardRevenueTrendService::class)->series(now());
         $this->assertCount(7, $series['week']);
         $this->assertSame(1500, (int) collect($series['week'])->sum('value'));
 
         $dash = $this->getJson('/api/dashboard')->assertOk()->json();
-        $this->assertArrayHasKey('revenue_trend', $dash);
         $this->assertSame(1500, (int) collect($dash['revenue_trend']['week'])->sum('value'));
     }
 
-    public function test_dashboard_revenue_trend_survives_debit_only_income_line(): void
+    public function test_dashboard_revenue_trend_handles_refund_only_day(): void
     {
-        $income = Account::query()->where('code', '4000')->firstOrFail();
-        $ar = Account::query()->where('code', '1200')->firstOrFail();
-        $entry = JournalEntry::query()->create([
-            'entry_date' => now()->toDateString(),
-            'narration' => 'عكس إيراد',
-            'source' => 'trend-reversal-'.uniqid(),
-        ]);
-        JournalLine::query()->create([
-            'journal_entry_id' => $entry->id,
-            'account_id' => $income->id,
-            'debit' => 700,
-            'credit' => 0,
-        ]);
-        JournalLine::query()->create([
-            'journal_entry_id' => $entry->id,
-            'account_id' => $ar->id,
-            'debit' => 0,
-            'credit' => 700,
+        Payment::query()->create([
+            'amount' => 700, 'paid_at' => now()->toDateString().' 12:00:00', 'method' => 'cash', 'direction' => 'out',
+            'reference' => 'TR-REF', 'link_type' => 'contract', 'link_id' => 1,
         ]);
 
         $series = app(DashboardRevenueTrendService::class)->series(now());
@@ -536,5 +503,54 @@ class AccountingAuditBugfixesTest extends TestCase
         ]);
 
         $this->assertSame(1500 - 4000, app(AccountingService::class)->ownerAccrualExpenseNet());
+    }
+
+    public function test_income_statement_reports_unreceived_rent_as_receivables(): void
+    {
+        $income = Account::query()->where('code', '4000')->firstOrFail();
+        $ar = Account::query()->where('code', '1200')->firstOrFail();
+        $cash = Account::query()->where('code', '1000')->firstOrFail();
+        $day = now()->toDateString();
+
+        $rent = JournalEntry::query()->create(['entry_date' => $day, 'narration' => 'إيجار', 'source' => 'rent_recog:1:'.now()->format('Y-m')]);
+        JournalLine::query()->create(['journal_entry_id' => $rent->id, 'account_id' => $ar->id, 'debit' => 5000, 'credit' => 0]);
+        JournalLine::query()->create(['journal_entry_id' => $rent->id, 'account_id' => $income->id, 'debit' => 0, 'credit' => 5000]);
+        $pay = JournalEntry::query()->create(['entry_date' => $day, 'narration' => 'قبض', 'source' => 'payment:1']);
+        JournalLine::query()->create(['journal_entry_id' => $pay->id, 'account_id' => $cash->id, 'debit' => 3000, 'credit' => 0]);
+        JournalLine::query()->create(['journal_entry_id' => $pay->id, 'account_id' => $ar->id, 'debit' => 0, 'credit' => 3000]);
+
+        $res = $this->getJson('/api/reports/income-statement')->assertOk()->json('data');
+        $this->assertSame(5000, (int) $res['income_total']);
+        $this->assertSame(2000, (int) $res['receivables_outstanding']);
+    }
+
+    public function test_income_statement_after_accrual_purge_counts_only_cash_payouts(): void
+    {
+        $expense = Account::query()->where('code', '5200')->firstOrFail();
+        $payable = Account::query()->where('code', '2100')->firstOrFail();
+        $cash = Account::query()->where('code', '1000')->firstOrFail();
+        $day = now()->toDateString();
+
+        $mk = function (string $source, int $account, int $debit, int $credit) use ($day) {
+            $entry = JournalEntry::query()->create(['entry_date' => $day, 'narration' => $source, 'source' => $source]);
+            JournalLine::query()->create(['journal_entry_id' => $entry->id, 'account_id' => $account, 'debit' => $debit, 'credit' => $credit]);
+
+            return $entry;
+        };
+
+        // استحقاق قديم 10000 ثم عكسه بأمر التنظيف، ثم صرف نقدي فعلي 4000.
+        $mk('owner_accrual:7:2026-10', $expense->id, 10000, 0);
+        $mk('owner_accrual:7:2026-10:p', $payable->id, 0, 10000);
+        $mk('owner_accrual_purge:1:2026-10', $expense->id, 0, 10000);
+        $mk('owner_accrual_purge:1:2026-10:p', $payable->id, 10000, 0);
+        $mk('owner_payout:1', $expense->id, 4000, 0);
+        $mk('owner_payout:1:c', $cash->id, 0, 4000);
+
+        $res = $this->getJson('/api/reports/income-statement')->assertOk()->json('data');
+
+        $expenseRow = collect($res['expenses'])->firstWhere('code', '5200');
+        $this->assertSame(4000, (int) ($expenseRow['amount'] ?? 0));
+        $this->assertSame(4000, (int) $res['expense_total']);
+        $this->assertSame(0, (int) $res['owner_accrual_total']);
     }
 }
