@@ -78,6 +78,30 @@ class AuditAccountingIntegrityCommandTest extends TestCase
         $this->artisan('accounting:audit-integrity')->assertSuccessful();
     }
 
+    public function test_empty_contract_close_without_fees_is_not_flagged_as_orphan(): void
+    {
+        JournalEntry::query()->create([
+            'entry_date' => now()->toDateString(),
+            'narration' => 'إقفال بلا رسوم',
+            'source' => 'contract_close:9001',
+        ]);
+
+        $keys = collect(app(AccountingReviewService::class)->invariantChecks())->keyBy('key');
+        $this->assertSame(0, $keys['entries_without_lines']['count']);
+    }
+
+    public function test_empty_non_close_journal_is_flagged(): void
+    {
+        JournalEntry::query()->create([
+            'entry_date' => now()->toDateString(),
+            'narration' => 'قيد فارغ غير إقفال',
+            'source' => 'payment:888888',
+        ]);
+
+        $keys = collect(app(AccountingReviewService::class)->invariantChecks())->keyBy('key');
+        $this->assertSame(1, $keys['entries_without_lines']['count']);
+    }
+
     public function test_audit_flags_orphan_journals_missing_parity_and_credit_mismatch(): void
     {
         app(AccountingService::class)->ensureChartOfAccounts();

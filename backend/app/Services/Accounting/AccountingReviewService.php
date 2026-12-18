@@ -147,8 +147,12 @@ class AccountingReviewService
             ->selectRaw('journal_lines.journal_entry_id as id, ABS(SUM(journal_lines.debit) - SUM(journal_lines.credit)) as diff')
             ->get();
 
+        // قيد إقفال عقد بلا رسوم إضافية (كم/أضرار/تشغيل/تسليم) يبقى بلا أسطر عمداً — ليس يتيم.
         $noLines = DB::table('journal_entries')
             ->whereNull('deleted_at')
+            ->where(function ($q) {
+                $q->whereNull('source')->orWhere('source', 'not like', 'contract_close:%');
+            })
             ->whereNotExists(function ($q) {
                 $q->select(DB::raw(1))->from('journal_lines')
                     ->whereColumn('journal_lines.journal_entry_id', 'journal_entries.id')
