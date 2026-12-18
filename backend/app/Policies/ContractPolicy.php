@@ -23,6 +23,19 @@ class ContractPolicy
 
     public function update(User $user, Contract $contract): bool
     {
+        // contracts.update = تسليم/استلام فقط — ليس تعديل بيانات/أسعار العقد.
         return $this->view($user, $contract) && $user->hasPermission('contracts.update');
+    }
+
+    public function edit(User $user, Contract $contract): bool
+    {
+        $user->loadMissing('role');
+
+        return $this->view($user, $contract)
+            && $user->role?->name === 'super_admin'
+            && (
+                $user->hasPermission('contracts_edit.execute')
+                || $user->hasPermission('contracts_price.override')
+            );
     }
 }

@@ -204,12 +204,13 @@ export function ContractDetailPage() {
   const related = row.related ?? []
   const extensions = row.extension_history ?? []
   const timeline = row.timeline ?? []
-  const canEditVehicleValue = can('contracts.update')
+  const canEditContract = isIntegrator && row.status !== 'cancelled'
+  const canEditVehicleValue = canEditContract
     && (row.status === 'pending' || row.status === 'approved')
   const canCorrectReturn = isIntegrator && row.status === 'completed'
   const canCorrectAutoLate = isIntegrator && row.status === 'completed'
   const canRefundCredit = can('payments.create')
-  const canEditPricing = isIntegrator && row?.status !== 'cancelled'
+  const canEditPricing = canEditContract
 
   async function openAutoLateCorrection() {
     if (!row) return

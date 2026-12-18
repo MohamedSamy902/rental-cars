@@ -596,7 +596,7 @@ export function StaffPage() {
                   <p>
                     {permDirty
                       ? 'توجد تغييرات غير محفوظة على هذا الدور.'
-                      : 'عرض · إضافة · تعديل · اعتماد · وطباعة/تصدير حسب الوحدة.'}
+                      : 'عرض · إضافة · تسليم/استلام · اعتماد · وتعديل العقد منفصل للسوبر أدمن.'}
                   </p>
                 </div>
                 <Button disabled={!permDirty || !selectedRole} loading={savingPerms} onClick={() => void savePermissions()}>
