@@ -350,10 +350,10 @@ Query شائع: `?per_page=50&page=1&search=...`
 | POST | `/contracts` | إنشاء → `pending` |
 | GET | `/contracts/{id}` | تفاصيل + deposit + inspections + `return_km_basis` (`prior_driven_km` · `segment_start_odometer`) لتقدير كيلو الزيادة عند الاستلام |
 | POST | `/contracts/{id}/approve` | → `approved` + تثبيت أسعار |
-| POST `/contracts/{id}/pricing` | سوبر أدمن: تعديل أسعار عقد معتمد/نشط/مكتمل بنفس مفهوم الإضافة. سعر اليوم × أيام العقد يملأ إيجار المدة، وإيجار مدة مكتوب يُعتمد ويحدّث سعر الشريحة. الإجمالي والمتبقي وقيود الإيجار/الإقفال تتبع الرقم الجديد. قيد المراجعة يبقى قابلاً للتعديل |
-| POST | `/contracts/{id}/vehicle-value` | تحديث التزام ثمن العربية (نص حر) قبل التسليم · `contracts.update` |
-| POST | `/contracts/{id}/handover` | → `active` + فحص تسليم |
-| POST | `/contracts/{id}/return` | → `completed` + إجمالي نهائي |
+| POST `/contracts/{id}/pricing` | سوبر أدمن فقط (`contracts_edit.execute`) — تعديل أسعار/بيانات عقد غير ملغي بنفس مفهوم الإضافة. سعر اليوم × أيام العقد يملأ إيجار المدة، وإيجار مدة مكتوب يُعتمد ويحدّث سعر الشريحة. الإجمالي والمتبقي وقيود الإيجار/الإقفال تتبع الرقم الجديد |
+| POST | `/contracts/{id}/vehicle-value` | تحديث التزام ثمن العربية (نص حر) قبل التسليم · سوبر أدمن · `contracts_edit.execute` |
+| POST | `/contracts/{id}/handover` | → `active` + فحص تسليم · `contracts.update` (تسليم/استلام فقط — ليس تعديل العقد) |
+| POST | `/contracts/{id}/return` | → `completed` + إجمالي نهائي · `contracts.update` |
 | POST | `/contracts/{id}/cancel` | → `cancelled` (قبل التسليم) |
 | POST | `/contracts/{id}/extend` | تمديد المدة داخل نفس العقد |
 | POST | `/contracts/{id}/swap` | إغلاق قديم + عقد بديل |
@@ -399,7 +399,7 @@ Query شائع: `?per_page=50&page=1&search=...`
 `include_vehicle_value_obligation` اختياري (افتراضي false). عند `true` يجب `vehicle_value_text` نص حر غير فارغ (≤ ٥٠٠) يُجمَّد على العقد ويظهر في العقد/الإقرار؛ عند `false` يختفي بند الثمن بالكامل من الطباعة.
 
 ### POST /contracts/{id}/vehicle-value
-`contracts.update` — لحالات `pending`/`approved` فقط:
+`contracts_edit.execute` · سوبر أدمن فقط — لحالات `pending`/`approved` فقط:
 ```json
 { "include_vehicle_value_obligation": true, "vehicle_value_text": "قيمة السيارة وهو مبلغ وقدره 1000.000 فقط مليون جنيه" }
 ```

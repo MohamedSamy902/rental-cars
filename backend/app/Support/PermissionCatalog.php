@@ -14,7 +14,8 @@ class PermissionCatalog
 
         $modules = [
             'vehicles' => ['السيارات', ['view' => 'عرض', 'create' => 'إضافة', 'update' => 'تعديل', 'archive' => 'أرشفة', 'print' => 'طباعة', 'export' => 'تصدير']],
-            'contracts' => ['العقود', ['view' => 'عرض', 'create' => 'إضافة', 'update' => 'تعديل', 'approve' => 'اعتماد', 'print' => 'طباعة', 'export' => 'تصدير']],
+            'contracts' => ['العقود', ['view' => 'عرض', 'create' => 'إضافة', 'update' => 'تسليم واستلام', 'approve' => 'اعتماد', 'print' => 'طباعة', 'export' => 'تصدير']],
+            'contracts_edit' => ['تعديل العقد', ['execute' => 'تعديل بيانات/أسعار العقد']],
             'contracts_extend' => ['تمديد العقد', ['execute' => 'تنفيذ']],
             'contracts_swap' => ['تبديل بسبب عطل', ['execute' => 'تنفيذ']],
             'contracts_cancel' => ['إلغاء عقد', ['approve' => 'اعتماد إلغاء']],
@@ -75,6 +76,7 @@ class PermissionCatalog
         return match ($module) {
             'vehicles' => 'السيارات',
             'contracts' => 'العقود',
+            'contracts_edit' => 'تعديل العقد',
             'contracts_extend' => 'تمديد العقد',
             'contracts_swap' => 'تبديل بسبب عطل',
             'contracts_cancel' => 'إلغاء عقد',
@@ -124,6 +126,8 @@ class PermissionCatalog
                 'owners.accrue',
                 'owners.payout',
                 'owners.delete',
+                'contracts_edit.execute',
+                'contracts_price.override',
                 'contracts_swap.execute',
                 'contracts_cancel.approve',
                 'staff.manage',
@@ -138,19 +142,22 @@ class PermissionCatalog
             'maintenance', 'accounts', 'hr', 'viewer',
         ];
 
-        // مسار ساخن: كتالوج مكتمل — استعلاما عدّ فقط بدل عشرات firstOrCreate.
-        if (
-            Permission::query()->count() >= count($defs)
-            && Role::query()->whereIn('name', $roleNames)->count() >= count($roleNames)
-        ) {
-            return;
-        }
-
         foreach ($defs as $def) {
-            Permission::query()->firstOrCreate(
+            Permission::query()->updateOrCreate(
                 ['key' => $def['key']],
                 ['label' => $def['label'], 'module' => $def['module']],
             );
+        }
+
+        // مسار ساخن بعد اكتمال الكتالوج: الأدوار موجودة والسوبر أدمن يملك الكل.
+        if (Role::query()->whereIn('name', $roleNames)->count() >= count($roleNames)) {
+            $super = Role::query()->where('name', 'super_admin')->first();
+            if ($super) {
+                $super->permissions()->syncWithoutDetaching(Permission::query()->pluck('id'));
+            }
+            self::revokeContractEditFromNonSuperRoles();
+
+            return;
         }
 
         $roles = [
@@ -178,6 +185,39 @@ class PermissionCatalog
             $viewer->permissions()->syncWithoutDetaching(
                 Permission::query()->where('key', 'like', '%.view')->pluck('id')
             );
+        }
+
+        self::revokeContractEditFromNonSuperRoles();
+    }
+
+    /**
+     * تعديل بيانات/أسعار العقد = سوبر أدمن فقط — حتى لو الدور كان يملك contracts.update قديماً.
+     */
+    private static function revokeContractEditFromNonSuperRoles(): void
+    {
+        $editIds = Permission::query()
+            ->whereIn('key', ['contracts_edit.execute', 'contracts_price.override'])
+            ->pluck('id');
+        if ($editIds->isEmpty()) {
+            return;
+        }
+
+        $nonSuperRoleIds = Role::query()->where('name', '!=', 'super_admin')->pluck('id');
+        if ($nonSuperRoleIds->isNotEmpty()) {
+            \Illuminate\Support\Facades\DB::table('permission_role')
+                ->whereIn('role_id', $nonSuperRoleIds)
+                ->whereIn('permission_id', $editIds)
+                ->delete();
+        }
+
+        $nonSuperUserIds = \App\Models\User::query()
+            ->whereDoesntHave('role', fn ($q) => $q->where('name', 'super_admin'))
+            ->pluck('id');
+        if ($nonSuperUserIds->isNotEmpty()) {
+            \Illuminate\Support\Facades\DB::table('permission_user')
+                ->whereIn('user_id', $nonSuperUserIds)
+                ->whereIn('permission_id', $editIds)
+                ->delete();
         }
     }
 }

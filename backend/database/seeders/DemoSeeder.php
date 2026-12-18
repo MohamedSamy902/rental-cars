@@ -81,6 +81,13 @@ class DemoSeeder extends Seeder
                 );
             }
             // المبيعات بلا اعتماد/إلغاء/تبديل — للتحقق من RBAC أمام الأدمن
+            if (in_array($roleName, ['ops_manager', 'sales', 'fleet'], true)) {
+                // تعديل العقد للسوبر أدمن فقط — التسليم/الاستلام يبقى على contracts.update.
+                $denyEdit = Permission::query()
+                    ->whereIn('key', ['contracts_edit.execute', 'contracts_price.override'])
+                    ->pluck('id');
+                $role->permissions()->detach($denyEdit);
+            }
             if ($roleName === 'sales') {
                 $deny = Permission::query()
                     ->whereIn('key', [
