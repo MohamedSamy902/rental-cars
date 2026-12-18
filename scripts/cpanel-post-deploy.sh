@@ -103,6 +103,11 @@ backup_database
 
 "$PHP_BIN" artisan migrate --force
 
+# كتالوج الصلاحيات دائماً (حتى مع SEED_FIRST=0) — يضيف المفاتيح الجديدة ويبقي تعديل العقد للسوبر أدمن فقط.
+echo "==> تثبيت صلاحيات الأدوار (تعديل العقد = سوبر أدمن فقط)"
+"$PHP_BIN" artisan permissions:ensure \
+  2>/dev/null || echo "تنبيه: permissions:ensure تُخطّي أو غير متاح بعد"
+
 if [[ "$SEED_FIRST" == "1" ]]; then
   echo "==> SEED_FIRST: تعبئة بيانات العرض + admin@rpm.local"
   "$PHP_BIN" artisan db:seed --force
