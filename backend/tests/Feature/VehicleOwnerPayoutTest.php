@@ -80,7 +80,7 @@ class VehicleOwnerPayoutTest extends TestCase
         // اليوم 2026-12-01 → نوفمبر مكتمل وغير مصروف = متأخر 20000
         $this->assertSame(20000, $show['balance']['earned_total']);
         $this->assertSame(20000, $show['balance']['overdue']);
-        $this->assertSame(20000, $show['balance']['remaining']);
+        $this->assertSame(40000, $show['balance']['remaining']);
 
         $payout = $this->postJson('/api/owners/'.$owner['id'].'/payouts', [
             'amount' => 20000,
@@ -95,7 +95,7 @@ class VehicleOwnerPayoutTest extends TestCase
         $this->assertSame('2026-11-30', $payout->json('data.paid_on'));
         $this->assertSame(20000, $payout->json('balance.paid_total'));
         $this->assertSame(0, $payout->json('balance.overdue'));
-        $this->assertSame(0, $payout->json('balance.remaining'));
+        $this->assertSame(20000, $payout->json('balance.remaining'));
         $this->assertDatabaseCount('owner_payouts', 1);
         $this->assertDatabaseCount('owner_month_dues', 0);
 

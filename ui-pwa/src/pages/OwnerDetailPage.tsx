@@ -21,6 +21,8 @@ type Balance = {
   overdue?: number
   remaining: number
   vehicles_monthly_total: number
+  month_due?: number
+  month_received?: number
   dues_counts_from?: string | null
 }
 
@@ -217,7 +219,10 @@ export function OwnerDetailPage() {
 
   const currentOwner = owner
   const balance = currentOwner.balance
-  const overdue = balance?.overdue ?? balance?.remaining ?? 0
+  const overdue = balance?.overdue ?? 0
+  const monthDue = balance?.month_due ?? balance?.vehicles_monthly_total ?? 0
+  const monthReceived = balance?.month_received ?? 0
+  const remainingDue = balance?.remaining ?? 0
 
   async function onDeleteOwner() {
     if (!id) return
@@ -273,21 +278,27 @@ export function OwnerDetailPage() {
       />
 
       <MetricCardGrid
-        label="مستحقات المالك (عقد الإدارة)"
+        label="حساب المالك"
         items={[
-          { id: 'monthly', label: 'المبلغ الشهري', value: balance?.vehicles_monthly_total || 0, format: 'money', tone: 'success', icon: <IconKey size={16} /> },
-          { id: 'earned', label: 'مستحق شهور مكتملة', value: balance?.earned_total ?? balance?.accrued_total ?? 0, format: 'money', icon: <IconCash size={16} /> },
-          { id: 'paid', label: 'إجمالي المصروف للمالك', value: balance?.paid_total || 0, format: 'money', icon: <IconCash size={16} /> },
           {
-            id: 'overdue',
-            label: 'متأخر للمالك',
-            value: overdue,
+            id: 'remaining',
+            label: 'الباقي له',
+            value: remainingDue,
             format: 'money',
-            tone: overdue > 0 ? 'warning' : 'success',
+            tone: remainingDue > 0 ? 'warning' : 'success',
             icon: <IconTrend size={16} />,
+            hint: overdue > 0
+              ? `منه شهور سابقة ${formatMoney(overdue)}`
+              : `مستحق الشهر ${formatMoney(monthDue)} وصرف الشهر ${formatMoney(monthReceived)}`,
           },
+          { id: 'month-due', label: 'مستحق الشهر', value: monthDue, format: 'money', tone: 'success', icon: <IconKey size={16} /> },
+          { id: 'month-paid', label: 'صرف الشهر', value: monthReceived, format: 'money', icon: <IconCash size={16} /> },
         ]}
       />
+      <p className="muted">
+        الباقي = مستحق الشهر + أي متأخر من شهور سابقة − كل الصرف.
+        {overdue > 0 ? ` متأخر الشهور المكتملة الآن ${formatMoney(overdue)}.` : ' الشهور المكتملة متصفّية.'}
+      </p>
 
       <DetailList
         rows={[
@@ -314,7 +325,6 @@ export function OwnerDetailPage() {
           <div className="rpm-card-list">
             {(owner.vehicles || []).map((v) => {
               const startOn = v.owner_agreement_starts_on || v.owner_since
-              const shares = Object.entries(v.earned_shares || {})
               return (
                 <article key={v.id} className="rpm-card">
                   <div className="rpm-card__row">
@@ -326,12 +336,6 @@ export function OwnerDetailPage() {
                     {v.code} · {v.plate}
                     {' · '}بداية عقد المالك {startOn ? formatDate(startOn) : '—'}
                     {v.owner_agreement_ends_on ? ` · نهاية ${formatDate(v.owner_agreement_ends_on)}` : ''}
-                  </p>
-                  <p className="muted">
-                    مستحق شهور مكتملة: {formatMoney(v.earned_completed || 0)}
-                    {shares.length > 0
-                      ? ` · ${shares.map(([ym, amt]) => `${ym}: ${formatMoney(amt)}`).join(' · ')}`
-                      : ' · لا شهر مكتمل بعد'}
                   </p>
                   <div className="rpm-card__actions">
                     <Button
@@ -400,8 +404,8 @@ export function OwnerDetailPage() {
 
       <Sheet open={payoutOpen} title="تسجيل صرف للمالك" onClose={() => setPayoutOpen(false)} footer={<><Button loading={saving} onClick={() => void onPayout()}>تأكيد الصرف</Button><Button variant="secondary" onClick={() => setPayoutOpen(false)}>إلغاء</Button></>}>
         <p className="muted">
-          المتأخر الحالي {formatMoney(overdue)}. المبلغ يصفّي الشهور المكتملة الأقدم أولاً ويُسجَّل داخل شهر التصفية،
-          وأي زيادة تُحمَّل على الشهر الحالي. الدفع الجزئي يترك الشهر مفتوحاً بالمتبقي.
+          الباقي له الآن {formatMoney(remainingDue)}. المبلغ يصفّي الشهور المكتملة الأقدم أولاً،
+          وأي زيادة تُخصم من مستحق الشهر الحالي.
         </p>
         <div className="rpm-form-grid">
           <MoneyField label="المبلغ" required value={payoutForm.amount} onChange={(e) => setPayoutForm({ ...payoutForm, amount: e.target.value })} />

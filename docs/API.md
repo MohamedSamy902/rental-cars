@@ -813,7 +813,7 @@ KPIs: ذمم · مدفوعات · عقود · أسطول · إيجار حسب ا
 |--------|------|--------|
 | GET | `/owners` | `owners.view` |
 | POST | `/owners` | `owners.create` |
-| GET | `/owners/{id}` | `owners.view` — عربيات + استحقاقات + سحوبات + رصيد · كل عربية تتضمن `primary_photo_url` |
+| GET | `/owners/{id}` | `owners.view` — عربيات + استحقاقات + سحوبات + رصيد · `balance.remaining` = مستحق الشهر الجاري + متأخر المكتمل − كل الصرف · `month_due` · `month_received` · كل عربية تتضمن `primary_photo_url` |
 | PUT | `/owners/{id}` | `owners.update` |
 | DELETE | `/owners/{id}` | `owners.delete` — حذف ناعم · يرفض لو فيه عربيات مربوطة أو مستحقات متأخرة (اقفل المستحقات واحذف العربيات أولاً) |
 | GET | `/owners/{id}/balance?month=YYYY-MM` | `owners.view` — قراءة فقط، بلا ترحيل |

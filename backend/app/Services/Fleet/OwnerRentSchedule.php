@@ -91,6 +91,62 @@ final class OwnerRentSchedule
         return $totals;
     }
 
+    /**
+     * مستحق الشهر المدني الجاري، حتى لو الشهر لم يكتمل. الأيام بعد نهاية العقد لا تدخل.
+     */
+    public function currentMonthShare(
+        ?string $startsOn,
+        ?string $endsOn,
+        int $monthlyAmount,
+        string $today,
+        ?string $countsFrom = null,
+    ): int {
+        if ($monthlyAmount < 1 || $startsOn === null || $startsOn === '') {
+            return 0;
+        }
+
+        $agreementStart = $this->civil($startsOn);
+        $todayDate = $this->civil($today);
+        if (! $agreementStart || ! $todayDate) {
+            return 0;
+        }
+
+        $start = $agreementStart;
+        if ($countsFrom !== null && $countsFrom !== '') {
+            $floor = $this->civil($countsFrom);
+            if ($floor && $floor > $start) {
+                $start = $floor;
+            }
+        }
+
+        $monthStart = $todayDate->modify('first day of this month');
+        $monthEnd = $monthStart->modify('last day of this month');
+        if ($start > $monthEnd) {
+            return 0;
+        }
+
+        $endCap = null;
+        if ($endsOn !== null && $endsOn !== '') {
+            $endCap = $this->civil($endsOn);
+            if (! $endCap || $endCap < $start) {
+                return 0;
+            }
+        }
+
+        $coveredStart = $start > $monthStart ? $start : $monthStart;
+        $coveredEnd = $endCap !== null && $endCap < $monthEnd ? $endCap : $monthEnd;
+        if ($coveredStart > $coveredEnd) {
+            return 0;
+        }
+
+        $daysInMonth = (int) $monthStart->format('t');
+        $covered = $this->inclusiveDays($coveredStart, $coveredEnd);
+
+        return $covered === $daysInMonth
+            ? $monthlyAmount
+            : intdiv($covered * $monthlyAmount, max(1, $daysInMonth));
+    }
+
     private function civil(string $value): ?DateTimeImmutable
     {
         $raw = substr($value, 0, 10);

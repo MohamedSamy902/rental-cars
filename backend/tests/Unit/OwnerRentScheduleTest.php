@@ -26,6 +26,12 @@ class OwnerRentScheduleTest extends TestCase
         ], $shares);
     }
 
+    public function test_current_month_share_counts_the_open_month(): void
+    {
+        $this->assertSame(13000, $this->schedule->currentMonthShare('2026-01-01', '2027-01-01', 13000, '2026-12-21'));
+        $this->assertSame(0, $this->schedule->currentMonthShare('2026-01-01', '2026-11-30', 13000, '2026-12-21'));
+    }
+
     public function test_counts_from_floor_skips_months_before_go_live(): void
     {
         // عقد من يناير · التشغيل من نوفمبر · اليوم ١٦ نوفمبر → لا شهر مكتمل بعد أرضية نوفمبر

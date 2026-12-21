@@ -69,7 +69,7 @@ class OwnerDuesReconcileTest extends TestCase
 
         // الرصيد التشغيلي من الجدول الحي فقط — نوفمبر غير مكتمل ⇒ متأخر 0 رغم صف dues الخاطئ
         $this->assertSame(0, $svc->balance($owner)['overdue']);
-        $this->assertSame(0, $svc->balance($owner)['remaining']);
+        $this->assertSame(13866, $svc->balance($owner)['remaining']);
         $this->assertDatabaseHas('owner_month_dues', [
             'owner_id' => $owner->id,
             'year_month' => '2026-11',
@@ -78,7 +78,7 @@ class OwnerDuesReconcileTest extends TestCase
 
         $fixed = $svc->reconcileAccrualsToSchedule($owner, $admin->id);
         $this->assertGreaterThan(0, $fixed);
-        $this->assertSame(0, $svc->balance($owner)['remaining']);
+        $this->assertSame(13866, $svc->balance($owner)['remaining']);
         $this->assertDatabaseMissing('owner_month_dues', [
             'owner_id' => $owner->id,
             'year_month' => '2026-11',
@@ -88,7 +88,7 @@ class OwnerDuesReconcileTest extends TestCase
         $row = collect($list)->firstWhere('id', $owner->id);
         $this->assertNotNull($row);
         $this->assertSame(0, (int) ($row['balance']['overdue'] ?? -1));
-        $this->assertSame(0, (int) ($row['balance']['remaining'] ?? -1));
+        $this->assertSame(13866, (int) ($row['balance']['remaining'] ?? -1));
 
         Carbon::setTestNow();
     }

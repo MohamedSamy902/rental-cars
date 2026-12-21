@@ -107,7 +107,7 @@ class OwnerAccrualPurgeTest extends TestCase
         // يناير→أكتوبر مكتملة × 20000 − صرف 20000 = 180000 (حي من الجدول، لا من owner_month_dues)
         $this->assertSame(200000, $svc->balance($owner)['earned_total']);
         $this->assertSame(180000, $svc->balance($owner)['overdue']);
-        $this->assertSame(180000, $svc->balance($owner)['remaining']);
+        $this->assertSame(200000, $svc->balance($owner)['remaining']);
 
         $result = $svc->purgeAccrualLedger($owner, $admin->id);
         $this->assertSame(1, $result['dues_cleared']);
