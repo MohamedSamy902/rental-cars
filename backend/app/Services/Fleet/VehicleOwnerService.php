@@ -536,9 +536,9 @@ class VehicleOwnerService
         $countsFrom = $this->duesCountsFrom();
 
         $earned = [];
+        // الإيقاف يخفي العربية من التشغيل، ولا يمسح استحقاق الشهور المكتملة حتى لا يضيع متأخر المالك.
         $vehicles = Vehicle::query()
             ->where('owner_id', $owner->id)
-            ->where('is_active', true)
             ->whereNotNull('owner_monthly_amount')
             ->where('owner_monthly_amount', '>', 0)
             ->get(['owner_monthly_amount', 'owner_agreement_starts_on', 'owner_agreement_ends_on']);
@@ -835,10 +835,9 @@ class VehicleOwnerService
         $breakdown = [];
         $vehicles = Vehicle::query()
             ->where('owner_id', $owner->id)
-            ->where('is_active', true)
             ->whereNotNull('owner_monthly_amount')
             ->where('owner_monthly_amount', '>', 0)
-            ->get(['id', 'code', 'plate', 'owner_monthly_amount', 'owner_agreement_starts_on', 'owner_agreement_ends_on']);
+            ->get(['id', 'code', 'plate', 'is_active', 'owner_monthly_amount', 'owner_agreement_starts_on', 'owner_agreement_ends_on']);
 
         foreach ($vehicles as $vehicle) {
             $start = $vehicle->owner_agreement_starts_on?->toDateString();
@@ -872,7 +871,7 @@ class VehicleOwnerService
                     });
             })
             ->sum('amount');
-        $vehiclesMonthly = (int) $vehicles->sum('owner_monthly_amount');
+        $vehiclesMonthly = (int) $vehicles->where('is_active', true)->sum('owner_monthly_amount');
 
         return [
             // accrued_total يطابق earned_total (حساب حي من الجدول) — ليس صفوف owner_month_dues القديمة
@@ -921,8 +920,7 @@ class VehicleOwnerService
         $owners = VehicleOwner::query()
             ->where('is_active', true)
             ->with(['vehicles' => function ($q) {
-                $q->where('is_active', true)
-                    ->whereNotNull('owner_monthly_amount')
+                $q->whereNotNull('owner_monthly_amount')
                     ->where('owner_monthly_amount', '>', 0)
                     ->select([
                         'id', 'owner_id', 'code', 'plate', 'owner_monthly_amount',

@@ -253,7 +253,7 @@ Query شائع: `?per_page=50&page=1&search=...`
 
 | Method | Path | وصف |
 |--------|------|-----|
-| GET | `/vehicles` | قائمة + summary — كل صف يتضمن `primary_photo_url` · `owner_id=` فلتر بالمالك · `status=available\|reserved\|rented` مع `from`/`to` (تقاطع عقود النافذة) · بلا فترة: **محجوز = أي معلّق/معتمد حتى لو البداية بكرة** · متاح يستبعد أي معلّق/معتمد/نشط · مؤجر=نشط · `sort=id_desc\|id_asc\|plate_asc\|plate_desc\|brand_asc\|daily_rate_asc\|daily_rate_desc` · `status=expiring&within_days=N` · `sim_recharge` · `license_expiring` · `owner_agreement_expiring` |
+| GET | `/vehicles` | قائمة العربيات النشطة فقط + summary — العربية `is_active=false` لا تظهر في القائمة ولا البحث ولا التبويبات · كل صف يتضمن `primary_photo_url` · `owner_id=` فلتر بالمالك · `status=available\|reserved\|rented` مع `from`/`to` (تقاطع عقود النافذة) · بلا فترة: **محجوز = أي معلّق/معتمد حتى لو البداية بكرة** · متاح يستبعد أي معلّق/معتمد/نشط · مؤجر=نشط · `sort=id_desc\|id_asc\|plate_asc\|plate_desc\|brand_asc\|daily_rate_asc\|daily_rate_desc` · `status=expiring&within_days=N` · `sim_recharge` · `license_expiring` · `owner_agreement_expiring` |
 | POST | `/vehicles/{id}/sim-recharge` | `{ amount, recharged_on?, next_recharge_on, notes? }` — يسجّل شحن الشريحة + سجل |
 | GET | `/vehicles/{id}/sim-recharges` | سجل شحنات الشريحة |
 | GET | `/vehicles/catalogs` | ماركات + بيانات الإضافة + `next_code` |
@@ -263,7 +263,7 @@ Query شائع: `?per_page=50&page=1&search=...`
 | GET | `/vehicles/{vehicle}/monthly-summary?months=12` | (حتى ٣٦ شهراً؛ كل الأشهر ترجع مع `has_activity`؛ الواجهة تطلب من أكتوبر ٢٠٢٦ حتى الآن وتعرضها في تاب «الشهور») ملخص شهري: أيام إيجار · `revenue` (مستحق) · `received` (مستلم فعلاً: قبض − مردود) · `uncollected` (غير مستلم) · صيانة · مصاريف · `owner_cost` (مستحق المالك) · `profit` = المستلم − صيانة − مصاريف − مالك + تفاصيل العقود/الصيانة/المصروف |
 | POST | `/vehicles/{vehicle}/share` | نص واتساب + رابط بطاقة عامة موقّعة (أسعار · صور `vehicle_photos`) · صلاحية ١٤ يوماً |
 | GET | `/public/vehicles/share` | صفحة HTML عامة موقّعة بلا لوجين (`id` + `signature`) |
-| PUT | `/vehicles/{vehicle}` | تعديل (الكود الداخلي غير قابل للتغيير) · عند تغيير رخصة التسيير (تاريخ/صورة) تُؤرشف السابقة تلقائياً ثم تُكتب الجديدة |
+| PUT | `/vehicles/{vehicle}` | تعديل (الكود الداخلي غير قابل للتغيير) · `is_active=false` يوقف العربية ويخفيها من التشغيل · مرفوض إن وُجد عقد معلّق/معتمد/مؤجر · عند تغيير رخصة التسيير (تاريخ/صورة) تُؤرشف السابقة تلقائياً ثم تُكتب الجديدة |
 | DELETE | `/vehicles/{vehicle}` | أرشفة ناعمة (apiResource) |
 | POST | `/vehicles/{vehicle}/documents` | مستند (`type` · `document_number` · وش/ضهر · تواريخ) |
 | PUT | `/vehicles/{vehicle}/documents/{id}` | تحديث؛ رخصة تسيير مع `archive_previous` تؤرشف السجل القديم (يشمل رقم الرخصة) |

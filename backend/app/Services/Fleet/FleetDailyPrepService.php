@@ -60,6 +60,7 @@ class FleetDailyPrepService
         $contracts = $includeContracts
             ? Contract::query()
                 ->with($with)
+                ->whereHas('vehicle', fn ($v) => $v->where('is_active', true))
                 ->whereIn('status', ['pending', 'approved', 'active'])
                 ->where(function ($q) use ($from, $to) {
                     $q->whereBetween('starts_at', [$from, $to])
@@ -72,6 +73,7 @@ class FleetDailyPrepService
             ? $openWorkOrders->sortBy('opened_on')->take(200)->values()
             : WorkOrder::query()
                 ->with(['vehicle:id,brand,model,plate,code'])
+                ->whereHas('vehicle', fn ($v) => $v->where('is_active', true))
                 ->whereIn('status', ['open', 'in_progress'])
                 ->orderBy('opened_on')
                 ->limit(200)

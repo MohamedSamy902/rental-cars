@@ -78,6 +78,7 @@ class DashboardController extends Controller
 
         $openWorkOrders = WorkOrder::query()
             ->with(['vehicle:id,plate,brand,model,code'])
+            ->whereHas('vehicle', fn ($v) => $v->where('is_active', true))
             ->whereIn('status', ['open', 'in_progress'])
             ->orderBy('opened_on')
             ->get([
@@ -133,6 +134,10 @@ class DashboardController extends Controller
         $openViolations = Violation::query()
             ->with('vehicle:id,plate')
             ->whereNotIn('status', ['paid', 'confirmed'])
+            ->where(function ($q) {
+                $q->whereNull('vehicle_id')
+                    ->orWhereHas('vehicle', fn ($v) => $v->where('is_active', true));
+            })
             ->orderByDesc('occurred_at')
             ->get();
 

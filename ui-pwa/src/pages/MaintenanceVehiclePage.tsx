@@ -20,6 +20,7 @@ type VehicleInfo = {
   plate?: string
   code?: string
   odometer?: number
+  is_active?: boolean
   last_oil_change_on?: string | null
   next_oil_on?: string | null
   next_oil_odometer?: number | null
@@ -119,6 +120,7 @@ export function MaintenanceVehiclePage() {
           plate: hit.plate || prev?.plate,
           code: hit.code || prev?.code,
           odometer: hit.odometer ?? prev?.odometer,
+          is_active: hit.is_active,
           last_oil_change_on: hit.last_oil_change_on,
           next_oil_on: hit.next_oil_on,
           next_oil_odometer: hit.next_oil_odometer,
@@ -326,10 +328,10 @@ export function MaintenanceVehiclePage() {
       <PageHeader
         title={vehicleTitle(vehicle)}
         subtitle="الصيانات الجاية · السجل الكامل والقديم · زيت وبنود كبيرة وصغيرة"
-        action={canCreate ? <Button onClick={() => setSheetOpen(true)}>صيانة جديدة</Button> : undefined}
-        mobileFab={canCreate}
+        action={canCreate && vehicle?.is_active !== false ? <Button onClick={() => setSheetOpen(true)}>صيانة جديدة</Button> : undefined}
+        mobileFab={canCreate && vehicle?.is_active !== false}
       />
-      {canCreate ? <Fab label="صيانة جديدة" onClick={() => setSheetOpen(true)} /> : null}
+      {canCreate && vehicle?.is_active !== false ? <Fab label="صيانة جديدة" onClick={() => setSheetOpen(true)} /> : null}
 
       <MetricCardGrid
         label="ملخص صيانة العربية"

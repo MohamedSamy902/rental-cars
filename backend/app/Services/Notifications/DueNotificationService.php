@@ -779,6 +779,7 @@ class DueNotificationService
             $this->mark($scanned, 'vehicle_document');
             $documents = VehicleDocument::query()
                 ->with('vehicle:id,plate,code')
+                ->whereHas('vehicle', fn ($q) => $q->where('is_active', true))
                 ->whereNotNull('expires_on')
                 ->whereDate('expires_on', '<=', $deadline)
                 ->get();
@@ -860,6 +861,7 @@ class DueNotificationService
 
         $orders = WorkOrder::query()
             ->with('vehicle:id,plate,odometer')
+            ->whereHas('vehicle', fn ($q) => $q->where('is_active', true))
             ->whereNotIn('status', ['cancelled'])
             ->where(function ($query) {
                 $query->whereNotNull('next_service_on')->orWhereNotNull('next_service_odometer');
@@ -969,6 +971,7 @@ class DueNotificationService
             $this->mark($scanned, 'tire_life');
             $tires = VehicleTire::query()
                 ->with('vehicle:id,plate,odometer')
+                ->whereHas('vehicle', fn ($q) => $q->where('is_active', true))
                 ->whereNull('replaced_on')
                 ->whereNotNull('expected_life_km')
                 ->get();
@@ -996,6 +999,7 @@ class DueNotificationService
             $this->mark($scanned, 'battery_life');
             $batteries = VehicleBattery::query()
                 ->with('vehicle:id,plate,odometer')
+                ->whereHas('vehicle', fn ($q) => $q->where('is_active', true))
                 ->whereNull('replaced_on')
                 ->whereNotNull('expected_life_km')
                 ->get();

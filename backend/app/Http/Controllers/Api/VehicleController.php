@@ -98,7 +98,8 @@ class VehicleController extends Controller
 
     public function index(Request $request): JsonResponse
     {
-        $q = Vehicle::query()->latest('id');
+        // العربية غير النشطة خارج التشغيل والبحث. ملفها يُفتح من المالك فقط.
+        $q = Vehicle::query()->where('is_active', true)->latest('id');
 
         if ($search = $request->string('search')->toString()) {
             // بحث ذكي على كل الأسطول (قبل الترقيم) — كود · لوحة · ماركة/موديل · مالك.

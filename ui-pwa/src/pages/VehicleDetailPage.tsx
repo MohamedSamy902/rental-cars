@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState, type ReactNode } from 'react'
-import { Link, useNavigate, useParams } from 'react-router-dom'
+import { Link, useNavigate, useParams, useSearchParams } from 'react-router-dom'
 import {
   Area, AreaChart, Bar, BarChart, CartesianGrid, Cell, Pie, PieChart,
   ResponsiveContainer, Tooltip, XAxis, YAxis,
@@ -419,6 +419,8 @@ function Empty({ children }: { children: ReactNode }) {
 
 export function VehicleDetailPage() {
   const { id } = useParams()
+  const [searchParams] = useSearchParams()
+  const fromOwner = searchParams.get('from') === 'owner'
   const navigate = useNavigate()
   const toast = useToast()
   const { can } = useAuth()
@@ -880,6 +882,22 @@ export function VehicleDetailPage() {
   }
 
   const v = dossier.vehicle
+  const inactiveOwned = v.is_active === false && Boolean(v.owner_id)
+  if (inactiveOwned && !fromOwner) {
+    return (
+      <div className="vd">
+        <ErrorState
+          title="العربية موقوفة"
+          description="تفاصيل العربية الموقوفة تُفتح من ملف المالك فقط. سجل العقود والحسابات القديم يبقى في شاشاته."
+          action={
+            <div className="rpm-actions-row">
+              <BackNavButton to={`/owners/${v.owner_id}`} label="ملف المالك" />
+            </div>
+          }
+        />
+      </div>
+    )
+  }
   const accessories = v.accessories || []
   const ownerInitial = (v.owner?.full_name || 'م').trim().charAt(0)
   const { primary: primaryPhoto, gallery: galleryPhotos } = splitVehiclePhotos(dossier.media)
@@ -1263,13 +1281,17 @@ export function VehicleDetailPage() {
           <h2>سجل الحجز والعقود</h2>
           <p>{dossier.totals.contracts} عقد</p>
         </div>
-        <Button size="sm" className="vd-no-print" variant="accent" onClick={() => openNewContract({ vehicleId: v.id })}>عقد جديد</Button>
+        {v.is_active === false ? null : (
+          <Button size="sm" className="vd-no-print" variant="accent" onClick={() => openNewContract({ vehicleId: v.id })}>عقد جديد</Button>
+        )}
       </div>
       {dossier.contracts.length === 0 ? (
         <Empty>
           لا حجوزات لهذه العربية بعد
           <div className="vd-no-print" style={{ marginBlockStart: '0.75rem' }}>
-            <Button size="sm" onClick={() => openNewContract({ vehicleId: v.id })}>إنشاء أول عقد</Button>
+            {v.is_active === false ? null : (
+              <Button size="sm" onClick={() => openNewContract({ vehicleId: v.id })}>إنشاء أول عقد</Button>
+            )}
           </div>
         </Empty>
       ) : (
@@ -1319,13 +1341,17 @@ export function VehicleDetailPage() {
           <h2>الصيانات</h2>
           <p>{dossier.totals.work_orders} أمر · تكلفة {formatMoney(dossier.totals.maintenance_cost || 0)}</p>
         </div>
-        <Button size="sm" className="vd-no-print" onClick={() => setWoOpen(true)}>أمر صيانة</Button>
+        {v.is_active === false ? null : (
+          <Button size="sm" className="vd-no-print" onClick={() => setWoOpen(true)}>أمر صيانة</Button>
+        )}
       </div>
       {dossier.work_orders.length === 0 ? (
         <Empty>
           لا صيانات مسجّلة
           <div className="vd-no-print" style={{ marginBlockStart: '0.75rem' }}>
-            <Button size="sm" onClick={() => setWoOpen(true)}>فتح أول أمر صيانة</Button>
+            {v.is_active === false ? null : (
+              <Button size="sm" onClick={() => setWoOpen(true)}>فتح أول أمر صيانة</Button>
+            )}
           </div>
         </Empty>
       ) : (
@@ -1974,10 +2000,18 @@ export function VehicleDetailPage() {
 
       <header className="vd-hero">
         <div className="vd-hero__top">
-          <BackNavButton className="vd-no-print" to="/vehicles" label="رجوع للعربيات" />
+          <BackNavButton
+            className="vd-no-print"
+            to={fromOwner && v.owner_id ? `/owners/${v.owner_id}` : '/vehicles'}
+            label={fromOwner && v.owner_id ? 'رجوع للمالك' : 'رجوع للعربيات'}
+          />
           <div className="vd-hero__actions vd-no-print">
-            <Button size="sm" variant="accent" onClick={() => openNewContract({ vehicleId: v.id })}>عقد جديد</Button>
-            <Button size="sm" variant="secondary" onClick={() => setWoOpen(true)}>إضافة صيانة</Button>
+            {v.is_active === false ? null : (
+              <Button size="sm" variant="accent" onClick={() => openNewContract({ vehicleId: v.id })}>عقد جديد</Button>
+            )}
+            {v.is_active === false ? null : (
+              <Button size="sm" variant="secondary" onClick={() => setWoOpen(true)}>إضافة صيانة</Button>
+            )}
             <Button size="sm" variant="secondary" onClick={() => loadEstimated()}>عداد تقديري</Button>
             <Button size="sm" variant="secondary" onClick={() => setEditOpen(true)}>تعديل</Button>
             <Button
