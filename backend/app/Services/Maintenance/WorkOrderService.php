@@ -39,6 +39,9 @@ class WorkOrderService
     {
         return DB::transaction(function () use ($data, $lines, $userId) {
             $vehicle = Vehicle::query()->whereKey($data['vehicle_id'])->lockForUpdate()->firstOrFail();
+            if (! $vehicle->is_active) {
+                throw new DomainException('العربية غير نشطة ولا تُفتح لها صيانة جديدة.');
+            }
 
             if (! empty($data['puts_in_maintenance'])) {
                 $conflicts = $vehicle->contracts()

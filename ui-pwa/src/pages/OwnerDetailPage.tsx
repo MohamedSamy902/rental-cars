@@ -318,7 +318,8 @@ export function OwnerDetailPage() {
               return (
                 <article key={v.id} className="rpm-card">
                   <div className="rpm-card__row">
-                    <strong><Link to={`/vehicles/${v.id}`}>{v.brand} {v.model}</Link></strong>
+                    <strong><Link to={`/vehicles/${v.id}?from=owner`}>{v.brand} {v.model}</Link></strong>
+                    {v.is_active === false ? <span className="muted">موقوفة</span> : null}
                     <strong className="tabular-nums">{v.owner_monthly_amount != null ? formatMoney(v.owner_monthly_amount) : '—'}</strong>
                   </div>
                   <p className="muted">

@@ -313,6 +313,7 @@ class HomeImportantTasksService
                 ->values()
             : WorkOrder::query()
                 ->with('vehicle:id,plate,brand,model')
+                ->whereHas('vehicle', fn ($v) => $v->where('is_active', true))
                 ->whereIn('status', ['open', 'in_progress'])
                 ->orderByDesc('puts_in_maintenance')
                 ->orderBy('opened_on')
@@ -335,6 +336,7 @@ class HomeImportantTasksService
         $deadline = now()->addDays(self::MAINTENANCE_LEAD_DAYS)->toDateString();
         $due = WorkOrder::query()
             ->with('vehicle:id,plate,brand,model')
+            ->whereHas('vehicle', fn ($v) => $v->where('is_active', true))
             ->where('status', 'closed')
             ->whereNotNull('next_service_on')
             ->whereDate('next_service_on', '<=', $deadline)
@@ -367,6 +369,7 @@ class HomeImportantTasksService
         $deadline = now()->addDays(self::LICENSE_LEAD_DAYS)->toDateString();
         $docs = VehicleDocument::query()
             ->with('vehicle:id,plate,brand,model')
+            ->whereHas('vehicle', fn ($q) => $q->where('is_active', true))
             ->where(function ($q) {
                 $q->where('type', 'رخصة تسيير')
                     ->orWhere('type', 'like', '%رخص%')

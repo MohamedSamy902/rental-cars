@@ -10,6 +10,7 @@ use App\Models\JournalLine;
 use App\Models\PettyCashAccount;
 use App\Models\PettyCashMovement;
 use App\Models\User;
+use App\Models\Vehicle;
 use App\Models\WorkOrder;
 use App\Services\Accounting\AccountingService;
 use App\Services\Accounting\PaymentMethodNormalizer;
@@ -345,6 +346,13 @@ class ExpenseService
             $workOrderId = null;
         } elseif ($scope === 'vehicle' && ! $vehicleId) {
             throw new DomainException('اختر العربية عند تسجيل مصروف عربيات.');
+        }
+
+        if ($vehicleId) {
+            $vehicle = Vehicle::query()->find($vehicleId);
+            if ($vehicle && ! $vehicle->is_active) {
+                throw new DomainException('العربية غير نشطة ولا يُسجَّل عليها مصروف جديد.');
+            }
         }
 
         $data['vehicle_id'] = $vehicleId;

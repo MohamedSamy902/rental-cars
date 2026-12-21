@@ -43,7 +43,17 @@ class ProfitabilityService
             ->merge(collect($previous['vehicles'])->keys())
             ->unique()
             ->values();
+        $hiddenVehicleIds = Vehicle::withTrashed()
+            ->where(function ($q) {
+                $q->where('is_active', false)->orWhereNotNull('deleted_at');
+            })
+            ->pluck('id')
+            ->flip();
         foreach ($vehicleIds as $vid) {
+            // الصف التاريخي للمال يبقى في إجمالي الأسطول، والبطاقة لا تعرض عربية موقوفة.
+            if ($hiddenVehicleIds->has((int) $vid)) {
+                continue;
+            }
             $cur = $current['vehicles'][$vid] ?? $this->emptyVehicleRow((int) $vid);
             $prev = $previous['vehicles'][$vid] ?? $this->emptyVehicleRow((int) $vid);
             $d = $cur['operating_profit'] - $prev['operating_profit'];

@@ -34,12 +34,14 @@ class MaintenanceOilScheduleService
         $latestOilIds = $this->latestOilWorkOrderIdsByVehicle();
 
         $q = Vehicle::query()
-            ->where('is_active', true)
             ->orderBy('plate')
             ->orderBy('id');
 
         if ($vehicleId = $request->integer('vehicle_id')) {
+            // سجل الزيت لعربية بعينها يبقى حتى لو أُوقفت، ويُفتح من ملفها.
             $q->where('id', $vehicleId);
+        } else {
+            $q->where('is_active', true);
         }
 
         if ($search !== '') {
@@ -219,6 +221,7 @@ class MaintenanceOilScheduleService
             'brand' => $vehicle->brand,
             'model' => $vehicle->model,
             'odometer' => (int) ($vehicle->odometer ?? 0),
+            'is_active' => (bool) $vehicle->is_active,
             'last_oil_change_on' => $lastOn,
             'next_oil_on' => $nextOn,
             'next_oil_odometer' => $nextOdo,

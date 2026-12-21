@@ -134,6 +134,15 @@ class VehicleService
                     ?? now()->toDateString();
             }
 
+            if (array_key_exists('is_active', $data) && ! filter_var($data['is_active'], FILTER_VALIDATE_BOOLEAN) && $vehicle->is_active) {
+                $hasOpen = $vehicle->contracts()
+                    ->whereIn('status', ['pending', 'approved', 'active'])
+                    ->exists();
+                if ($hasOpen) {
+                    throw new DomainException('لا يمكن إيقاف العربية لوجود عقد معلّق أو معتمد أو مؤجر. استلم العقد أو ألغِ الحجز أولاً.');
+                }
+            }
+
             // Internal code stays system-owned after create.
             $license = $data['license'] ?? null;
             unset(
