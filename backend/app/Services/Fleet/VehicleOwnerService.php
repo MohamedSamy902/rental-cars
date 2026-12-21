@@ -872,6 +872,32 @@ class VehicleOwnerService
             })
             ->sum('amount');
         $vehiclesMonthly = (int) $vehicles->where('is_active', true)->sum('owner_monthly_amount');
+        $monthDue = 0;
+        foreach ($vehicles as $vehicle) {
+            if (! $vehicle->is_active) {
+                continue;
+            }
+            $monthDue += $this->rentSchedule->currentMonthShare(
+                $vehicle->owner_agreement_starts_on?->toDateString(),
+                $vehicle->owner_agreement_ends_on?->toDateString(),
+                (int) $vehicle->owner_monthly_amount,
+                $today,
+                $countsFrom,
+            );
+        }
+        $monthStart = $ym.'-01';
+        $monthEnd = CarbonImmutable::parse($monthStart, $tz)->endOfMonth()->toDateString();
+        $monthReceived = (int) OwnerPayout::query()
+            ->where('owner_id', $owner->id)
+            ->where(function ($q) use ($monthStart, $monthEnd) {
+                $q->whereBetween('actual_paid_on', [$monthStart, $monthEnd])
+                    ->orWhere(function ($qq) use ($monthStart, $monthEnd) {
+                        $qq->whereNull('actual_paid_on')->whereBetween('paid_on', [$monthStart, $monthEnd]);
+                    });
+            })
+            ->sum('amount');
+        // الباقي = شهور مكتملة + مستحق الشهر الجاري − كل ما صُرف. الصرف يصفّي الأقدم أولاً.
+        $remainingDue = max(0, $earnedTotal + $monthDue - $paidTotal);
 
         return [
             // accrued_total يطابق earned_total (حساب حي من الجدول) — ليس صفوف owner_month_dues القديمة
@@ -879,10 +905,12 @@ class VehicleOwnerService
             'earned_total' => $earnedTotal,
             'paid_total' => $paidTotal,
             'overdue' => $overdue,
-            'remaining' => $overdue,
+            'remaining' => $remainingDue,
             'month' => $ym,
-            'month_accrued' => 0,
+            'month_accrued' => $monthDue,
+            'month_due' => $monthDue,
             'month_paid' => $monthPaid,
+            'month_received' => $monthReceived,
             'vehicles_monthly_total' => $vehiclesMonthly,
             'dues_counts_from' => $countsFrom,
             'vehicles_breakdown' => $breakdown,

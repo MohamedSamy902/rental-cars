@@ -93,6 +93,50 @@ class OwnerOverdueBalanceTest extends TestCase
 
         $cleared = $this->getJson('/api/owners/'.$owner->id)->assertOk()->json('data');
         $this->assertSame(0, $cleared['balance']['overdue']);
+        // صرف نوفمبر صفّى الشهور المكتملة فقط، فباقي نوفمبر ما زال 20000
+        $this->assertSame(20000, $cleared['balance']['month_due']);
+        $this->assertSame(20000, $cleared['balance']['remaining']);
+    }
+
+    public function test_current_month_payout_reduces_remaining_balance(): void
+    {
+        $owner = VehicleOwner::query()->create([
+            'full_name' => 'مالك الباقي',
+            'phone' => '01005556677',
+            'is_active' => true,
+        ]);
+        Vehicle::query()->create([
+            'code' => 'OWN-REM',
+            'plate' => 'ب ق 13',
+            'brand' => 'تويوتا',
+            'model' => 'كورولا',
+            'year' => 2023,
+            'category' => 'اقتصادي',
+            'fuel_type' => 'بنزين',
+            'odometer' => 1000,
+            'daily_rate' => 500,
+            'default_deposit' => 0,
+            'is_active' => true,
+            'owner_id' => $owner->id,
+            'owner_monthly_amount' => 13000,
+            'owner_agreement_starts_on' => '2026-11-01',
+            'owner_agreement_ends_on' => '2027-11-01',
+        ]);
+
+        $before = $this->getJson('/api/owners/'.$owner->id)->assertOk()->json('data.balance');
+        $this->assertSame(0, $before['overdue']);
+        $this->assertSame(13000, $before['month_due']);
+        $this->assertSame(13000, $before['remaining']);
+
+        $this->postJson('/api/owners/'.$owner->id.'/payouts', [
+            'amount' => 5000,
+            'paid_on' => '2026-11-10',
+            'payment_method' => 'cash',
+        ])->assertCreated();
+
+        $after = $this->getJson('/api/owners/'.$owner->id)->assertOk()->json('data.balance');
+        $this->assertSame(5000, $after['month_received']);
+        $this->assertSame(8000, $after['remaining']);
     }
 
     public function test_agreement_starting_mid_current_month_has_zero_overdue(): void
