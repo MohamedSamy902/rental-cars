@@ -6,6 +6,7 @@ use App\Models\Role;
 use App\Models\TenantSetting;
 use App\Models\User;
 use App\Models\Vehicle;
+use App\Models\OwnerPayout;
 use App\Models\VehicleOwner;
 use App\Services\Accounting\AccountingService;
 use App\Support\PermissionCatalog;
@@ -72,6 +73,7 @@ class OwnerOverdueBalanceTest extends TestCase
         $show = $this->getJson('/api/owners/'.$owner->id)->assertOk()->json('data');
         // سبتمبر + أكتوبر مكتملان (نوفمبر جاري لا يُحسب) = 40000
         $this->assertSame(40000, $show['balance']['earned_total']);
+        $this->assertSame(40000, $show['balance']['completed_remaining']);
         $this->assertSame(40000, $show['balance']['overdue']);
         $this->assertSame(20000, $show['balance']['vehicles_monthly_total']);
 
@@ -83,6 +85,7 @@ class OwnerOverdueBalanceTest extends TestCase
 
         $after = $this->getJson('/api/owners/'.$owner->id)->assertOk()->json('data');
         $this->assertSame(20000, $after['balance']['paid_total']);
+        $this->assertSame(20000, $after['balance']['completed_remaining']);
         $this->assertSame(20000, $after['balance']['overdue']);
 
         $this->postJson('/api/owners/'.$owner->id.'/payouts', [
@@ -92,7 +95,49 @@ class OwnerOverdueBalanceTest extends TestCase
         ])->assertCreated();
 
         $cleared = $this->getJson('/api/owners/'.$owner->id)->assertOk()->json('data');
+        $this->assertSame(0, $cleared['balance']['completed_remaining']);
         $this->assertSame(0, $cleared['balance']['overdue']);
+    }
+
+    public function test_current_month_draw_reduces_remaining_card_without_clearing_prior_overdue(): void
+    {
+        Carbon::setTestNow(Carbon::parse('2026-12-05 12:00:00', 'Africa/Cairo'));
+        $owner = VehicleOwner::query()->create([
+            'full_name' => 'مالك صرف جزئي',
+            'phone' => '01111113333',
+            'is_active' => true,
+        ]);
+        Vehicle::query()->create([
+            'code' => 'OWN-RM',
+            'plate' => 'ر م 20',
+            'brand' => 'هيونداي',
+            'model' => 'توسان',
+            'year' => 2024,
+            'category' => 'SUV',
+            'fuel_type' => 'بنزين',
+            'odometer' => 1000,
+            'daily_rate' => 1500,
+            'default_deposit' => 0,
+            'is_active' => true,
+            'owner_id' => $owner->id,
+            'owner_monthly_amount' => 68000,
+            'owner_agreement_starts_on' => '2026-11-01',
+            'owner_agreement_ends_on' => '2027-11-01',
+        ]);
+        OwnerPayout::query()->create([
+            'owner_id' => $owner->id,
+            'amount' => 6000,
+            'paid_on' => '2026-12-05',
+            'for_month' => '2026-12',
+            'kind' => 'draw',
+            'payment_method' => 'cash',
+        ]);
+
+        $show = $this->getJson('/api/owners/'.$owner->id)->assertOk()->json('data');
+        $this->assertSame(68000, $show['balance']['earned_total']);
+        $this->assertSame(6000, $show['balance']['paid_total']);
+        $this->assertSame(62000, $show['balance']['completed_remaining']);
+        $this->assertSame(68000, $show['balance']['overdue']);
     }
 
     public function test_agreement_starting_mid_current_month_has_zero_overdue(): void

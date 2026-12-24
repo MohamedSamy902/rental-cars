@@ -799,6 +799,7 @@ class VehicleOwnerService
      *   accrued_total: int,
      *   earned_total: int,
      *   paid_total: int,
+     *   completed_remaining: int,
      *   overdue: int,
      *   remaining: int,
      *   month: string,
@@ -822,7 +823,8 @@ class VehicleOwnerService
      * earned_total = مجموع نصيب الشهور المدنية المكتملة من جدول العقد (OwnerRentSchedule).
      * الشهر الجاري لا يُحسب أبداً — مثال: بداية عقد ١٥/١١ واليوم ١٦/١١ ⇒ earned=0 ⇒ overdue=0.
      * operational.owner_dues_counts_from يرفع بداية الاحتساب (تشغيل النظام) دون تغيير بداية عقد الإدارة.
-     * overdue = max(0, earned_total − paid_total) — فلوس شهور عدّت ولم تُصرف بعد.
+     * completed_remaining = max(0, earned_total − paid_total) — المتبقي الظاهر في الكارت الثاني بعد أي صرف.
+     * overdue = مجموع الشهور المكتملة المفتوحة؛ صرف الشهر الجاري لا يُسقط متأخر شهر سابق.
      */
     public function balance(VehicleOwner $owner, ?string $yearMonth = null): array
     {
@@ -860,6 +862,8 @@ class VehicleOwnerService
         }
 
         $paidTotal = (int) OwnerPayout::query()->where('owner_id', $owner->id)->sum('amount');
+        // كارت الملف الثاني: أي مبلغ استلمه المالك ينزل فوراً من مستحق الشهور المكتملة.
+        $completedRemaining = max(0, $earnedTotal - $paidTotal);
         // المتأخر = مجموع الشهور المكتملة المفتوحة فقط (draw على الشهر الحالي لا يخفّض متأخر سابق).
         $overdue = (int) array_sum($this->openDuesByMonth($owner));
         $monthPaid = (int) OwnerPayout::query()
@@ -878,6 +882,7 @@ class VehicleOwnerService
             'accrued_total' => $earnedTotal,
             'earned_total' => $earnedTotal,
             'paid_total' => $paidTotal,
+            'completed_remaining' => $completedRemaining,
             'overdue' => $overdue,
             'remaining' => $overdue,
             'month' => $ym,

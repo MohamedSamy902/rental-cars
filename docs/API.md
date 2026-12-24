@@ -813,10 +813,10 @@ KPIs: ذمم · مدفوعات · عقود · أسطول · إيجار حسب ا
 |--------|------|--------|
 | GET | `/owners` | `owners.view` |
 | POST | `/owners` | `owners.create` |
-| GET | `/owners/{id}` | `owners.view` — عربيات + استحقاقات + سحوبات + رصيد · كل عربية تتضمن `primary_photo_url` |
+| GET | `/owners/{id}` | `owners.view` — عربيات + استحقاقات + سحوبات + رصيد · كل عربية تتضمن `primary_photo_url` · كروت الملف: `vehicles_monthly_total` · `completed_remaining` = max(0, earned_total − paid_total) · `paid_total` · `overdue` |
 | PUT | `/owners/{id}` | `owners.update` |
 | DELETE | `/owners/{id}` | `owners.delete` — حذف ناعم · يرفض لو فيه عربيات مربوطة أو مستحقات متأخرة (اقفل المستحقات واحذف العربيات أولاً) |
-| GET | `/owners/{id}/balance?month=YYYY-MM` | `owners.view` — قراءة فقط، بلا ترحيل |
+| GET | `/owners/{id}/balance?month=YYYY-MM` | `owners.view` — قراءة فقط، بلا ترحيل · `completed_remaining` ينزل فور أي صرف |
 | POST | `/owners/{id}/accruals` | `owners.accrue` أو `owners.payout` — `{ "through": "YYYY-MM" }` اختياري. Idempotent. شهر مقفل = 422 بلا كتابة. المبلغ = أيام مدنية شاملة في الشهر ÷ أيام ذلك الشهر × الشهري؛ الشهر الكامل = الشهري تماماً. لا شهر جارٍ. لا إعادة كتابة لمستحق قائم |
 | POST | `/owners/{id}/payouts` | `owners.payout` (حسّاسة) |
 | DELETE | `/owners/{id}/payouts/{payout}` | `owners.payout` — soft-delete + عكس قيد اليومية؛ يعيد الرصيد/المتأخر كما قبل الصرف. شهر مقفل = 422 |
