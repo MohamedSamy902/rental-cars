@@ -13,7 +13,9 @@ use DateTimeZone;
  * × the monthly amount. A month the agreement covers from its first civil date
  * through its last equals the monthly amount exactly. Counting uses date-only
  * UTC instants so a Cairo DST transition cannot drop or duplicate a civil day.
- * The unfinished current month is omitted. Days after owner_agreement_ends_on
+ * shares() omits the unfinished current month. currentMonthShare() returns that
+ * open month on its own, using the same day ratio across the whole civil month.
+ * Days after owner_agreement_ends_on
  * are omitted. Optional $countsFrom raises the money-count start (go-live floor)
  * without changing the legal agreement start used elsewhere. Existing dues are
  * not rewritten by this schedule.
@@ -89,6 +91,62 @@ final class OwnerRentSchedule
         }
 
         return $totals;
+    }
+
+    /**
+     * نصيب الشهر المدني الجاري، حتى لو الشهر لم ينتهِ. نفس نسبة الأيام داخل الشهر كله.
+     */
+    public function currentMonthShare(
+        ?string $startsOn,
+        ?string $endsOn,
+        int $monthlyAmount,
+        string $today,
+        ?string $countsFrom = null,
+    ): int {
+        if ($monthlyAmount < 1 || $startsOn === null || $startsOn === '') {
+            return 0;
+        }
+
+        $agreementStart = $this->civil($startsOn);
+        $todayDate = $this->civil($today);
+        if (! $agreementStart || ! $todayDate) {
+            return 0;
+        }
+
+        $start = $agreementStart;
+        if ($countsFrom !== null && $countsFrom !== '') {
+            $floor = $this->civil($countsFrom);
+            if ($floor && $floor > $start) {
+                $start = $floor;
+            }
+        }
+
+        $monthStart = $todayDate->modify('first day of this month');
+        $monthEnd = $monthStart->modify('last day of this month');
+        if ($start > $monthEnd) {
+            return 0;
+        }
+
+        $endCap = null;
+        if ($endsOn !== null && $endsOn !== '') {
+            $endCap = $this->civil($endsOn);
+            if (! $endCap || $endCap < $start) {
+                return 0;
+            }
+        }
+
+        $coveredStart = $start > $monthStart ? $start : $monthStart;
+        $coveredEnd = $endCap !== null && $endCap < $monthEnd ? $endCap : $monthEnd;
+        if ($coveredStart > $coveredEnd) {
+            return 0;
+        }
+
+        $daysInMonth = (int) $monthStart->format('t');
+        $covered = $this->inclusiveDays($coveredStart, $coveredEnd);
+
+        return $covered === $daysInMonth
+            ? $monthlyAmount
+            : intdiv($covered * $monthlyAmount, max(1, $daysInMonth));
     }
 
     private function civil(string $value): ?DateTimeImmutable

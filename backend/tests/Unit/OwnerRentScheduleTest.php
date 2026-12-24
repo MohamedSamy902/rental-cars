@@ -26,6 +26,13 @@ class OwnerRentScheduleTest extends TestCase
         ], $shares);
     }
 
+    public function test_current_month_share_counts_the_open_month_in_full(): void
+    {
+        $this->assertSame(68000, $this->schedule->currentMonthShare('2026-11-01', '2027-11-01', 68000, '2026-12-24'));
+        // بداية ١٥ نوفمبر: نصيب نوفمبر = ١٦ يوماً من ٣٠
+        $this->assertSame(intdiv(16 * 29000, 30), $this->schedule->currentMonthShare('2026-11-15', '2027-11-15', 29000, '2026-11-16'));
+    }
+
     public function test_counts_from_floor_skips_months_before_go_live(): void
     {
         // عقد من يناير · التشغيل من نوفمبر · اليوم ١٦ نوفمبر → لا شهر مكتمل بعد أرضية نوفمبر

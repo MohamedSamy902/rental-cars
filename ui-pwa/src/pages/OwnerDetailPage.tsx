@@ -18,6 +18,9 @@ type Balance = {
   accrued_total: number
   earned_total?: number
   paid_total: number
+  current_month_due?: number
+  current_month_withdrawn?: number
+  completed_remaining?: number
   overdue?: number
   remaining: number
   vehicles_monthly_total: number
@@ -218,6 +221,9 @@ export function OwnerDetailPage() {
   const currentOwner = owner
   const balance = currentOwner.balance
   const overdue = balance?.overdue ?? balance?.remaining ?? 0
+  const paidTotal = balance?.paid_total || 0
+  const completedRemaining = balance?.completed_remaining
+    ?? Math.max(0, (balance?.current_month_due ?? 0) + overdue - (balance?.current_month_withdrawn ?? 0))
 
   async function onDeleteOwner() {
     if (!id) return
@@ -276,8 +282,8 @@ export function OwnerDetailPage() {
         label="مستحقات المالك (عقد الإدارة)"
         items={[
           { id: 'monthly', label: 'المبلغ الشهري', value: balance?.vehicles_monthly_total || 0, format: 'money', tone: 'success', icon: <IconKey size={16} /> },
-          { id: 'earned', label: 'مستحق شهور مكتملة', value: balance?.earned_total ?? balance?.accrued_total ?? 0, format: 'money', icon: <IconCash size={16} /> },
-          { id: 'paid', label: 'إجمالي المصروف للمالك', value: balance?.paid_total || 0, format: 'money', icon: <IconCash size={16} /> },
+          { id: 'earned', label: 'المتبقي', value: completedRemaining, format: 'money', icon: <IconCash size={16} /> },
+          { id: 'paid', label: 'إجمالي اللي استلمه', value: paidTotal, format: 'money', icon: <IconCash size={16} /> },
           {
             id: 'overdue',
             label: 'متأخر للمالك',
