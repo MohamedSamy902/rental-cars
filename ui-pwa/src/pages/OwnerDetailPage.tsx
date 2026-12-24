@@ -18,6 +18,8 @@ type Balance = {
   accrued_total: number
   earned_total?: number
   paid_total: number
+  current_month_due?: number
+  current_month_withdrawn?: number
   completed_remaining?: number
   overdue?: number
   remaining: number
@@ -219,9 +221,9 @@ export function OwnerDetailPage() {
   const currentOwner = owner
   const balance = currentOwner.balance
   const overdue = balance?.overdue ?? balance?.remaining ?? 0
-  const earnedCompleted = balance?.earned_total ?? balance?.accrued_total ?? 0
   const paidTotal = balance?.paid_total || 0
-  const completedRemaining = balance?.completed_remaining ?? Math.max(0, earnedCompleted - paidTotal)
+  const completedRemaining = balance?.completed_remaining
+    ?? Math.max(0, (balance?.current_month_due ?? 0) + overdue - (balance?.current_month_withdrawn ?? 0))
 
   async function onDeleteOwner() {
     if (!id) return

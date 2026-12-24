@@ -71,9 +71,10 @@ class OwnerOverdueBalanceTest extends TestCase
         ]);
 
         $show = $this->getJson('/api/owners/'.$owner->id)->assertOk()->json('data');
-        // سبتمبر + أكتوبر مكتملان (نوفمبر جاري لا يُحسب) = 40000
+        // سبتمبر + أكتوبر مكتملان = متأخر 40000، ونوفمبر الجاري 20000 يدخل المتبقي
         $this->assertSame(40000, $show['balance']['earned_total']);
-        $this->assertSame(40000, $show['balance']['completed_remaining']);
+        $this->assertSame(20000, $show['balance']['current_month_due']);
+        $this->assertSame(60000, $show['balance']['completed_remaining']);
         $this->assertSame(40000, $show['balance']['overdue']);
         $this->assertSame(20000, $show['balance']['vehicles_monthly_total']);
 
@@ -85,7 +86,7 @@ class OwnerOverdueBalanceTest extends TestCase
 
         $after = $this->getJson('/api/owners/'.$owner->id)->assertOk()->json('data');
         $this->assertSame(20000, $after['balance']['paid_total']);
-        $this->assertSame(20000, $after['balance']['completed_remaining']);
+        $this->assertSame(40000, $after['balance']['completed_remaining']);
         $this->assertSame(20000, $after['balance']['overdue']);
 
         $this->postJson('/api/owners/'.$owner->id.'/payouts', [
@@ -95,7 +96,7 @@ class OwnerOverdueBalanceTest extends TestCase
         ])->assertCreated();
 
         $cleared = $this->getJson('/api/owners/'.$owner->id)->assertOk()->json('data');
-        $this->assertSame(0, $cleared['balance']['completed_remaining']);
+        $this->assertSame(20000, $cleared['balance']['completed_remaining']);
         $this->assertSame(0, $cleared['balance']['overdue']);
     }
 
@@ -135,8 +136,10 @@ class OwnerOverdueBalanceTest extends TestCase
 
         $show = $this->getJson('/api/owners/'.$owner->id)->assertOk()->json('data');
         $this->assertSame(68000, $show['balance']['earned_total']);
+        $this->assertSame(68000, $show['balance']['current_month_due']);
+        $this->assertSame(6000, $show['balance']['current_month_withdrawn']);
         $this->assertSame(6000, $show['balance']['paid_total']);
-        $this->assertSame(62000, $show['balance']['completed_remaining']);
+        $this->assertSame(130000, $show['balance']['completed_remaining']);
         $this->assertSame(68000, $show['balance']['overdue']);
     }
 

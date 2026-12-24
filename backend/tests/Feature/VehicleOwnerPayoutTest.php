@@ -77,9 +77,10 @@ class VehicleOwnerPayoutTest extends TestCase
 
         $show = $this->getJson('/api/owners/'.$owner['id'])->assertOk()->json('data');
         $this->assertSame(20000, $show['balance']['vehicles_monthly_total']);
-        // اليوم 2026-12-01 → نوفمبر مكتمل وغير مصروف = متأخر 20000
+        // اليوم 2026-12-01 → نوفمبر مكتمل وغير مصروف = متأخر 20000، وديسمبر الجاري داخل المتبقي
         $this->assertSame(20000, $show['balance']['earned_total']);
-        $this->assertSame(20000, $show['balance']['completed_remaining']);
+        $this->assertSame(20000, $show['balance']['current_month_due']);
+        $this->assertSame(40000, $show['balance']['completed_remaining']);
         $this->assertSame(20000, $show['balance']['overdue']);
         $this->assertSame(20000, $show['balance']['remaining']);
 
@@ -95,7 +96,7 @@ class VehicleOwnerPayoutTest extends TestCase
         $this->assertSame('settlement', $payout->json('data.kind'));
         $this->assertSame('2026-11-30', $payout->json('data.paid_on'));
         $this->assertSame(20000, $payout->json('balance.paid_total'));
-        $this->assertSame(0, $payout->json('balance.completed_remaining'));
+        $this->assertSame(20000, $payout->json('balance.completed_remaining'));
         $this->assertSame(0, $payout->json('balance.overdue'));
         $this->assertSame(0, $payout->json('balance.remaining'));
         $this->assertDatabaseCount('owner_payouts', 1);
@@ -116,6 +117,8 @@ class VehicleOwnerPayoutTest extends TestCase
             'payment_method' => 'transfer',
         ])->assertCreated()
             ->assertJsonPath('balance.paid_total', 25000)
+            ->assertJsonPath('balance.completed_remaining', 15000)
+            ->assertJsonPath('balance.overdue', 0)
             ->assertJsonPath('payouts.0.for_month', '2026-12')
             ->assertJsonPath('payouts.0.kind', 'draw');
     }
