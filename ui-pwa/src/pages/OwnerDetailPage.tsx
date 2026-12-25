@@ -221,9 +221,9 @@ export function OwnerDetailPage() {
   const currentOwner = owner
   const balance = currentOwner.balance
   const overdue = balance?.overdue ?? balance?.remaining ?? 0
-  const paidTotal = balance?.paid_total || 0
+  const currentMonthWithdrawn = balance?.current_month_withdrawn ?? 0
   const completedRemaining = balance?.completed_remaining
-    ?? Math.max(0, (balance?.current_month_due ?? 0) + overdue - (balance?.current_month_withdrawn ?? 0))
+    ?? Math.max(0, (balance?.current_month_due ?? 0) + overdue - currentMonthWithdrawn)
 
   async function onDeleteOwner() {
     if (!id) return
@@ -283,7 +283,7 @@ export function OwnerDetailPage() {
         items={[
           { id: 'monthly', label: 'المبلغ الشهري', value: balance?.vehicles_monthly_total || 0, format: 'money', tone: 'success', icon: <IconKey size={16} /> },
           { id: 'earned', label: 'المتبقي', value: completedRemaining, format: 'money', icon: <IconCash size={16} /> },
-          { id: 'paid', label: 'إجمالي اللي استلمه', value: paidTotal, format: 'money', icon: <IconCash size={16} /> },
+          { id: 'paid', label: 'المنصرف من الشهر الحالي', value: currentMonthWithdrawn, format: 'money', icon: <IconCash size={16} /> },
           {
             id: 'overdue',
             label: 'متأخر للمالك',
