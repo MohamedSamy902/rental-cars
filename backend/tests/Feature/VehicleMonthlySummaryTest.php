@@ -232,6 +232,8 @@ class VehicleMonthlySummaryTest extends TestCase
         $this->assertSame(0, (int) $dec['received']);
         $this->assertSame(5000, (int) $dec['uncollected']);
         $this->assertSame(5000, (int) $dec['profit']);
+        $share = (int) (($dec['details']['contracts'][0]['rent_share'] ?? 0));
+        $this->assertSame(5000, $share);
 
         // وفي الحسابات العامة: لا يدخل المحصّل ولا الصافي النقدي.
         $month = collect($this->getJson('/api/accounting/overview')->assertOk()->json('data.months'))

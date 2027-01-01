@@ -7,6 +7,7 @@ use App\Models\Expense;
 use App\Models\JournalLine;
 use App\Models\Vehicle;
 use App\Models\WorkOrder;
+use App\Services\Accounting\AccountingService;
 use App\Services\Accounting\MonthAllocationService;
 use App\Services\Accounting\VehicleReceiptsService;
 use Carbon\CarbonImmutable;
@@ -24,6 +25,7 @@ class VehicleMonthlySummaryService
         private readonly OwnerRentSchedule $ownerSchedule,
         private readonly VehicleOwnerService $owners,
         private readonly VehicleReceiptsService $receipts,
+        private readonly AccountingService $accounting,
     ) {}
 
     /**
@@ -158,9 +160,6 @@ class VehicleMonthlySummaryService
             $end = $endRaw
                 ? DateTimeImmutable::createFromInterface($endRaw)
                 : $horizonEnd->toDateTimeImmutable();
-            if ($contract->status === 'active' && $end > $horizonEnd->toDateTimeImmutable()) {
-                $end = $horizonEnd->toDateTimeImmutable();
-            }
             if ($end <= $start) {
                 continue;
             }
@@ -326,9 +325,6 @@ class VehicleMonthlySummaryService
             $end = $endRaw
                 ? DateTimeImmutable::createFromInterface($endRaw)
                 : $today->endOfDay()->toDateTimeImmutable();
-            if ($contract->status === 'active' && $end > $today->endOfDay()->toDateTimeImmutable()) {
-                $end = $today->endOfDay()->toDateTimeImmutable();
-            }
             if ($end <= $start) {
                 continue;
             }
@@ -338,13 +334,14 @@ class VehicleMonthlySummaryService
                 if ($ym < $fromMonth->format('Y-m') || $ym > $today->format('Y-m')) {
                     continue;
                 }
+                $recognized = $this->accounting->rentNeededForMonth($contract, (int) $slice['year'], (int) $slice['month']);
                 $byYm[$ym][] = [
                     'id' => (int) $contract->id,
                     'number' => $contract->number,
                     'status' => $contract->status,
                     'customer' => $contract->customer?->full_name,
                     'days_in_month' => (int) $slice['days'],
-                    'rent_share' => (int) $slice['amount'],
+                    'rent_share' => $recognized > 0 ? $recognized : (int) $slice['amount'],
                     'starts_at' => $contract->starts_at?->toDateString(),
                     'ends_at' => ($contract->actual_ends_at ?? $contract->planned_ends_at)?->toDateString(),
                 ];
