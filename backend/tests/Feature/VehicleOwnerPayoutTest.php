@@ -95,6 +95,9 @@ class VehicleOwnerPayoutTest extends TestCase
         $this->assertSame('2026-11', $payout->json('data.for_month'));
         $this->assertSame('settlement', $payout->json('data.kind'));
         $this->assertSame('2026-11-30', $payout->json('data.paid_on'));
+        $this->assertSame('2026-12-01', $payout->json('data.actual_paid_on'));
+        $shown = collect($this->getJson('/api/owners/'.$owner['id'])->assertOk()->json('data.payouts'))->first();
+        $this->assertSame('2026-12-01', $shown['actual_paid_on'] ?? null);
         $this->assertSame(20000, $payout->json('balance.paid_total'));
         $this->assertSame(20000, $payout->json('balance.completed_remaining'));
         $this->assertSame(0, $payout->json('balance.overdue'));

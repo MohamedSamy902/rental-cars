@@ -13,8 +13,8 @@ use Carbon\CarbonImmutable;
 use DateTimeImmutable;
 
 /**
- * ملخص تشغيلي شهري لعربية واحدة: أيام إيجار · مستحق · مستلم فعلاً · غير مستلم · صيانة · مصروفات · مستحق المالك · صافي ربح.
- * الربح يُبنى على **المستلم فعلاً** فقط؛ المستحق غير المستلم يظهر منفصلاً ولا يدخل الربح.
+ * ملخص تشغيلي شهري لعربية واحدة: أيام إيجار · مجموع المبالغ · مستحق · مستلم فعلاً · غير مستلم · صيانة · مصروفات · مستحق المالك · صافي ربح.
+ * الربح = مجموع المبالغ (إيجار + رسوم الشهر) − صيانة − مصروفات − مستحق المالك، سواء استُلم المبلغ أو لا. المستلم وغير المستلم يُعرضان للمتابعة.
  * القراءة فقط — بلا كتابة قيود (ك٫١).
  */
 class VehicleMonthlySummaryService
@@ -71,7 +71,8 @@ class VehicleMonthlySummaryService
             $revenue = $rent + $fees;
             $received = (int) ($receivedByYm[$ym] ?? 0);
             $uncollected = max(0, $revenue - $received);
-            $profit = $received - $maintenance - $expenses - $ownerCost;
+            $amountsTotal = $revenue;
+            $profit = $amountsTotal - $maintenance - $expenses - $ownerCost;
 
             $hasActivity = $days > 0 || $revenue !== 0 || $received !== 0 || $maintenance !== 0 || $expenses !== 0 || $ownerCost !== 0
                 || ! empty($contractsByYm[$ym]) || ! empty($workOrdersByYm[$ym]) || ! empty($expenseRowsByYm[$ym]);
@@ -87,6 +88,7 @@ class VehicleMonthlySummaryService
                 'rent_revenue' => $rent,
                 'fees_revenue' => $fees,
                 'revenue' => $revenue,
+                'amounts_total' => $amountsTotal,
                 'received' => $received,
                 'uncollected' => $uncollected,
                 'maintenance' => $maintenance,

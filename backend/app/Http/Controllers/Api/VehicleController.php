@@ -90,6 +90,11 @@ class VehicleController extends Controller
         $category = $request->string('category')->toString() ?: null;
         $from = $request->filled('from') ? Carbon::parse((string) $request->input('from')) : null;
         $to = $request->filled('to') ? Carbon::parse((string) $request->input('to')) : null;
+        // نافذة ناقصة لا تُعامل كفترة حجز — القائمة تبقى للمتاح الآن فقط.
+        if ($from === null || $to === null) {
+            $from = null;
+            $to = null;
+        }
 
         return response()->json([
             'data' => $this->recommendation->rankAvailable($category ?: null, null, $from, $to),
@@ -333,6 +338,7 @@ class VehicleController extends Controller
                 $row['rent_revenue'] = 0;
                 $row['fees_revenue'] = 0;
                 $row['revenue'] = 0;
+                $row['amounts_total'] = 0;
                 $row['received'] = 0;
                 $row['uncollected'] = 0;
                 $row['profit'] = null;
@@ -981,7 +987,15 @@ class VehicleController extends Controller
         if ($from !== null) {
             $query->where(function ($qq) use ($from) {
                 $qq->where(function ($inner) use ($from) {
-                    $inner->whereNull('actual_ends_at')->where('planned_ends_at', '>', $from);
+                    $inner->whereNull('actual_ends_at')->where(function ($end) use ($from) {
+                        $end->whereNull('planned_ends_at')
+                            ->orWhere('planned_ends_at', '>', $from)
+                            ->orWhere(function ($overdue) use ($from) {
+                                $overdue->where('status', 'active')
+                                    ->where('planned_ends_at', '<=', now())
+                                    ->whereRaw('? <= ?', [$from->toDateTimeString(), now()->endOfDay()->toDateTimeString()]);
+                            });
+                    });
                 })->orWhere('actual_ends_at', '>', $from);
             });
         }

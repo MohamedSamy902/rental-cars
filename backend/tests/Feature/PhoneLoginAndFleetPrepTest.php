@@ -245,6 +245,10 @@ class PhoneLoginAndFleetPrepTest extends TestCase
         $this->assertGreaterThanOrEqual(2, (int) $prep->json('data.days.0.counts.maintenance'), 'اليوم يجب أن يعرض كل أوامر الشغل المفتوحة');
         $this->assertGreaterThanOrEqual(1, (int) $prep->json('data.days.2.counts.maintenance'), 'اليوم+2 يحتفظ بالصيانة المجدولة');
         $this->assertGreaterThanOrEqual(1, (int) $prep->json('data.totals.maintenance'));
+        $todayMaint = collect($prep->json('data.days.0.groups.maintenance'));
+        $this->assertTrue($todayMaint->isNotEmpty());
+        $this->assertTrue($todayMaint->every(fn ($row) => str_starts_with((string) ($row['href'] ?? ''), '/maintenance/vehicles/')));
+        $this->assertTrue($todayMaint->every(fn ($row) => filled($row['due_on'] ?? null)));
 
         $dash = $this->getJson('/api/dashboard')->assertOk();
         $dash->assertJsonStructure([

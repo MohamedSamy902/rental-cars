@@ -47,7 +47,16 @@ class VehicleRecommendationService
                 ->where('starts_at', '<', $periodTo)
                 ->where(function ($q) use ($periodFrom) {
                     $q->where(function ($qq) use ($periodFrom) {
-                        $qq->whereNull('actual_ends_at')->where('planned_ends_at', '>', $periodFrom);
+                        $qq->whereNull('actual_ends_at')->where(function ($end) use ($periodFrom) {
+                            $end->whereNull('planned_ends_at')
+                                ->orWhere('planned_ends_at', '>', $periodFrom)
+                                ->orWhere(function ($overdue) use ($periodFrom) {
+                                    // عقد نشط متأخر بلا استلام: العربية ما زالت خارج حتى نهاية اليوم.
+                                    $overdue->where('status', 'active')
+                                        ->where('planned_ends_at', '<=', now())
+                                        ->whereRaw('? <= ?', [$periodFrom->toDateTimeString(), now()->endOfDay()->toDateTimeString()]);
+                                });
+                        });
                     })->orWhere('actual_ends_at', '>', $periodFrom);
                 })
                 ->pluck('vehicle_id')

@@ -127,4 +127,53 @@ class ContractVehicleSearchAvailabilityTest extends TestCase
         $this->assertFalse($availableIds->contains($busy->id));
         $this->assertTrue($availableIds->contains($free->id));
     }
+
+    public function test_overdue_active_rental_is_excluded_when_booking_starts_today(): void
+    {
+        $adminRole = Role::query()->where('name', 'super_admin')->firstOrFail();
+        Sanctum::actingAs(User::factory()->create([
+            'role_id' => $adminRole->id,
+            'is_active' => true,
+        ]));
+
+        $customer = Customer::query()->create([
+            'full_name' => 'عميل متأخر',
+            'phone' => '01022223333',
+            'birth_date' => '1991-01-01',
+            'license_number' => 'LIC-LATE',
+            'license_expires_on' => now()->addYear()->toDateString(),
+            'status' => 'active',
+        ]);
+        $late = Vehicle::query()->create([
+            'code' => 'LATE-1',
+            'plate' => 'م ت 7',
+            'brand' => 'نيسان',
+            'model' => 'صني',
+            'year' => 2021,
+            'category' => 'اقتصادي',
+            'fuel_type' => 'بنزين',
+            'odometer' => 30000,
+            'daily_rate' => 450,
+            'default_deposit' => 1500,
+            'is_active' => true,
+        ]);
+        Contract::query()->create([
+            'number' => 'C-LATE-OUT',
+            'customer_id' => $customer->id,
+            'vehicle_id' => $late->id,
+            'status' => 'active',
+            'starts_at' => now()->subDays(5),
+            'planned_ends_at' => now()->subDay(),
+            'frozen_daily_rate' => 450,
+            'frozen_agreed_deposit' => 1500,
+        ]);
+
+        $from = urlencode(now()->startOfDay()->toIso8601String());
+        $to = urlencode(now()->addDays(3)->endOfDay()->toIso8601String());
+        $ids = collect(
+            $this->getJson("/api/vehicles/recommend?from={$from}&to={$to}")->assertOk()->json('data')
+        )->pluck('id');
+
+        $this->assertFalse($ids->contains($late->id));
+    }
 }

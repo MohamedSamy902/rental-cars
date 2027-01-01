@@ -62,8 +62,9 @@ class HomeImportantTasksService
         $fleet = $preloaded['fleet_vehicles'] ?? null;
         $showCustomer = $this->can($user, 'customers.view');
 
-        // تحصيل المتبقي أولاً — أهم بند تشغيلي يومي.
-        if ($this->can($user, 'contracts.view') || $this->can($user, 'payments.view')) {
+        // تحصيل المتبقي أولاً — للمدير الأعلى فقط.
+        $user->loadMissing('role');
+        if ($user->role?->name === 'super_admin') {
             $items = array_merge($items, $this->contractBalanceTasks($showCustomer));
         }
         if ($this->can($user, 'contracts.view')) {
