@@ -1022,6 +1022,11 @@ export function VehicleDetailPage() {
             </b>
           </div>
         </div>
+        {!m.money_hidden && profit != null ? (
+          <p className="vd-month-card__formula tabular-nums">
+            {formatMoney(m.amounts_total ?? m.revenue)} − {formatMoney(m.maintenance)} − {formatMoney(m.expenses)} − {m.owner_cost == null ? '—' : formatMoney(m.owner_cost)} = {formatMoney(profit)}
+          </p>
+        ) : null}
       </button>
     )
   }
@@ -2148,6 +2153,11 @@ export function VehicleDetailPage() {
       >
         {openMonth ? (
           <div className="vd-month-detail">
+            {!openMonth.money_hidden && openMonth.profit != null ? (
+              <p className="vd-month-card__formula tabular-nums">
+                صافي الربح = {formatMoney(openMonth.amounts_total ?? openMonth.revenue)} − {formatMoney(openMonth.maintenance)} − {formatMoney(openMonth.expenses)} − {openMonth.owner_cost == null ? '—' : formatMoney(openMonth.owner_cost)} = {formatMoney(openMonth.profit)}
+              </p>
+            ) : null}
             <MetricCardGrid
               label={`مؤشرات ${openMonth.label}`}
               mobile="wrap"
