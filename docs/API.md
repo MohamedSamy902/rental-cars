@@ -156,7 +156,7 @@ Query شائع: `?per_page=50&page=1&search=...`
 
 | `rule` | صلاحية | متى يظهر |
 |--------|--------|----------|
-| `contract_balance` | دور `super_admin` فقط | متبقي بإستحقاق `balance_due_on` — متأخر أو خلال يومين حتى السداد · يظهر أولاً في الهوم بسكشن «تحصيل مستحق» · مخفي عن باقي الموظفين |
+| `contract_balance` | `payments.create` | متبقي بإستحقاق `balance_due_on` — متأخر أو خلال يومين حتى السداد · يظهر أولاً في الهوم بسكشن «تحصيل مستحق» · مخفي عمن لا يملك صلاحية إضافة الدفعات |
 | `contract_overdue` / `contract_pending` / `contract_pickup` / `contract_return` | `contracts.view` | استلام متأخر · حجز معلّق · تسليم/استلام اليوم |
 | `work_order_open` / `maintenance_due` | `maintenance.view` أو `vehicles.view` | أمر شغل مفتوح · صيانة مستحقة خلال ٧ أيام |
 | `license_expiring` | `vehicles.view` | رخصة تسيير ≤ ٣٠ يوماً |

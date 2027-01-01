@@ -298,7 +298,7 @@ function CardMenu({ label, items }: { label: string; items: MenuItem[] }) {
 }
 
 export function DashboardPage() {
-  const { user, isIntegrator } = useAuth()
+  const { user, can } = useAuth()
   const { theme } = useTheme()
   const palette = chartPalette[theme]
   const [data, setData] = useState<Dash | null>(null)
@@ -430,7 +430,7 @@ export function DashboardPage() {
 
   const displayName = (user?.display_name || user?.name || '').trim() || 'مستخدم'
   const allTasks = data.important_tasks ?? []
-  const collectionTasks = isIntegrator ? allTasks.filter((t) => t.rule === 'contract_balance') : []
+  const collectionTasks = can('payments.create') ? allTasks.filter((t) => t.rule === 'contract_balance') : []
   const otherTasks = allTasks.filter((t) => t.rule !== 'contract_balance')
   const openTasks = allTasks.length
   const ring = Math.PI * 2 * 54

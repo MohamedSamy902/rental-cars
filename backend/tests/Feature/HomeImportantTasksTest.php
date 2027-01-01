@@ -336,7 +336,7 @@ class HomeImportantTasksTest extends TestCase
         $this->assertStringContainsString('يوم', $soonTask['title']);
     }
 
-    public function test_collection_dues_are_hidden_from_non_super_admin(): void
+    public function test_collection_dues_are_hidden_without_payments_create(): void
     {
         $sales = Role::query()->where('name', 'sales')->firstOrFail();
         $sales->permissions()->sync(
@@ -385,5 +385,54 @@ class HomeImportantTasksTest extends TestCase
             ->pluck('rule')
             ->all();
         $this->assertNotContains('contract_balance', $rules);
+    }
+
+    public function test_collection_dues_appear_for_payments_create_permission(): void
+    {
+        $sales = Role::query()->where('name', 'sales')->firstOrFail();
+        $sales->permissions()->sync(
+            Permission::query()->whereIn('key', ['contracts.view', 'payments.create'])->pluck('id')
+        );
+        Sanctum::actingAs(User::factory()->create([
+            'role_id' => $sales->id,
+            'is_active' => true,
+        ]));
+
+        $customer = Customer::query()->create([
+            'full_name' => 'عميل تحصيل',
+            'phone' => '01088889999',
+            'birth_date' => '1990-05-05',
+            'license_number' => 'LIC-PAY',
+            'license_expires_on' => now()->addYear()->toDateString(),
+            'status' => 'active',
+        ]);
+        $vehicle = Vehicle::query()->create([
+            'code' => 'PAY-1',
+            'plate' => 'د ف 4',
+            'brand' => 'هيونداي',
+            'model' => 'إلنترا',
+            'year' => 2023,
+            'category' => 'اقتصادي',
+            'fuel_type' => 'بنزين',
+            'odometer' => 4000,
+            'daily_rate' => 650,
+            'default_deposit' => 1500,
+            'is_active' => true,
+        ]);
+        $contract = Contract::query()->create([
+            'number' => 'C-PAY-DUE',
+            'customer_id' => $customer->id,
+            'vehicle_id' => $vehicle->id,
+            'status' => 'active',
+            'starts_at' => now()->subDays(3),
+            'planned_ends_at' => now()->addDays(5),
+            'approved_days' => 8,
+            'frozen_daily_rate' => 650,
+            'frozen_agreed_deposit' => 0,
+            'balance_due_on' => now()->toDateString(),
+        ]);
+
+        $tasks = $this->getJson('/api/dashboard')->assertOk()->json('important_tasks');
+        $this->assertContains('contract_balance:'.$contract->id, collect($tasks)->pluck('id')->all());
     }
 }
