@@ -142,6 +142,7 @@ type MonthSummary = {
   rent_revenue: number
   fees_revenue: number
   revenue: number
+  amounts_total?: number
   received?: number
   uncollected?: number
   maintenance: number
@@ -1004,6 +1005,7 @@ export function VehicleDetailPage() {
         </header>
         <div className="vd-month-card__grid">
           <div><span>أيام الإيجار</span><b className="tabular-nums">{formatNumber(m.rented_days)}</b></div>
+          <div><span>مجموع المبالغ</span><b className="tabular-nums">{m.money_hidden ? '—' : formatMoney(m.amounts_total ?? m.revenue)}</b></div>
           <div><span>مستحق الإيجار</span><b className="tabular-nums">{m.money_hidden ? '—' : formatMoney(m.revenue)}</b></div>
           <div><span>مستلم فعلاً</span><b className="tabular-nums">{m.money_hidden ? '—' : formatMoney(m.received ?? 0)}</b></div>
           <div className={!m.money_hidden && (m.uncollected ?? 0) > 0 ? 'is-warn' : undefined}>
@@ -1020,6 +1022,11 @@ export function VehicleDetailPage() {
             </b>
           </div>
         </div>
+        {!m.money_hidden && profit != null ? (
+          <p className="vd-month-card__formula tabular-nums">
+            {formatMoney(m.amounts_total ?? m.revenue)} − {formatMoney(m.maintenance)} − {formatMoney(m.expenses)} − {m.owner_cost == null ? '—' : formatMoney(m.owner_cost)} = {formatMoney(profit)}
+          </p>
+        ) : null}
       </button>
     )
   }
@@ -1028,7 +1035,7 @@ export function VehicleDetailPage() {
     <section className="vd-panel" key="monthly-summary">
       <div className="vd-panel__head">
         <h2>الملخص الشهري</h2>
-        <p>صافي الربح = المستلم فعلاً − الصيانة − مصاريف العربية − فلوس المالك (غير المستلم لا يدخل الربح) — اضغط الشهر للتفاصيل</p>
+        <p>صافي الربح = مجموع المبالغ − الصيانة − مصاريف العربية − فلوس المالك، سواء استُلم المبلغ أو لا — اضغط الشهر للتفاصيل</p>
       </div>
       {currentMonthSummaries.length === 0 ? (
         <Empty>لا ملخص شهري بعد</Empty>
@@ -1069,7 +1076,10 @@ export function VehicleDetailPage() {
       ),
     },
     { id: 'days', header: 'أيام الإيجار', sortValue: (m) => m.rented_days, cell: (m) => formatNumber(m.rented_days) },
-    { id: 'rent', header: 'فلوس الإيجار', sortValue: (m) => m.revenue, cell: (m) => (m.money_hidden ? '—' : formatMoney(m.revenue)) },
+    { id: 'total', header: 'مجموع المبالغ', sortValue: (m) => m.amounts_total ?? m.revenue, cell: (m) => (m.money_hidden ? '—' : formatMoney(m.amounts_total ?? m.revenue)) },
+    { id: 'rent', header: 'مستحق الإيجار', sortValue: (m) => m.revenue, cell: (m) => (m.money_hidden ? '—' : formatMoney(m.revenue)) },
+    { id: 'received', header: 'مستلم فعلاً', sortValue: (m) => m.received ?? 0, cell: (m) => (m.money_hidden ? '—' : formatMoney(m.received ?? 0)) },
+    { id: 'uncollected', header: 'غير مستلم', sortValue: (m) => m.uncollected ?? 0, cell: (m) => (m.money_hidden ? '—' : formatMoney(m.uncollected ?? 0)) },
     { id: 'maint', header: 'الصيانات', sortValue: (m) => m.maintenance, cell: (m) => formatMoney(m.maintenance) },
     { id: 'exp', header: 'مصاريف العربية', sortValue: (m) => m.expenses, cell: (m) => formatMoney(m.expenses) },
     { id: 'owner', header: 'فلوس المالك', sortValue: (m) => m.owner_cost ?? 0, cell: (m) => (m.owner_cost == null ? '—' : formatMoney(m.owner_cost)) },
@@ -2143,11 +2153,17 @@ export function VehicleDetailPage() {
       >
         {openMonth ? (
           <div className="vd-month-detail">
+            {!openMonth.money_hidden && openMonth.profit != null ? (
+              <p className="vd-month-card__formula tabular-nums">
+                صافي الربح = {formatMoney(openMonth.amounts_total ?? openMonth.revenue)} − {formatMoney(openMonth.maintenance)} − {formatMoney(openMonth.expenses)} − {openMonth.owner_cost == null ? '—' : formatMoney(openMonth.owner_cost)} = {formatMoney(openMonth.profit)}
+              </p>
+            ) : null}
             <MetricCardGrid
               label={`مؤشرات ${openMonth.label}`}
               mobile="wrap"
               items={[
                 { id: 'days', label: 'أيام الإيجار', value: openMonth.rented_days, format: 'number' },
+                { id: 'total', label: 'مجموع المبالغ', value: openMonth.money_hidden ? '—' : (openMonth.amounts_total ?? openMonth.revenue), format: openMonth.money_hidden ? undefined : 'money' },
                 { id: 'rent', label: 'مستحق الإيجار', value: openMonth.money_hidden ? '—' : openMonth.revenue, format: openMonth.money_hidden ? undefined : 'money' },
                 { id: 'received', label: 'مستلم فعلاً', value: openMonth.money_hidden ? '—' : (openMonth.received ?? 0), format: openMonth.money_hidden ? undefined : 'money', tone: 'success' },
                 {
@@ -2156,7 +2172,7 @@ export function VehicleDetailPage() {
                   value: openMonth.money_hidden ? '—' : (openMonth.uncollected ?? 0),
                   format: openMonth.money_hidden ? undefined : 'money',
                   tone: !openMonth.money_hidden && (openMonth.uncollected ?? 0) > 0 ? 'warning' : 'default',
-                  hint: 'لا يدخل صافي الربح',
+                  hint: 'للمتابعة فقط — الربح على مجموع المبالغ',
                 },
                 { id: 'maint', label: 'الصيانات', value: openMonth.maintenance, format: 'money', tone: 'warning' },
                 { id: 'exp', label: 'مصاريف العربية', value: openMonth.expenses, format: 'money', tone: 'warning' },
@@ -2169,7 +2185,7 @@ export function VehicleDetailPage() {
                 },
                 {
                   id: 'profit',
-                  label: 'صافي الربح (على المستلم)',
+                  label: 'صافي الربح (على مجموع المبالغ)',
                   value: openMonth.money_hidden || openMonth.profit == null ? '—' : openMonth.profit,
                   format: openMonth.money_hidden || openMonth.profit == null ? undefined : 'money',
                   tone: openMonth.profit == null || openMonth.money_hidden

@@ -47,6 +47,7 @@ type Payout = {
   id: number
   amount: number
   paid_on: string
+  actual_paid_on?: string | null
   for_month?: string | null
   kind?: string | null
   payment_method: string
@@ -194,7 +195,7 @@ export function OwnerDetailPage() {
   async function onVoidPayout(p: Payout) {
     if (!owner || !canPayout) return
     const ok = window.confirm(
-      `حذف صرف ${formatMoney(p.amount)} بتاريخ ${formatDate(p.paid_on)}؟\nسيتم عكسه من الحسابات وإعادة المتأخر كما قبل التسجيل.`,
+      `حذف صرف ${formatMoney(p.amount)} بتاريخ ${formatDate(p.actual_paid_on || p.paid_on)}؟\nسيتم عكسه من الحسابات وإعادة المتأخر كما قبل التسجيل.`,
     )
     if (!ok) return
     setVoidingPayoutId(p.id)
@@ -364,7 +365,8 @@ export function OwnerDetailPage() {
               <article key={p.id} className="rpm-card">
                 <div className="rpm-card__row" style={{ alignItems: 'center', gap: '0.5rem', flexWrap: 'wrap' }}>
                   <strong>{formatMoney(p.amount)}</strong>
-                  <span>{p.for_month ? `شهر ${p.for_month}` : formatDate(p.paid_on)}</span>
+                  <span>{p.for_month ? `شهر ${p.for_month}` : 'صرف'}</span>
+                  <span className="muted">صُرف في {formatDate(p.actual_paid_on || p.paid_on)}</span>
                   {p.kind === 'settlement' ? <StatusPill status="ok" label="تصفية" /> : null}
                   {p.kind === 'draw' ? <StatusPill status="warn" label="صرف الشهر" /> : null}
                   {canPayout ? (

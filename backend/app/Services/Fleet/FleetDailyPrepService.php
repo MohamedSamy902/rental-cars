@@ -191,7 +191,9 @@ class FleetDailyPrepService
                 'plate' => $wo->vehicle->plate,
             ] : null,
             'at' => $atDate,
-            'href' => $wo->vehicle_id ? '/vehicles/'.$wo->vehicle_id : '/maintenance',
+            'next_service_on' => $wo->next_service_on?->toDateString(),
+            'due_on' => $wo->next_service_on?->toDateString() ?: $atDate,
+            'href' => $wo->vehicle_id ? '/maintenance/vehicles/'.$wo->vehicle_id : '/maintenance',
         ];
     }
 

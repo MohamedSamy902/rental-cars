@@ -2252,12 +2252,25 @@ class ContractLifecycleService
             $q->where('id', '!=', $ignoreExtendedFromId);
         }
 
-        // نافذة الحجر = [starts_at, planned_ends_at) لكل معلّق/معتمد/نشط (حتى المتأخر بلا استلام).
-        // يُرفض فقط عند تداخل: بداية أو نهاية العقد الجديد داخل الحجر، أو الحجر بالكامل داخل النافذة الجديدة.
-        // حجز يبدأ عند/بعد planned_ends_at مقبول — العربية ليست محجورة بعد النهاية المخططة.
+        // نافذة الحجر = [starts_at, planned_ends_at) لكل معلّق/معتمد/نشط.
+        // العقد النشط المتأخر بلا استلام يحجز العربية حتى نهاية اليوم الحالي.
+        // حجز مستقبلي يبدأ بعد النهاية المخططة يبقى مقبولاً إن لم تتداخل النافذتان.
+        $start = Carbon::parse($startsAt);
+        $end = Carbon::parse($endsAt);
         $q->whereIn('status', ['pending', 'approved', 'active'])
-            ->where('starts_at', '<', Carbon::parse($endsAt)->toDateTimeString())
-            ->where('planned_ends_at', '>', Carbon::parse($startsAt)->toDateTimeString());
+            ->where('starts_at', '<', $end->toDateTimeString())
+            ->where(function ($w) use ($start) {
+                $w->where('planned_ends_at', '>', $start->toDateTimeString())
+                    ->orWhere(function ($overdue) use ($start) {
+                        $overdue->where('status', 'active')
+                            ->whereNull('actual_ends_at')
+                            ->where(function ($endAt) {
+                                $endAt->whereNull('planned_ends_at')
+                                    ->orWhere('planned_ends_at', '<=', now());
+                            })
+                            ->whereRaw('? <= ?', [$start->toDateTimeString(), now()->endOfDay()->toDateTimeString()]);
+                    });
+            });
 
         $conflict = $q->first(['id', 'number']);
         if ($conflict) {

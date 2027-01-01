@@ -144,8 +144,9 @@ class VehicleMonthlySummaryTest extends TestCase
         $this->assertSame(3000, (int) $dec['owner_cost']);
         $this->assertSame(4000, (int) $dec['received']);
         $this->assertSame(1000, (int) $dec['uncollected']);
-        // الربح على المستلم (4000) لا على المستحق (5000).
-        $this->assertSame(4000 - 1000 - 200 - 3000, (int) $dec['profit']);
+        $this->assertSame(5000, (int) $dec['amounts_total']);
+        // الربح على مجموع المبالغ (5000) سواء استُلم أو لا.
+        $this->assertSame(5000 - 1000 - 200 - 3000, (int) $dec['profit']);
         $this->assertGreaterThanOrEqual(1, (int) $dec['contracts_count']);
         $this->assertCount(1, $dec['details']['work_orders']);
         $this->assertCount(1, $dec['details']['expenses']);
@@ -201,7 +202,7 @@ class VehicleMonthlySummaryTest extends TestCase
         Carbon::setTestNow();
     }
 
-    public function test_unreceived_rent_is_shown_as_uncollected_and_not_counted_in_profit(): void
+    public function test_unreceived_rent_is_shown_as_uncollected_and_counted_in_vehicle_profit(): void
     {
         Carbon::setTestNow(Carbon::parse('2026-12-15 12:00:00', 'Africa/Cairo'));
         $customer = Customer::query()->create([
@@ -227,9 +228,12 @@ class VehicleMonthlySummaryTest extends TestCase
             ->firstWhere('year_month', '2026-12');
 
         $this->assertSame(5000, (int) $dec['revenue']);
+        $this->assertSame(5000, (int) $dec['amounts_total']);
         $this->assertSame(0, (int) $dec['received']);
         $this->assertSame(5000, (int) $dec['uncollected']);
-        $this->assertSame(0, (int) $dec['profit']);
+        $this->assertSame(5000, (int) $dec['profit']);
+        $share = (int) (($dec['details']['contracts'][0]['rent_share'] ?? 0));
+        $this->assertSame(5000, $share);
 
         // وفي الحسابات العامة: لا يدخل المحصّل ولا الصافي النقدي.
         $month = collect($this->getJson('/api/accounting/overview')->assertOk()->json('data.months'))

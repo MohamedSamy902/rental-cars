@@ -144,11 +144,26 @@ export function NewContractProvider({ children }: { children: ReactNode }) {
   const [dailyCalcDraft, setDailyCalcDraft] = useState('')
 
   const loadVehicles = useCallback(async (starts?: string, ends?: string, preferredId?: number) => {
+    // القائمة تُصفّى بفترة الإيجار فقط — بلا بداية ونهاية لا تُعرض عربيات مؤجرة أو محجوزة.
+    if (!starts || !ends) {
+      if (!preferredId) {
+        setVehicles([])
+        return [] as Vehicle[]
+      }
+      try {
+        const one = await api<{ data: Vehicle }>(`/vehicles/${preferredId}`)
+        const rows = one.data ? [one.data] : []
+        setVehicles(rows)
+        return rows
+      } catch {
+        setVehicles([])
+        return [] as Vehicle[]
+      }
+    }
     const params = new URLSearchParams()
-    if (starts) params.set('from', toApiDayStart(starts))
-    if (ends) params.set('to', toApiDayStart(ends))
-    const qs = params.toString()
-    const path = qs ? `/vehicles/recommend?${qs}` : '/vehicles/recommend'
+    params.set('from', toApiDayStart(starts))
+    params.set('to', toApiDayStart(ends))
+    const path = `/vehicles/recommend?${params}`
     try {
       const v = await api<{ data: Vehicle[] }>(path)
       let rows = v.data
@@ -164,11 +179,10 @@ export function NewContractProvider({ children }: { children: ReactNode }) {
       setVehicles(rows)
       return rows
     } catch {
-      // نفس قواعد التوفر؛ ممنوع /vehicles بلا status
       try {
         const fb = new URLSearchParams({ per_page: '50', status: 'available' })
-        if (starts) fb.set('from', toApiDayStart(starts))
-        if (ends) fb.set('to', toApiDayStart(ends))
+        fb.set('from', toApiDayStart(starts))
+        fb.set('to', toApiDayStart(ends))
         const fallback = await api<{ data: Vehicle[] }>(`/vehicles?${fb}`)
         setVehicles(fallback.data)
         return fallback.data
@@ -202,24 +216,21 @@ export function NewContractProvider({ children }: { children: ReactNode }) {
     try {
       // نفس مصدر التوفر المستخدم بعد الاختيار (recommend) — ممنوع /vehicles بلا status
       // وإلا تظهر عربيات محجوزة ثم تُرفض فور الاختيار.
-      if (form.starts_at && form.planned_ends_at) {
-        const params = new URLSearchParams()
-        params.set('from', toApiDayStart(form.starts_at))
-        params.set('to', toApiDayStart(form.planned_ends_at))
-        const v = await api<{ data: Vehicle[] }>(`/vehicles/recommend?${params}`)
-        const needle = q.trim().toLowerCase()
-        setVehicles(
-          needle
-            ? v.data.filter((x) =>
-              `${x.plate} ${x.brand} ${x.model}`.toLowerCase().includes(needle))
-            : v.data,
-        )
+      if (!(form.starts_at && form.planned_ends_at)) {
+        setVehicles([])
         return
       }
-      const params = new URLSearchParams({ per_page: '30', status: 'available' })
-      if (q) params.set('search', q)
-      const v = await api<{ data: Vehicle[] }>(`/vehicles?${params}`)
-      setVehicles(v.data)
+      const params = new URLSearchParams()
+      params.set('from', toApiDayStart(form.starts_at))
+      params.set('to', toApiDayStart(form.planned_ends_at))
+      const v = await api<{ data: Vehicle[] }>(`/vehicles/recommend?${params}`)
+      const needle = q.trim().toLowerCase()
+      setVehicles(
+        needle
+          ? v.data.filter((x) =>
+            `${x.plate} ${x.brand} ${x.model}`.toLowerCase().includes(needle))
+          : v.data,
+      )
     } finally {
       setVehicleSearching(false)
     }
@@ -317,7 +328,10 @@ export function NewContractProvider({ children }: { children: ReactNode }) {
   // بعد اختيار الفترة: امسح القائمة القديمة فوراً ثم حمّل المتاح — حتى لا تُختار عربية من قائمة ما قبل الفلترة.
   useEffect(() => {
     if (!open) return
-    if (!form.starts_at || !form.planned_ends_at) return
+    if (!form.starts_at || !form.planned_ends_at) {
+      if (!lockedVehicleId) setVehicles([])
+      return
+    }
     const starts = form.starts_at
     const ends = form.planned_ends_at
     setVehicles([])
@@ -778,14 +792,17 @@ export function NewContractProvider({ children }: { children: ReactNode }) {
                   ? 'جاري تصفية العربيات حسب الفترة…'
                   : 'تُستبعد العربيات المحجوزة أو المؤجرة في نفس الفترة'
             }
+            disabled={!(form.starts_at && form.planned_ends_at) && !lockedVehicleId}
             options={[
               {
                 value: '',
-                label: vehicleSearching
-                  ? 'جاري التحميل…'
-                  : vehicles.length
-                    ? 'اختر عربية…'
-                    : 'لا عربيات متاحة في هذه الفترة',
+                label: !(form.starts_at && form.planned_ends_at)
+                  ? 'حدد البداية والمدة أولاً'
+                  : vehicleSearching
+                    ? 'جاري التحميل…'
+                    : vehicles.length
+                      ? 'اختر عربية…'
+                      : 'لا عربيات متاحة في هذه الفترة',
               },
               ...vehicles.map((v) => vehicleSelectOption(v)),
             ]}

@@ -144,7 +144,7 @@ Query شائع: `?per_page=50&page=1&search=...`
 
 `revenue_trend` = صافي قيود الدخل المعترف بها (`4000` + `4100–4400`) لآخر ٧ أيام / ٤ أسابيع / ١٢ شهراً — أو `null` بلا صلاحية مالية. `daily_cash.totals` يغطي **كل** حركات اليوم؛ `entries` محدودة للعرض.
 
-`fleet_prep.groups.maintenance` ليوم «اليوم» = كل أوامر الشغل المفتوحة/`in_progress`؛ للأيام التالية = المجدولة بـ `next_service_on`.
+`fleet_prep.groups.maintenance` ليوم «اليوم» = كل أوامر الشغل المفتوحة/`in_progress`؛ للأيام التالية = المجدولة بـ `next_service_on`. صف الصيانة يتضمن `href` = `/maintenance/vehicles/{id}` و`due_on` (موعد `next_service_on` أو تاريخ الصف).
 
 صفوف `pickups` / `returns` وأعدادها تُحذف بلا `contracts.view`. `customer` و`customer_phone` يُصفَّران بلا `customers.view`. صلاحية العملاء وحدها لا تُظهر مواعيد العقود. عنوان صيانة «تبديل بسبب عطل» يُخفي رقم العقد بلا `contracts.view`. `kpis.returning_today` = عقود نشطة `planned_ends_at` ≤ نهاية اليوم (اليوم + متأخر) ويكون `null` بلا `contracts.view`.
 
@@ -156,7 +156,7 @@ Query شائع: `?per_page=50&page=1&search=...`
 
 | `rule` | صلاحية | متى يظهر |
 |--------|--------|----------|
-| `contract_balance` | `contracts.view` أو `payments.view` | متبقي بإستحقاق `balance_due_on` — متأخر أو خلال يومين حتى السداد · يظهر أولاً في الهوم بسكشن «تحصيل مستحق» |
+| `contract_balance` | `payments.create` | متبقي بإستحقاق `balance_due_on` — متأخر أو خلال يومين حتى السداد · يظهر أولاً في الهوم بسكشن «تحصيل مستحق» · مخفي عمن لا يملك صلاحية إضافة الدفعات |
 | `contract_overdue` / `contract_pending` / `contract_pickup` / `contract_return` | `contracts.view` | استلام متأخر · حجز معلّق · تسليم/استلام اليوم |
 | `work_order_open` / `maintenance_due` | `maintenance.view` أو `vehicles.view` | أمر شغل مفتوح · صيانة مستحقة خلال ٧ أيام |
 | `license_expiring` | `vehicles.view` | رخصة تسيير ≤ ٣٠ يوماً |
@@ -260,7 +260,7 @@ Query شائع: `?per_page=50&page=1&search=...`
 | POST | `/vehicles/brands` | إضافة ماركة للقائمة الرئيسية من نموذج العربية |
 | POST | `/vehicles` | إضافة (كود تلقائي · لوحة مقسومة · مالك مضمّن اختياري) |
 | GET | `/vehicles/{vehicle}` | تفاصيل + accessories + documents |
-| GET | `/vehicles/{vehicle}/monthly-summary?months=12` | (حتى ٣٦ شهراً؛ كل الأشهر ترجع مع `has_activity`؛ الواجهة تطلب من أكتوبر ٢٠٢٦ حتى الآن وتعرضها في تاب «الشهور») ملخص شهري: أيام إيجار · `revenue` (مستحق) · `received` (مستلم فعلاً: قبض − مردود) · `uncollected` (غير مستلم) · صيانة · مصاريف · `owner_cost` (مستحق المالك) · `profit` = المستلم − صيانة − مصاريف − مالك + تفاصيل العقود/الصيانة/المصروف |
+| GET | `/vehicles/{vehicle}/monthly-summary?months=12` | (حتى ٣٦ شهراً؛ كل الأشهر ترجع مع `has_activity`؛ الواجهة تطلب من أكتوبر ٢٠٢٦ حتى الآن وتعرضها في تاب «الشهور») ملخص شهري: أيام إيجار · `amounts_total` (مجموع المبالغ = إيجار + رسوم) · `revenue` (مستحق) · `received` (مستلم فعلاً: قبض − مردود) · `uncollected` (غير مستلم) · صيانة · مصاريف · `owner_cost` (مستحق المالك) · `profit` = مجموع المبالغ − صيانة − مصاريف − مالك سواء استُلم أو لا + تفاصيل العقود/الصيانة/المصروف |
 | POST | `/vehicles/{vehicle}/share` | نص واتساب + رابط بطاقة عامة موقّعة (أسعار · صور `vehicle_photos`) · صلاحية ١٤ يوماً |
 | GET | `/public/vehicles/share` | صفحة HTML عامة موقّعة بلا لوجين (`id` + `signature`) |
 | PUT | `/vehicles/{vehicle}` | تعديل (الكود الداخلي غير قابل للتغيير) · `is_active=false` يوقف العربية ويخفيها من التشغيل · مرفوض إن وُجد عقد معلّق/معتمد/مؤجر · عند تغيير رخصة التسيير (تاريخ/صورة) تُؤرشف السابقة تلقائياً ثم تُكتب الجديدة |
@@ -813,7 +813,7 @@ KPIs: ذمم · مدفوعات · عقود · أسطول · إيجار حسب ا
 |--------|------|--------|
 | GET | `/owners` | `owners.view` |
 | POST | `/owners` | `owners.create` |
-| GET | `/owners/{id}` | `owners.view` — عربيات + استحقاقات + سحوبات + رصيد · كل عربية تتضمن `primary_photo_url` · كروت الملف: `vehicles_monthly_total` · `completed_remaining` = max(0, current_month_due + overdue − current_month_withdrawn) · `current_month_withdrawn` · `overdue` |
+| GET | `/owners/{id}` | `owners.view` — عربيات + استحقاقات + سحوبات + رصيد · كل عربية تتضمن `primary_photo_url` · كروت الملف: `vehicles_monthly_total` · `completed_remaining` = max(0, current_month_due + overdue − current_month_withdrawn) · `current_month_withdrawn` · `overdue` · سجل الصرف يعيد `paid_on` (تاريخ محاسبي لنهاية شهر التسوية) و`actual_paid_on` (يوم الصرف الفعلي) |
 | PUT | `/owners/{id}` | `owners.update` |
 | DELETE | `/owners/{id}` | `owners.delete` — حذف ناعم · يرفض لو فيه عربيات مربوطة أو مستحقات متأخرة (اقفل المستحقات واحذف العربيات أولاً) |
 | GET | `/owners/{id}/balance?month=YYYY-MM` | `owners.view` — قراءة فقط، بلا ترحيل · `completed_remaining` = الشهر الحالي + المتأخر − سحب الشهر الحالي |
@@ -891,7 +891,7 @@ password: password
 | GET/POST/DELETE | `/salary-advances` · `/salary-advances/{id}` | `hr.advances` — سلف الشهر تُخصم من المسودة |
 | POST | `/payroll/lines/{id}/payout` | صرف جزئي أو كامل بعد الاعتماد؛ المتبقي يُرحَّل |
 | GET/POST | `/employee-assignments` · `…/acknowledge` | `hr.custody` — تأكيد استلام الأدمن |
-| GET | `/vehicles/recommend` | العربيات المتاحة في الفترة (بلا أوزان/درجات) · كل صف يتضمن `primary_photo_url` |
+| GET | `/vehicles/recommend` | العربيات المتاحة في الفترة `from`+`to` (بلا أوزان/درجات) · نافذة ناقصة تُعامل كمتاح الآن فقط · العقد النشط المتأخر بلا استلام يُستبعد إذا بدأت الفترة اليوم · كل صف يتضمن `primary_photo_url` |
 | GET/POST | `/vehicles/{id}/tires|batteries|downtime|consumables` | أصول المركبة ٦٫٩–٦٫١١ · ١٤٫١ |
 | GET/POST | `/vehicles/{id}/custody-agreements` · `…/{aid}/print` | عقد اعتماد مالك↔شركة · نسخة ثابتة قابلة للطباعة |
 | GET/POST | `/document-templates` · `/document-templates/preview` | قوالب العقد · إيصال الاستلام · **عقد الاعتماد** (`custody_agreement`) |

@@ -7,14 +7,15 @@ use App\Models\Expense;
 use App\Models\JournalLine;
 use App\Models\Vehicle;
 use App\Models\WorkOrder;
+use App\Services\Accounting\AccountingService;
 use App\Services\Accounting\MonthAllocationService;
 use App\Services\Accounting\VehicleReceiptsService;
 use Carbon\CarbonImmutable;
 use DateTimeImmutable;
 
 /**
- * ملخص تشغيلي شهري لعربية واحدة: أيام إيجار · مستحق · مستلم فعلاً · غير مستلم · صيانة · مصروفات · مستحق المالك · صافي ربح.
- * الربح يُبنى على **المستلم فعلاً** فقط؛ المستحق غير المستلم يظهر منفصلاً ولا يدخل الربح.
+ * ملخص تشغيلي شهري لعربية واحدة: أيام إيجار · مجموع المبالغ · مستحق · مستلم فعلاً · غير مستلم · صيانة · مصروفات · مستحق المالك · صافي ربح.
+ * الربح = مجموع المبالغ (إيجار + رسوم الشهر) − صيانة − مصروفات − مستحق المالك، سواء استُلم المبلغ أو لا. المستلم وغير المستلم يُعرضان للمتابعة.
  * القراءة فقط — بلا كتابة قيود (ك٫١).
  */
 class VehicleMonthlySummaryService
@@ -24,6 +25,7 @@ class VehicleMonthlySummaryService
         private readonly OwnerRentSchedule $ownerSchedule,
         private readonly VehicleOwnerService $owners,
         private readonly VehicleReceiptsService $receipts,
+        private readonly AccountingService $accounting,
     ) {}
 
     /**
@@ -71,7 +73,8 @@ class VehicleMonthlySummaryService
             $revenue = $rent + $fees;
             $received = (int) ($receivedByYm[$ym] ?? 0);
             $uncollected = max(0, $revenue - $received);
-            $profit = $received - $maintenance - $expenses - $ownerCost;
+            $amountsTotal = $revenue;
+            $profit = $amountsTotal - $maintenance - $expenses - $ownerCost;
 
             $hasActivity = $days > 0 || $revenue !== 0 || $received !== 0 || $maintenance !== 0 || $expenses !== 0 || $ownerCost !== 0
                 || ! empty($contractsByYm[$ym]) || ! empty($workOrdersByYm[$ym]) || ! empty($expenseRowsByYm[$ym]);
@@ -87,6 +90,7 @@ class VehicleMonthlySummaryService
                 'rent_revenue' => $rent,
                 'fees_revenue' => $fees,
                 'revenue' => $revenue,
+                'amounts_total' => $amountsTotal,
                 'received' => $received,
                 'uncollected' => $uncollected,
                 'maintenance' => $maintenance,
@@ -156,9 +160,6 @@ class VehicleMonthlySummaryService
             $end = $endRaw
                 ? DateTimeImmutable::createFromInterface($endRaw)
                 : $horizonEnd->toDateTimeImmutable();
-            if ($contract->status === 'active' && $end > $horizonEnd->toDateTimeImmutable()) {
-                $end = $horizonEnd->toDateTimeImmutable();
-            }
             if ($end <= $start) {
                 continue;
             }
@@ -324,9 +325,6 @@ class VehicleMonthlySummaryService
             $end = $endRaw
                 ? DateTimeImmutable::createFromInterface($endRaw)
                 : $today->endOfDay()->toDateTimeImmutable();
-            if ($contract->status === 'active' && $end > $today->endOfDay()->toDateTimeImmutable()) {
-                $end = $today->endOfDay()->toDateTimeImmutable();
-            }
             if ($end <= $start) {
                 continue;
             }
@@ -336,13 +334,14 @@ class VehicleMonthlySummaryService
                 if ($ym < $fromMonth->format('Y-m') || $ym > $today->format('Y-m')) {
                     continue;
                 }
+                $recognized = $this->accounting->rentNeededForMonth($contract, (int) $slice['year'], (int) $slice['month']);
                 $byYm[$ym][] = [
                     'id' => (int) $contract->id,
                     'number' => $contract->number,
                     'status' => $contract->status,
                     'customer' => $contract->customer?->full_name,
                     'days_in_month' => (int) $slice['days'],
-                    'rent_share' => (int) $slice['amount'],
+                    'rent_share' => $recognized > 0 ? $recognized : (int) $slice['amount'],
                     'starts_at' => $contract->starts_at?->toDateString(),
                     'ends_at' => ($contract->actual_ends_at ?? $contract->planned_ends_at)?->toDateString(),
                 ];

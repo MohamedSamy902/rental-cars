@@ -369,6 +369,15 @@
 .vd-month-card__grid b.is-pos { color: var(--success, #0f766e); }
 .vd-month-card__grid b.is-neg { color: var(--danger, #b91c1c); }
 
+.vd-month-card__formula {
+  margin-block: 0.75rem 0;
+  margin-inline: 0;
+  color: var(--text-muted);
+  font-size: 0.78rem;
+  font-weight: 650;
+  line-height: 1.45;
+}
+
 .vd-month-detail {
   display: grid;
   gap: 1.15rem;

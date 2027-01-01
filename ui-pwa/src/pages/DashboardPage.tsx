@@ -16,6 +16,7 @@ import { api } from '@/shared/api/client'
 import { useAuth } from '@/shared/auth/AuthContext'
 import { useTheme, type ThemeMode } from '@/shared/theme/ThemeContext'
 import {
+  formatDate,
   formatDayShort,
   formatMoney,
   formatNumber,
@@ -71,6 +72,8 @@ type FleetPrepItem = {
   customer?: string | null
   vehicle?: { id: number; label: string; plate: string } | null
   at?: string | null
+  next_service_on?: string | null
+  due_on?: string | null
   href?: string | null
 }
 
@@ -295,7 +298,7 @@ function CardMenu({ label, items }: { label: string; items: MenuItem[] }) {
 }
 
 export function DashboardPage() {
-  const { user } = useAuth()
+  const { user, can } = useAuth()
   const { theme } = useTheme()
   const palette = chartPalette[theme]
   const [data, setData] = useState<Dash | null>(null)
@@ -427,7 +430,7 @@ export function DashboardPage() {
 
   const displayName = (user?.display_name || user?.name || '').trim() || 'مستخدم'
   const allTasks = data.important_tasks ?? []
-  const collectionTasks = allTasks.filter((t) => t.rule === 'contract_balance')
+  const collectionTasks = can('payments.create') ? allTasks.filter((t) => t.rule === 'contract_balance') : []
   const otherTasks = allTasks.filter((t) => t.rule !== 'contract_balance')
   const openTasks = allTasks.length
   const ring = Math.PI * 2 * 54
@@ -762,7 +765,7 @@ export function DashboardPage() {
                 key: 'maintenance' as const,
                 verb: 'صيانة',
                 href: (item: FleetPrepItem) =>
-                  item.href || (item.vehicle?.id ? `/vehicles/${item.vehicle.id}` : '/maintenance'),
+                  item.href || (item.vehicle?.id ? `/maintenance/vehicles/${item.vehicle.id}` : '/maintenance'),
               }
               const contractLanes: Array<{
                 key: 'pickups' | 'returns' | 'maintenance'
@@ -824,7 +827,9 @@ export function DashboardPage() {
                                     : item.customer || item.vehicle?.label || item.title || '—'
                                 const when =
                                   lane.key === 'maintenance'
-                                    ? null
+                                    ? (item.due_on || item.next_service_on || item.at
+                                      ? formatDate(item.due_on || item.next_service_on || item.at)
+                                      : null)
                                     : item.at
                                       ? formatTime(item.at)
                                       : null
